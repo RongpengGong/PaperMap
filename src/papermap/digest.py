@@ -20,6 +20,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 
 from . import i18n
+from . import trial as _trial
 from .i18n import L
 from .kb_writer import atomic_write
 from .registry import Registry, now_iso
@@ -184,7 +185,7 @@ def activity(config, registry: Registry, start: datetime, end: datetime) -> dict
     s, e = _utc(start), _utc(end)
     papers_added = [dict(r) for r in registry.query(
         "SELECT id, title, first_author, year FROM papers WHERE created_at >= ? AND created_at < ? "
-        "AND status NOT IN ('ignored','skipped_supplement') ORDER BY created_at", (s, e))]
+        "AND status NOT IN ('ignored','skipped_supplement') AND trial=0 ORDER BY created_at", (s, e))]
     read_rows = _q(registry,
                    "SELECT id, title, first_author, year, read_status, read_at FROM papers WHERE status!='ignored' AND "
                    "((reading_at >= ? AND reading_at < ?) OR (read_at >= ? AND read_at < ?)) ORDER BY id",
@@ -462,7 +463,7 @@ def pick_pushes(registry: Registry, cands: list[dict], limit: int) -> list[dict]
 def backlog(registry: Registry, limit: int = BACKLOG) -> list[dict]:
     """Unread papers worth reading first: ranked by how they touch the user's open gaps and questions."""
     rows = registry.query("SELECT id, title, first_author, year, starred, read_status FROM papers "
-                          "WHERE status='done' AND read_status != 'read'")
+                          "WHERE status='done' AND trial=0 AND read_status != 'read'")
     if not rows:
         return []
     hits: dict[int, int] = {}
@@ -599,7 +600,9 @@ def todo(registry: Registry) -> dict:
     one = lambda sql: (_q(registry, sql) or [{"n": 0}])[0]["n"]  # noqa: E731
     return {"update_cards": one("SELECT count(*) AS n FROM update_cards WHERE status='pending'"),
             "version_checks": one("SELECT count(DISTINCT paper_id) AS n FROM version_checks WHERE decided IS NULL"),
-            "gap_hits": one("SELECT count(*) AS n FROM gap_hits WHERE status='new'")}
+            "gap_hits": one("SELECT count(*) AS n FROM gap_hits WHERE status='new'"),
+            # trial-area papers waiting more than two weeks for "keep" or "drop" (reminder only, never deleted)
+            "trial_stale": len(_trial.stale(registry))}
 
 
 # ------------------------------------------------------------------ monthly views

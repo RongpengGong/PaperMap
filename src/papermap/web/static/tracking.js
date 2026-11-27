@@ -31,12 +31,15 @@
       const card = b.closest("[data-cand]"), act = b.dataset.tact;
       b.disabled = true;
       if (act === "take") say(t("正在找开放获取 PDF…"));
-      const j = await post(`/api/tracking/candidates/${card.dataset.cand}`, { action: act });
+      const j = await post(`/api/tracking/candidates/${card.dataset.cand}`, { action: act, dest: b.dataset.dest || "" });
       b.disabled = false;
       if (!j.ok) { say(j.message || t("操作失败")); return; }
       if (act === "take") {
         if (j.already) say(t("这篇已经在文献库里了"));
-        else if (j.downloaded) { say(t("已下载开放获取 PDF，正在导入、生成卡片…")); if (window.pmStartPolling) window.pmStartPolling(); }
+        else if (j.downloaded) {
+          say(j.dest === "trial" ? t("已下载开放获取 PDF，正在放进试读区、生成卡片…") : t("已下载开放获取 PDF，正在导入、生成卡片…"));
+          if (window.pmStartPolling) window.pmStartPolling();
+        }
         else {
           say(t("没有找到合法的开放获取 PDF，已打开出版商页面；下载后拖进窗口即可"));
           if (j.landing) window.open(j.landing, "_blank", "noopener");
@@ -64,6 +67,37 @@
     if (!j.ok) { say(j.message || t("操作失败")); w.checked = !w.checked; return; }
     box.classList.toggle("off", !w.checked);
   });
+
+  // translated titles and abstracts arrive in the background: fill them in without a reload
+  const note = document.getElementById("tr-tr-note");
+  function fill(card, tr) {
+    const tt = card.querySelector("[data-tr-title]");
+    if (tt && tr.title && tt.hidden) { tt.textContent = tr.title; tt.hidden = false; }
+    const orig = card.querySelector("[data-abs-orig]");
+    if (orig && tr.abstract) {
+      const p = document.createElement("p"); p.className = "tr-abs-tr"; p.dataset.trAbs = ""; p.textContent = tr.abstract;
+      const d = document.createElement("details"); d.className = "tr-abs-orig";
+      const s = document.createElement("summary"); s.className = "small muted"; s.textContent = t("原文");
+      orig.removeAttribute("data-abs-orig"); orig.before(p); orig.before(d); d.append(s, orig);
+    }
+  }
+  async function pollTranslations() {
+    for (let i = 0; i < 200; i++) {
+      const missing = [...root.querySelectorAll("[data-cand]")].filter(c => {
+        const tt = c.querySelector("[data-tr-title]"); return tt && tt.hidden;
+      });
+      if (!missing.length) break;
+      const ids = missing.map(c => c.dataset.cand).join(",");
+      const j = await fetch("/api/tracking/translations?ids=" + ids).then(r => r.json()).catch(() => null);
+      if (!j) break;
+      for (const c of missing) { const tr = j.items[c.dataset.cand]; if (tr) fill(c, tr); }
+      const running = note && note.querySelector("[data-tr-running]");
+      if (running) running.hidden = !j.running;
+      if (!j.running) break;
+      await new Promise(r => setTimeout(r, 3000));
+    }
+  }
+  if (note) pollTranslations();
 
   // follow an author
   const q = document.getElementById("tr-author-q"), res = document.getElementById("tr-author-res");

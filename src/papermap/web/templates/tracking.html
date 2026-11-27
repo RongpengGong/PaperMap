@@ -8,7 +8,8 @@
     <span class="muted small" id="tr-last">{% if last_run %}{{ _("上次检查") }} {{ last_run[:16]|replace('T', ' ') }} UTC{% else %}{{ _("还没有检查过") }}{% endif %}</span>
     <button type="button" id="tr-run" {{ 'disabled' if running }}>{{ _("检查中…") if running else _("立即检查") }}</button>
   </div>
-  <p class="muted small">{{ _("围绕你自己的文献库追踪新论文：你的学科、引用了你库里论文的新文章、关注的作者，以及证据缺口。每天自动检查一次；关机几天后再打开，会从每个来源上次成功的位置补查。同一篇被多个来源或订阅发现只出现一次，并列出推荐理由。这里只是「值得一读」的提醒，点「收进来」才会进入文献库。") }}</p>
+  <p class="muted small">{{ _("围绕你自己的文献库追踪新论文：你的学科、引用了你库里论文的新文章、关注的作者，以及证据缺口。每天自动检查一次；关机几天后再打开，会从每个来源上次成功的位置补查。同一篇被多个来源或订阅发现只出现一次，并列出推荐理由。这里只是「值得一读」的提醒：点「收进试读区」先读一读，觉得好再收录到文献库，不好就丢掉。") }}</p>
+  {% if tr_lang %}<p class="muted small tr-tr-note" id="tr-tr-note" data-running="{{ 1 if tr_running else 0 }}">{{ _("题目和摘要由「翻译服务」里的默认服务自动翻译（只发送公开的题目和摘要）。") }}<span data-tr-running {{ '' if tr_running else 'hidden' }}> {{ _("正在翻译…") }}</span></p>{% endif %}
   {% if not settings.enabled %}<div class="notice">{{ _("新文献追踪已在设置中关闭，不会自动检查。") }}</div>{% endif %}
 
   {% if digest %}<details class="tr-digest" open>
@@ -32,6 +33,7 @@
       <span class="muted small">{{ c.pub_date or c.year or '' }} · {{ c.sources|join(' + ') }}</span>
     </div>
     <h3 class="tr-title">{% if c.landing %}<a href="{{ c.landing }}" target="_blank" rel="noopener">{{ c.title }}</a>{% else %}{{ c.title }}{% endif %}</h3>
+    {% if tr_lang %}<p class="tr-title-tr" data-tr-title {{ '' if c.title_tr else 'hidden' }}>{{ c.title_tr }}</p>{% endif %}
     <p class="muted small">{{ c.authors[:4]|join(', ') }}{% if c.authors|length > 4 %} {{ _("等") }}{% endif %}{% if c.journal %} · <em>{{ c.journal }}</em>{% endif %}{% if c.doi %} · {{ c.doi }}{% endif %}</p>
     <ul class="tr-reasons">
       {% for r in c.reasons %}
@@ -43,11 +45,17 @@
       {% endfor %}
       {% if c.model_reason %}<li data-kind="model">{{ _("模型：") }}{{ c.model_reason }} <span class="muted">（{{ "%.0f"|format(c.model_score) }}/10）</span></li>{% endif %}
     </ul>
-    {% if c.abstract %}<details class="tr-abs"><summary>{{ _("摘要") }}</summary><p>{{ c.abstract }}</p></details>{% endif %}
+    {% if c.abstract %}<details class="tr-abs"><summary>{{ _("摘要") }}</summary>
+      {% if tr_lang and c.abstract_tr %}<p class="tr-abs-tr" data-tr-abs>{{ c.abstract_tr }}</p>
+      <details class="tr-abs-orig"><summary class="small muted">{{ _("原文") }}</summary><p lang="en">{{ c.abstract }}</p></details>
+      {% else %}<p lang="en" data-abs-orig>{{ c.abstract }}</p>{% endif %}
+    </details>{% endif %}
     <div class="tr-actions">
-      {% if c.status == 'imported' %}<a class="ghost-btn" href="/?id={{ c.paper_id }}">{{ _("在文献库中打开") }}</a>
+      {% if c.status == 'imported' %}{% if c.in_trial %}<a class="ghost-btn" href="/?c=trial&amp;id={{ c.paper_id }}">{{ _("在试读区打开") }}</a>{% else %}<a class="ghost-btn" href="/?id={{ c.paper_id }}">{{ _("在文献库中打开") }}</a>{% endif %}
       {% else %}
-      <button type="button" data-tact="take" title="{{ _("找合法的开放获取 PDF，走和拖进窗口相同的导入流程") }}">{{ _("收进来") }}</button>
+      {% set trial_btn %}<button type="button" {{ 'class=secondary' if trial_settings.take_in_to == 'library' }} data-tact="take" data-dest="trial" title="{{ _("找合法的开放获取 PDF 先放进试读区：可以读、翻译、记笔记，但还不分类、不进学科页；读完再决定收录还是丢掉") }}">{{ _("收进试读区") }}</button>{% endset %}
+      {% set lib_btn %}<button type="button" {{ 'class=secondary' if trial_settings.take_in_to != 'library' }} data-tact="take" data-dest="library" title="{{ _("找合法的开放获取 PDF，直接收录到文献库（分类并加入学科页）") }}">{{ _("直接收录") }}</button>{% endset %}
+      {% if trial_settings.take_in_to == 'library' %}{{ lib_btn }}{{ trial_btn }}{% else %}{{ trial_btn }}{{ lib_btn }}{% endif %}
       {% if c.status != 'later' %}<button type="button" class="secondary" data-tact="later">{{ _("稍后看") }}</button>{% endif %}
       {% if c.status != 'dismissed' %}<button type="button" class="ghost" data-tact="dismissed">{{ _("不感兴趣") }}</button>{% else %}<button type="button" class="ghost" data-tact="new">{{ _("移回新的") }}</button>{% endif %}
       {% if c.status == 'wanted' %}<span class="muted small">{{ _("没有找到开放获取 PDF：请在出版商页面下载（连学校 VPN 可用学校权限），再拖进窗口，会自动对上这一条。") }}</span>{% endif %}

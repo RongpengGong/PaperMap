@@ -22,7 +22,7 @@ def concept_slug(name: str) -> str:
 def collect(registry: Registry) -> dict[str, dict]:
     """slug -> {name, papers: [row], co: Counter} over all finished papers."""
     rows = registry.query("SELECT id AS paper_id, title, year, journal, first_author, kb_path, card_json "
-                          "FROM papers WHERE status='done' ORDER BY year DESC, id DESC")
+                          "FROM papers WHERE status='done' AND trial=0 ORDER BY year DESC, id DESC")
     tools: dict[str, dict] = {}
     per_paper: dict[int, set[str]] = {}
     for r in rows:

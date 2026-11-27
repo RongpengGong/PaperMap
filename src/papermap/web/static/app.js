@@ -442,6 +442,28 @@
     });
     const del = panel.querySelector('[data-action="delete-paper"]');
     del && del.addEventListener("click", () => window.pmDeletePapers([id]));
+    const keepTrial = panel.querySelector('[data-action="trial-keep"]');
+    keepTrial && keepTrial.addEventListener("click", async () => {
+      keepTrial.disabled = true;
+      const j = await api(`/api/trial/${id}/keep`);
+      keepTrial.disabled = false;
+      if (!j.ok) return;
+      toast(j.classifying ? t("已收录到文献库，正在分类、加入学科页…") : t("已收录到文献库"));
+      const bar = panel.querySelector("[data-trial-bar]"); if (bar) bar.remove();
+      refreshSidebar();
+    });
+    const dropTrial = panel.querySelector('[data-action="trial-drop"]');
+    dropTrial && dropTrial.addEventListener("click", async () => {
+      if (!(await dialog(t("丢掉这篇试读论文？") + "\n\n" + t("它会移到回收站（可以在「已删除 / 已忽略」里恢复），新文献里也不会再推荐它。"), { okText: t("丢掉"), danger: true }))) return;
+      let j = await api(`/api/trial/${id}/drop`);
+      if (j.confirm) {
+        if (!(await dialog(t("这篇论文已经有 {n} 条证据摘录。丢掉后这些摘录也会从证据笔记里隐藏（恢复论文后回来）。仍然丢掉？").replace("{n}", j.evidence), { okText: t("丢掉"), danger: true }))) return;
+        j = await api(`/api/trial/${id}/drop`, { confirm: true });
+      }
+      if (!j.ok) return;
+      toast(t("已丢掉"));
+      const u = new URL(location.href); u.searchParams.delete("id"); location.href = u.href;
+    });
     const restore = panel.querySelector('[data-action="restore-paper"]');
     restore && restore.addEventListener("click", async () => {
       const j = await api(`/paper/${id}/restore`);
@@ -594,7 +616,7 @@
   async function api(url, body = {}) {
     const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ csrf, ...body }) });
     const j = await r.json().catch(() => ({ ok: false, message: "HTTP " + r.status }));
-    if (!j.ok && !j.need_ack) toast(j.message || t("操作失败"));
+    if (!j.ok && !j.need_ack && !j.confirm) toast(j.message || t("操作失败"));
     return j;
   }
   // Only the sidebar's counts and entries (keeps the open paper as it is).

@@ -320,6 +320,13 @@
   <p><label class="check"><input type="checkbox" name="tracking_enabled" value="1" {{ 'checked' if trk.enabled is not defined or trk.enabled }}> {{ _("每天自动检查新文献（PaperMap 打开时检查；关机几天后会从上次成功的位置补查）") }}</label></p>
   <p><label class="check"><input type="checkbox" name="tracking_digest" value="1" {{ 'checked' if trk.digest is not defined or trk.digest }}> {{ _("每周发一次简报：本周最值得读的 5 篇（系统通知 + 「新文献」页顶部）") }}</label></p>
   <p><label class="check"><input type="checkbox" name="tracking_model_rank" value="1" {{ 'checked' if trk.model_rank is not defined or trk.model_rank }}> {{ _("用主模型给得分最高的 30 篇精排并写一句理由（每次检查约 1 次模型调用）") }}</label></p>
+  <p><label class="check"><input type="checkbox" name="tracking_translate" value="1" {{ 'checked' if trk.translate is not defined or trk.translate }}> {{ _("自动翻译候选的题目和摘要（用「翻译服务」的默认服务；只发送公开的题目和摘要）") }}</label></p>
+  <label for="tracking_take_in_to">{{ _("「收进来」的论文先放到") }}</label>
+  <select id="tracking_take_in_to" name="tracking_take_in_to">
+    <option value="trial" {{ 'selected' if trk.take_in_to != 'library' }}>{{ _("试读区（读完再决定收录还是丢掉）") }}</option>
+    <option value="library" {{ 'selected' if trk.take_in_to == 'library' }}>{{ _("直接收录到文献库") }}</option>
+  </select>
+  <p><label class="check"><input type="checkbox" name="tracking_trial_all" value="1" {{ 'checked' if trk.trial_all_imports }}> {{ _("拖进窗口和入口文件夹的新 PDF 也先进试读区") }}</label></p>
   <label for="openalex_api_key">{{ _("OpenAlex API Key（可选，免费）") }}</label>
   <input type="password" id="openalex_api_key" name="openalex_api_key" autocomplete="off" placeholder="{{ _('已保存；留空保持不变') if cfg.metadata.openalex_api_key else _('不填也能用，但每天额度很小') }}">
   {% if cfg.metadata.openalex_api_key %}<label class="check small"><input type="checkbox" name="clear_openalex_key" value="1"> {{ _("清除已保存的 Key") }}</label>{% endif %}

@@ -106,6 +106,8 @@ class Pipeline:
         self._jobs = None
         self._taxonomy: Taxonomy | None = None
         self._taxonomy_sig: tuple | None = None
+        # Downloads from the new-literature page: path -> (candidate id, "trial" / "library")
+        self.take_in_paths: dict[str, tuple[int, str]] = {}
 
     # ------------------------------------------------------------------ files
     def handle_path(self, path: str | Path) -> str:
@@ -210,6 +212,7 @@ class Pipeline:
         self.registry.add_doi(pid, verified, "preprint" if meta.get("type") == "posted-content" else "published")
         self.registry.upsert_file(sha, str(p), st.st_size, st.st_mtime, pid)
         self.registry.log("info", f"New paper: {meta.get('title', '')[:120]} ({verified}, via {source})", pid)
+        self._maybe_trial(pid, p, verified)
         return "registered" if register_only else self.process_paper(pid)
 
     # ------------------------------------------------------------ DOI checks
@@ -297,6 +300,7 @@ class Pipeline:
             status_detail=f"Candidate DOI {best.doi} ({best.source}) did not match the PDF title",
         )
         self.registry.upsert_file(sha, str(p), st.st_size, st.st_mtime, pid)
+        self._maybe_trial(pid, p, None)
         self.registry.log("warning", f"DOI not verified for {p.name}; candidate {best.doi} needs review", pid)
         return "doi_unverified"
 
@@ -313,6 +317,7 @@ class Pipeline:
                     return self._resume_if_pending(row["id"]) or "duplicate_title"
         meta = {"title": title, "authors": [], "year": None, "journal": "", "doi": None}
         pid = self.registry.create_paper(title=title, meta_json=meta, status="new", status_detail="No DOI found")
+        self._maybe_trial(pid, p, None)
         self.registry.upsert_file(sha, str(p), st.st_size, st.st_mtime, pid)
         self.registry.log("info", f"New paper without DOI: {title[:120]}", pid)
         return "registered" if register_only else self.process_paper(pid)
@@ -413,7 +418,9 @@ class Pipeline:
             f"Card written for paper #{paper_id} ({result.prompt_tokens}+{result.completion_tokens} tokens, ${result.cost_usd:.4f})",
             paper_id,
         )
-        self.classify_paper(paper_id)
+        in_trial = bool(self.registry.get_paper(paper_id)["trial"])
+        if not in_trial:  # trial papers are classified when the user keeps them
+            self.classify_paper(paper_id)
         self.place_pdfs(paper_id)
         try:
             from . import zotero
@@ -422,7 +429,8 @@ class Pipeline:
         except Exception:  # noqa: BLE001
             log.exception("applying Zotero notes failed")
         self.reindex(paper_id)
-        self._match_gaps(paper_id)
+        if not in_trial:
+            self._match_gaps(paper_id)
         threading.Thread(target=self._fetch_citations, args=(paper_id,), daemon=True).start()
         try:
             if source_pdf is None:
@@ -453,6 +461,15 @@ class Pipeline:
         )
         if rel != row["kb_path"]:
             self.registry.update_paper(paper_id, kb_path=rel)
+
+    def _maybe_trial(self, paper_id: int, path: Path, doi: str | None) -> None:
+        from . import trial
+
+        try:
+            if trial.wants(self, path, doi, paper_id):
+                trial.mark(self.registry, paper_id)
+        except Exception:  # noqa: BLE001 - never lose a new paper over the trial flag
+            log.exception("trial check failed for paper %s", paper_id)
 
     def _fallback_id(self, paper_id: int) -> str:
         row = self.registry.one("SELECT sha256 FROM files WHERE paper_id=? ORDER BY id LIMIT 1", (paper_id,))
@@ -529,7 +546,7 @@ class Pipeline:
 
     def classify_paper(self, paper_id: int) -> str:
         row = self.registry.get_paper(paper_id)
-        if row is None or row["status"] != "done":
+        if row is None or row["status"] != "done" or row["trial"]:
             return "skipped"
         try:
             tax = self.taxonomy()
@@ -587,9 +604,9 @@ class Pipeline:
             rows = self.registry.list_papers(status="done", limit=10**6)
         elif mode == "stale":
             rows = self.registry.query(
-                "SELECT * FROM papers WHERE status='done' AND (classify_key IS NULL OR classify_key != ?)", (key,))
+                "SELECT * FROM papers WHERE status='done' AND trial=0 AND (classify_key IS NULL OR classify_key != ?)", (key,))
         else:
-            rows = self.registry.query("SELECT * FROM papers WHERE status='done' AND classify_key IS NULL")
+            rows = self.registry.query("SELECT * FROM papers WHERE status='done' AND trial=0 AND classify_key IS NULL")
         counts: dict[str, int] = {}
         for row in rows:
             with self._lock:

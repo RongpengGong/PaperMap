@@ -7,11 +7,14 @@ import threading
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse
 
-from .. import tracking
+from .. import i18n, tracking, trial, tracking_translate
 
 
 def mount_tracking(app, config, registry, pipeline, render, csrf_token):
     tracking.ensure_schema(registry)
+
+    def msg(exc: Exception) -> str:
+        return i18n.translate(i18n.config_language(config), str(exc))
 
     def check(body: dict) -> None:
         csrf = body.get("csrf")
@@ -26,7 +29,13 @@ def mount_tracking(app, config, registry, pipeline, render, csrf_token):
             tracking.sync_watches(registry, pipeline.taxonomy())
         except Exception:  # noqa: BLE001 - a broken taxonomy must not hide the page
             tracking.sync_watches(registry, None)
-        return render(request, "tracking.html", status=status, items=tracking.candidates(registry, status),
+        items = tracking.candidates(registry, status)
+        tr_lang = tracking_translate.target(config) if tracking_translate.enabled(config) else None
+        if tr_lang and any(c["status"] in tracking_translate.ACTIVE and not c["title_tr"] for c in items):
+            tracking_translate.start(pipeline)
+        return render(request, "tracking.html", status=status, items=items,
+                      tr_lang=tr_lang, tr_running=tracking_translate.running(),
+                      trial_settings=trial.settings(config),
                       counts=tracking.counts(registry), statuses=tracking.STATUSES, watches=tracking.watches(registry),
                       sources=tracking.source_status(registry), kinds=tracking.KINDS,
                       running=tracking._run_lock.locked(),  # noqa: SLF001
@@ -53,11 +62,42 @@ def mount_tracking(app, config, registry, pipeline, render, csrf_token):
         action = str(body.get("action", ""))
         try:
             if action == "take":
-                return tracking.take_in(pipeline, cid)
+                dest = body.get("dest")
+                return tracking.take_in(pipeline, cid, dest if dest in ("trial", "library") else None)
             tracking.decide(registry, cid, action)
         except ValueError as exc:
             return {"ok": False, "message": str(exc)}
         return {"ok": True}
+
+    @app.get("/api/tracking/translations")
+    def tracking_translations(ids: str = ""):
+        wanted = [int(x) for x in ids.split(",") if x.strip().isdigit()][:300]
+        items = tracking_translate.results(registry, wanted)
+        return {"running": tracking_translate.running(), "items": {str(k): v for k, v in items.items()}}
+
+    @app.post("/api/tracking/translate")
+    def tracking_translate_now(body: dict):
+        check(body)
+        return {"ok": True, "started": tracking_translate.start(pipeline)}
+
+    @app.post("/api/trial/{paper_id}/keep")
+    def trial_keep(paper_id: int, body: dict):
+        check(body)
+        try:
+            return trial.keep(pipeline, paper_id)
+        except ValueError as exc:
+            return {"ok": False, "message": msg(exc)}
+
+    @app.post("/api/trial/{paper_id}/drop")
+    def trial_drop(paper_id: int, body: dict):
+        check(body)
+        n = trial.evidence_count(registry, paper_id)
+        if n and not body.get("confirm"):
+            return {"ok": False, "confirm": True, "evidence": n}
+        try:
+            return trial.drop(pipeline, paper_id)
+        except (ValueError, OSError) as exc:
+            return {"ok": False, "message": msg(exc)}
 
     @app.post("/api/tracking/watches/{wid}")
     def tracking_watch(wid: int, body: dict):

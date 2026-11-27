@@ -105,12 +105,13 @@
     {% for cd in d.clip_digests %}<p class="small"><a href="/clips">{{ _("收藏整理") }} · {{ cd.created_at[:10] }}</a> <code>knowledge/{{ cd.kb_path }}</code></p>{% endfor %}
   </section>{% endif %}
 
-  {% set t = d.todo %}{% if t.update_cards or t.version_checks or t.gap_hits %}<section class="dg-sec">
+  {% set t = d.todo %}{% if t.update_cards or t.version_checks or t.gap_hits or t.trial_stale %}<section class="dg-sec">
     <h3>{{ _("等你核对") }}</h3>
     <ul class="dg-list">
       {% if t.update_cards %}<li><a href="/review">{{ _("{n} 张更新卡待核对", n=t.update_cards) }}</a></li>{% endif %}
       {% if t.version_checks %}<li><a href="/review">{{ _("{n} 篇出了新版本，有摘录要核对", n=t.version_checks) }}</a></li>{% endif %}
       {% if t.gap_hits %}<li><a href="/review">{{ _("{n} 条「可能回答了缺口」的提醒", n=t.gap_hits) }}</a></li>{% endif %}
+      {% if t.trial_stale %}<li><a href="/?c=trial">{{ _("{n} 篇论文在试读区放了两周以上，读一读再决定收录还是丢掉", n=t.trial_stale) }}</a></li>{% endif %}
     </ul>
   </section>{% endif %}
 

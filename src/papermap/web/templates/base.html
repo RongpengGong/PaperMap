@@ -29,6 +29,7 @@
 {%- elif name == 'digest' %}<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4M16 3v4M4 10h16M8 14h3M8 17h6"/>
 {%- elif name == 'squads' %}<circle cx="12" cy="6.5" r="2.5"/><circle cx="5.5" cy="15" r="2.2"/><circle cx="18.5" cy="15" r="2.2"/><path d="M12 9v3M12 12l-5 1.5M12 12l5 1.5M8 20c.6-1.5 2-2.5 4-2.5s3.4 1 4 2.5"/>
 {%- elif name == 'clips' %}<path d="M6 3h12v18l-6-4-6 4z"/><path d="M9.5 8.5h5"/>
+{%- elif name == 'trial' %}<path d="M3 5h5.5A3.5 3.5 0 0 1 12 8.5V20a2.5 2.5 0 0 0-2.5-2.5H3z"/><path d="M21 5h-5.5A3.5 3.5 0 0 0 12 8.5V20a2.5 2.5 0 0 1 2.5-2.5H21z"/>
 {%- elif name == 'tracking' %}<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5"/><path d="M12 12l5.5-5.5M12 2v2M22 12h-2"/>
 {%- endif %}</svg>
 {%- endmacro -%}
@@ -77,6 +78,7 @@
     {% if ic == 'papers' %}
     <a class="coll-root {{ 'active' if path == '/' and not cur_c }}" href="/" data-cid="root">{{ icon('papers') }}<span>{{ _("全部论文") }}</span><i class="n">{{ all_n }}</i></a>
     <div class="collections" id="collections">
+      <a class="coll coll-trial {{ 'active' if path == '/' and cur_c == 'trial' }}" href="/?c=trial" data-cid="trial" style="--d:0" title="{{ _("试读区：从新文献收进来的论文先放这里，读完再决定收录还是丢掉") }}"><span class="caret"></span>{{ icon('trial') }}<span class="name">{{ _("试读区") }}</span><i class="n">{{ trial_n }}</i></a>
       <a class="coll {{ 'active' if path == '/' and cur_c == 'none' }}" href="/?c=none" data-cid="none" style="--d:0"><span class="caret"></span>{{ icon('inbox') }}<span class="name">{{ _("未分组") }}</span><i class="n">{{ unfiled_n }}</i></a>
       <a class="coll coll-star {{ 'active' if path == '/' and cur_c == 'star' }}" href="/?c=star" data-cid="star" style="--d:0" title="{{ _("星标：表示你关心这篇，只影响展示和阅读顺序，不影响证据强弱") }}"><span class="caret"></span><span class="coll-ic star">★</span><span class="name">{{ _("星标") }}</span><i class="n">{{ starred_n }}</i></a>
       {% for u in purpose_counts %}<a class="coll coll-purpose {{ 'active' if path == '/' and cur_c == 'u:' ~ u.tag }}" href="/?c={{ ('u:' ~ u.tag)|urlencode }}" data-cid="u:{{ u.tag }}" style="--d:0" title="{{ _("用途") }}：{{ u.label }}"><span class="caret"></span><span class="coll-ic">#</span><span class="name">{{ u.label }}</span><i class="n">{{ u.n }}</i></a>{% endfor %}

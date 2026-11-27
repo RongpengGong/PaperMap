@@ -43,7 +43,8 @@ Under **设置 → AI 服务 → 翻译**, choose the default service for select
 
 ### Newer tools
 
-- **New literature**: daily searches of OpenAlex, PubMed and bioRxiv/medRxiv around your fields, evidence gaps and followed authors, with a weekly digest notification. "Take in" fetches a legal open-access PDF.
+- **New literature**: daily searches of OpenAlex, PubMed and bioRxiv/medRxiv around your fields, evidence gaps and followed authors, with a weekly digest notification. Titles and abstracts are translated automatically when your translation target is not English. "Put on trial" fetches a legal open-access PDF into the trial area; "Add to library" skips the trial.
+- **On trial**: below "All papers" in the sidebar. Read, translate, take notes and ask AI about a paper before it joins the library; it is not classified and stays off field pages and the knowledge map. "Keep in library" classifies it; "Drop" moves it to the trash and it is not suggested again. Papers waiting more than two weeks are mentioned once in the weekly recap.
 - **Writing**: pick papers (starred, purpose tag, group, field) and the model drafts a passage from their cards only, with every claim cited; export Word and BibTeX.
 - **Citation check**: upload a Word manuscript; each citing sentence is checked against the cited paper's own text, with a verbatim quotation and page.
 - **Clippings**: right-click any selected text to save it; a weekly AI digest groups clippings into cited knowledge points.

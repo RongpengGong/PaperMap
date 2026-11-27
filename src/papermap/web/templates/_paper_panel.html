@@ -7,6 +7,12 @@
 <article class="panel {{ 'has-pdf' if has_pdf }}" data-paper="{{ p.id }}">
   {% if p.status == 'ignored' %}<div class="notice deleted-notice">{% if p.trash_path %}{{ _("这篇论文已删除，文件在回收站：") }}<code>{{ p.trash_path }}</code>
     <button type="button" data-action="restore-paper">{{ _("恢复") }}</button>{% elif p.status_detail == 'Deleted permanently' %}{{ _("这篇论文已从回收站永久删除；同一个 PDF 以后也不会再被自动导入。") }}{% else %}{{ _("这个文件在待审核里被忽略了。") }}{% endif %}</div>{% endif %}
+  {% if p.trial and p.status != 'ignored' %}<div class="notice trial-notice" data-trial-bar>
+    <span><b>{{ _("试读中") }}</b> · {{ _("还没有进入文献库：不分类，也不出现在学科页和知识地图里。") }}{% if p.trial_at %} <span class="muted small">{{ _("收进来于") }} {{ p.trial_at[:10] }}</span>{% endif %}</span>
+    <span class="grow"></span>
+    <button type="button" data-action="trial-keep" title="{{ _("正式收录：补做分类，加入学科页；笔记、标注、译文都保留") }}">{{ _("收录到文献库") }}</button>
+    <button type="button" class="ghost" data-action="trial-drop" title="{{ _("移到回收站，以后也不会再推荐这篇") }}">{{ _("丢掉") }}</button>
+  </div>{% endif %}
   <header class="panel-head">
     <div class="title-row">
       <button type="button" class="icon-btn list-toggle" data-action="toggle-list" aria-controls="paper-list-pane" aria-expanded="true" aria-label="{{ _("收起论文列表") }}" title="{{ _("收起论文列表") }}"><span class="list-chevron" aria-hidden="true">‹</span><span class="list-caption">{{ _("展开论文列表") }}</span></button>

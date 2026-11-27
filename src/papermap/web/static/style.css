@@ -1350,3 +1350,9 @@ body.remote-touch .md, body.remote-touch .card-view { font-size:15px; }
 
 .chat-squad-pick { display:flex; align-items:center; gap:6px; margin-bottom:6px; }
 .chat-squad-pick select { flex:1; min-width:0; }
+.tr-title-tr { margin: 0 0 3px; font-size: 13.5px; line-height: 1.45; color: var(--fg); opacity: .82; }
+.tr-abs-tr { font-size: 13px; line-height: 1.65; }
+.tr-abs-orig { margin: 2px 0 4px; } .tr-abs-orig > summary { cursor: pointer; }
+.trial-notice { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px 14px 0; border-left-color: var(--accent); }
+.trial-notice button { padding: 4px 11px; }
+.trial-intro { margin: 0 12px 8px; }

@@ -37,6 +37,7 @@ from .card_view import cardify, notes_written
 from .. import remote_web
 from .. import purposes as _purposes
 from .. import versions as _versions
+from .. import trial as _trial
 import contextvars
 
 _PDF_VERSION: contextvars.ContextVar[int | None] = contextvars.ContextVar("pdf_version", default=None)
@@ -218,10 +219,11 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
             tracking_badge=_tracking_badge(registry),
             phone=mobile.sidebar(),
             collection_tree=registry.collection_tree(),
-            unfiled_n=registry.one("SELECT count(*) AS n FROM papers WHERE status != 'ignored' AND id NOT IN "
+            unfiled_n=registry.one("SELECT count(*) AS n FROM papers WHERE status != 'ignored' AND trial=0 AND id NOT IN "
                                    "(SELECT paper_id FROM paper_collections)")["n"],
-            all_n=registry.one("SELECT count(*) AS n FROM papers WHERE status != 'ignored'")["n"],
-            starred_n=registry.one("SELECT count(*) AS n FROM papers WHERE status != 'ignored' AND starred=1")["n"],
+            all_n=registry.one("SELECT count(*) AS n FROM papers WHERE status != 'ignored' AND trial=0")["n"],
+            starred_n=registry.one("SELECT count(*) AS n FROM papers WHERE status != 'ignored' AND trial=0 AND starred=1")["n"],
+            trial_n=_trial.count(registry),
             purpose_counts=_purposes.counts(registry),
             budget_ratio=(registry.month_cost() / float(config.llm.get("monthly_budget_usd") or 0))
             if float(config.llm.get("monthly_budget_usd") or 0) and not is_subscription else 0,
@@ -232,6 +234,8 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
     def paper_rows(q: str = "", status: str = "", c: str = ""):
         sql, params = ("SELECT * FROM papers WHERE status = 'ignored'" if status == "ignored"
                        else "SELECT * FROM papers WHERE status != 'ignored'"), []
+        if status != "ignored":  # the trial area (试读区) is apart from the library
+            sql += " AND trial=1" if c == "trial" else " AND trial=0"
         if c == "none":
             sql += " AND id NOT IN (SELECT paper_id FROM paper_collections)"
         elif c == "star":
@@ -381,7 +385,7 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
         bulk = pipeline.estimate() if pipeline.hold and pipeline.pending_count() else None
         selected = id if id is not None else (papers[0]["id"] if papers else None)
         rcounts = {r["read_status"]: r["n"] for r in registry.query(
-            "SELECT read_status, count(*) AS n FROM papers WHERE status='done' GROUP BY read_status")}
+            "SELECT read_status, count(*) AS n FROM papers WHERE status='done' AND trial=0 GROUP BY read_status")}
         rcounts["starred"] = registry.one("SELECT count(*) AS n FROM papers WHERE starred=1")["n"]
         return render(request, "index.html", papers=papers, labels=labels, counts=registry.status_counts(), rcounts=rcounts,
                       status=status, q=q, c=c, bulk=bulk, pending_n=pipeline.pending_count(), selected=selected,
@@ -2125,7 +2129,8 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
         return render(request, "taxonomy.html", tax=tax, spec=spec, is_builtin=path is None, text=text,
                       builtin=BUILTIN, saved=saved, error=error or error_now, started=started,
                       stale=pipeline.stale_classification_count(),
-                      unclassified=registry.one("SELECT count(*) AS n FROM papers WHERE status='done' AND classify_key IS NULL")["n"],
+                      unclassified=registry.one("SELECT count(*) AS n FROM papers WHERE status='done' AND trial=0 "
+                                                "AND classify_key IS NULL")["n"],
                       custom_path=config.data_dir / "taxonomy.yaml")
 
     @app.post("/taxonomy/preset")
@@ -2334,6 +2339,9 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
         tracking_enabled: str = Form(""),
         tracking_model_rank: str = Form(""),
         tracking_digest: str = Form(""),
+        tracking_translate: str = Form(""),
+        tracking_take_in_to: str = Form("trial"),
+        tracking_trial_all: str = Form(""),
         tr_default: str = Form("bilibili"),
         tr_bilibili_model: str = Form("Index-Translate-35B-A3B"),
         tr_target: str = Form("auto"),
@@ -2465,6 +2473,9 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
             tr["enabled"] = bool(tracking_enabled)
             tr["model_rank"] = bool(tracking_model_rank)
             tr["digest"] = bool(tracking_digest)
+            tr["translate"] = bool(tracking_translate)
+            tr["take_in_to"] = tracking_take_in_to if tracking_take_in_to in ("trial", "library") else "trial"
+            tr["trial_all_imports"] = bool(tracking_trial_all)
         config.validate()
         path = config.save()
         try:

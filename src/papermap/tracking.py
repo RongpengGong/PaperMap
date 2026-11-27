@@ -74,9 +74,19 @@ CREATE TABLE IF NOT EXISTS track_state (key TEXT PRIMARY KEY, value TEXT);
 """
 
 
+# Columns added later: where "take in" sends the paper, and the translated title / abstract.
+CANDIDATE_COLUMNS = {"dest": "TEXT NOT NULL DEFAULT 'library'",  # trial (试读区) / library
+                     "title_tr": "TEXT NOT NULL DEFAULT ''", "abstract_tr": "TEXT NOT NULL DEFAULT ''",
+                     "tr_sig": "TEXT", "tr_error": "TEXT"}
+
+
 def ensure_schema(registry: Registry) -> None:
     with registry._lock:  # noqa: SLF001
         registry.conn.executescript(SCHEMA)
+        have = {r[1] for r in registry.conn.execute("PRAGMA table_info(track_candidates)")}
+        for col, decl in CANDIDATE_COLUMNS.items():
+            if col not in have:
+                registry.conn.execute(f"ALTER TABLE track_candidates ADD COLUMN {col} {decl}")
         registry.conn.commit()
 
 
@@ -232,7 +242,8 @@ class OpenAlexSource:
             return self._get(f"author.id:{watch['ref']},{base}", False, 100)
         if watch["kind"] == "cites":
             ids = [r["openalex_id"] for r in registry.query(
-                "SELECT openalex_id FROM papers WHERE openalex_id IS NOT NULL AND status='done' ORDER BY id DESC")]
+                "SELECT openalex_id FROM papers WHERE openalex_id IS NOT NULL AND status='done' AND trial=0 "
+                "ORDER BY id DESC")]
             out = []
             for i in range(0, len(ids), 100):  # OR of at most 100 values per filter
                 out += self._get(f"cites:{'|'.join(ids[i:i + 100])},{base}", False, 100)
@@ -511,7 +522,7 @@ def _library_keys(registry: Registry) -> tuple[set, set, dict]:
     dois = {r["doi"] for r in registry.query("SELECT doi FROM papers WHERE doi IS NOT NULL")}
     dois |= {r["doi"] for r in registry.query("SELECT doi FROM paper_dois")}
     oa = {r["openalex_id"]: r["id"] for r in registry.query(
-        "SELECT id, openalex_id FROM papers WHERE openalex_id IS NOT NULL AND status!='ignored'")}
+        "SELECT id, openalex_id FROM papers WHERE openalex_id IS NOT NULL AND status!='ignored' AND trial=0")}
     titles = {title_key(r["title"]): r["id"] for r in registry.query("SELECT id, title FROM papers WHERE title IS NOT NULL")}
     return {d.lower() for d in dois if d}, set(oa), titles
 
@@ -620,7 +631,7 @@ def _profile(registry: Registry) -> str:
     qs = [r["title"] for r in registry.query("SELECT title FROM evidence_questions WHERE status='active' LIMIT 12")]
     gaps = [r["text"] for r in registry.query("SELECT text FROM question_gaps WHERE status='open' LIMIT 12")]
     titles = [r["title"] for r in registry.query(
-        "SELECT title FROM papers WHERE status='done' ORDER BY starred DESC, id DESC LIMIT 25")]
+        "SELECT title FROM papers WHERE status='done' AND trial=0 ORDER BY starred DESC, id DESC LIMIT 25")]
     return ("FIELDS: " + "; ".join(fields) + "\nRESEARCH QUESTIONS: " + " | ".join(qs) +
             "\nOPEN EVIDENCE GAPS: " + " | ".join(gaps) + "\nRECENT / STARRED PAPERS IN THE LIBRARY:\n- " + "\n- ".join(titles))
 
@@ -720,6 +731,9 @@ def run(pipeline, force: bool = False) -> dict:
                 errors.append(f"模型精排：{str(exc)[:200]}")
         prune(registry)
         _state(registry, "last_run", now_iso())
+        from . import tracking_translate
+
+        tracking_translate.start(pipeline)
         try:
             maybe_digest(config, registry)
         except Exception as exc:  # noqa: BLE001 - the digest is a nicety
@@ -848,7 +862,7 @@ def sync_library(registry: Registry) -> None:
         "WHERE c.status!='imported'")
     rows += registry.query(
         "SELECT c.id, d.paper_id AS pid FROM track_candidates c JOIN paper_dois d ON lower(d.doi)=c.doi "
-        "WHERE c.status!='imported'")
+        "JOIN papers p ON p.id=d.paper_id AND p.status!='ignored' WHERE c.status!='imported'")
     for r in rows:
         registry.execute("UPDATE track_candidates SET status='imported', paper_id=?, decided_at=COALESCE(decided_at, ?) "
                          "WHERE id=?", (r["pid"], now_iso(), r["id"]))
@@ -866,6 +880,7 @@ def candidates(registry: Registry, status: str = "new", limit: int = 200) -> lis
     watch = {r["id"]: r for r in registry.query("SELECT * FROM track_watches")}
     lib_by_oa = {r["openalex_id"]: r for r in registry.query(
         "SELECT id, openalex_id, first_author, year FROM papers WHERE openalex_id IS NOT NULL")}
+    in_trial = {r["id"] for r in registry.query("SELECT id FROM papers WHERE trial=1 AND status!='ignored'")}
     gaps = {r["id"]: r for r in registry.query("SELECT g.id, g.text, q.title AS question, q.id AS qid FROM question_gaps g "
                                                "JOIN evidence_questions q ON q.id=g.question_id")}
     hits_by: dict[int, list] = {}
@@ -898,6 +913,7 @@ def candidates(registry: Registry, status: str = "new", limit: int = 200) -> lis
                                 "question": gaps[gid]["question"], "qid": gaps[gid]["qid"]})
         d["reasons"] = reasons
         d["sources"] = sorted({s for v in by_watch.values() for s in v})
+        d["in_trial"] = d.get("paper_id") in in_trial
         out.append(d)
     return out
 
@@ -990,12 +1006,21 @@ def expand_urls(urls: list[str]) -> list[str]:
     return out
 
 
-def take_in(pipeline, cid: int) -> dict:
-    """Fetch a legal open-access PDF for a candidate and hand it to the normal import."""
+def take_in(pipeline, cid: int, dest: str | None = None) -> dict:
+    """Fetch a legal open-access PDF for a candidate and hand it to the normal import.
+
+    ``dest``: "trial" puts the paper in the trial area (试读区) first, "library" takes it in directly;
+    None uses the setting (trial by default). A PDF dragged in later for a "wanted" candidate goes
+    to the same place (matched by DOI)."""
+    from . import trial
+
     registry = pipeline.registry
+    ensure_schema(registry)
     c = registry.one("SELECT * FROM track_candidates WHERE id=?", (cid,))
     if c is None:
         raise ValueError("这条候选不存在。")
+    dest = dest if dest in ("trial", "library") else trial.settings(pipeline.config)["take_in_to"]
+    registry.execute("UPDATE track_candidates SET dest=? WHERE id=?", (dest, cid))
     sync_library(registry)
     if registry.one("SELECT status FROM track_candidates WHERE id=?", (cid,))["status"] == "imported":
         return {"ok": True, "already": True}
@@ -1012,11 +1037,12 @@ def take_in(pipeline, cid: int) -> dict:
         path = _download(u, pipeline.config.imported_dir, name)
         if path is not None:
             registry.execute("UPDATE track_candidates SET status='wanted', decided_at=? WHERE id=?", (now_iso(), cid))
+            pipeline.take_in_paths[str(Path(path).expanduser().resolve())] = (cid, dest)
             threading.Thread(target=_import_then_sync, args=(pipeline, path), daemon=True).start()
             registry.log("info", f"Tracking: downloaded open-access PDF for {c['doi'] or c['title'][:60]}")
-            return {"ok": True, "downloaded": True, "url": u}
+            return {"ok": True, "downloaded": True, "url": u, "dest": dest}
     registry.execute("UPDATE track_candidates SET status='wanted', decided_at=? WHERE id=?", (now_iso(), cid))
-    return {"ok": True, "downloaded": False, "landing": c["landing"] or (f"https://doi.org/{c['doi']}" if c["doi"] else "")}
+    return {"ok": True, "downloaded": False, "dest": dest, "landing": c["landing"] or (f"https://doi.org/{c['doi']}" if c["doi"] else "")}
 
 
 def _import_then_sync(pipeline, path: Path) -> None:
