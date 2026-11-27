@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block title %}{{ team.name or _("新建小队") }} - {{ _("智能体小队") }}{% endblock %}
+{% block content %}
+<div class="sqt" id="sqt" data-id="{{ team_id or '' }}" data-remote="{{ 1 if request.state.remote else 0 }}" data-kind="team">
+  <p class="muted small"><a href="/squads">← {{ _("智能体小队") }}</a></p>
+  <h2>{{ _("编辑小队") if team_id else _("新建小队") }}</h2>
+  <p class="muted small">{{ _("小队是成员的集合。成员也可以单独对话。成员只读你的文献库，所有改动都作为提议交给你确认。") }}</p>
+
+  <div class="sqt-layout">
+    <div class="sqt-form">
+      <fieldset class="card sqt-box">
+        <legend>{{ _("基本信息") }}</legend>
+        <p class="muted small">{{ _("名字必填；简介会显示在小队卡片上。两项都能之后改。") }}</p>
+        <label><span>{{ _("名字") }} <span class="req">*</span></span>
+          <input type="text" id="sqt_name" maxlength="60" value="{{ team.name }}" placeholder="{{ _("例如：肝纤维化证据核对") }}"></label>
+        <p class="error small" id="sqt_name_err" hidden>{{ _("名字不能为空") }}</p>
+        <label>{{ _("简介（可选）") }}
+          <textarea id="sqt_desc" rows="3" maxlength="500" placeholder="{{ _("这个小队负责什么") }}">{{ team.description }}</textarea></label>
+        <div class="row small">
+          <button type="button" class="secondary" id="sqt_describe">{{ _("自动生成简介") }}</button>
+          <span class="muted">{{ _("也可以自己写；点「自动生成简介」会按名字、成员和分工起草，用一次主模型。") }}</span>
+        </div>
+      </fieldset>
+
+      <fieldset class="card sqt-box">
+        <legend>{{ _("成员") }}</legend>
+        <p class="muted small">{{ _("从成员库里勾选，最多 8 位。最后写报告的成员负责交出小队的结果。") }}</p>
+        <div class="sqt-pick">
+          {% for m in builtin_members + my_members %}
+          <label class="sqt-mem">
+            <input type="checkbox" name="sqt_member" value="{{ m.key }}" {{ 'checked' if m.key in team.members }}>
+            <span><span><b>{{ m.name }}</b>{% if m.builtin %} <span class="chip">{{ _("内置") }}</span>{% endif %}</span>
+              <span class="muted small">{{ (m.description or m.brief)[:90] }}{{ '…' if (m.description or m.brief)|length > 90 }}</span></span>
+          </label>
+          {% endfor %}
+        </div>
+        <div class="row small"><a href="/squads/member/new" target="_self">{{ _("＋ 新建成员") }}</a></div>
+        <label>{{ _("写最终报告的成员") }}
+          <select id="sqt_final" data-current="{{ team.final_member }}"></select></label>
+      </fieldset>
+
+      <fieldset class="card sqt-box">
+        <legend>{{ _("运行环境") }}</legend>
+        <p class="muted small">{{ _("决定小队运行时看哪些论文、队长用哪个模型、怎么分工。三项都可以留空：范围留空就是整个文献库，模型留空就按「小队设置」里的队长模型。") }}</p>
+        <label>{{ _("范围（可选）") }}
+          <select id="sqt_scope">{% for v, label in scopes %}<option value="{{ v }}" {{ 'selected' if v == team.scope }}>{{ label }}</option>{% endfor %}</select></label>
+        <p class="muted small">{{ _("成员列论文和全文搜索时只看范围内的论文；读具体某篇不受限制。") }}</p>
+        <label>{{ _("队长模型（可选）") }}</label>
+        <ol class="sqs-cands" data-cands="lead">{% for c in team.lead_models %}<li data-cand data-model="{{ c.model }}" data-effort="{{ c.effort }}"></li>{% endfor %}</ol>
+        <div class="row small"><button type="button" class="link small" data-add-cand="lead">{{ _("＋ 加一个模型") }}</button>
+          <span class="muted">{{ _("留空表示按「小队设置」。排在前面的出错时用下一个。") }}</span></div>
+        <label>{{ _("队长怎么分工（可选）") }}
+          <textarea id="sqt_lead" rows="6" maxlength="4000" placeholder="{{ _("例如：先让检索员找出相关论文，每篇交给一位精读员，再让质疑员找反证，最后由执笔员写报告。") }}">{{ team.lead_brief }}</textarea></label>
+      </fieldset>
+
+      {% if not request.state.remote %}
+      <div class="row">
+        <button type="button" id="sqt_save">{{ _("保存") if team_id else _("创建") }}</button>
+        <a class="ghost-btn" href="/squads">{{ _("取消") }}</a>
+        <span class="grow"></span>
+        {% if team_id %}<button type="button" class="ghost-btn danger-btn" id="sqt_delete">{{ _("删除小队") }}</button>{% endif %}
+      </div>
+      <p class="error small" id="sqt_err" hidden></p>
+      {% endif %}
+    </div>
+
+    <aside class="sqt-side">
+      <h4>{{ _("预览") }}</h4>
+      <div class="card sqt-preview">
+        <b id="pv_name"></b>
+        <div class="small" id="pv_count"></div>
+        <div class="small" id="pv_desc"></div>
+        <div class="squad-members small" id="pv_members"></div>
+        <div class="muted small" id="pv_env"></div>
+      </div>
+      {% if team_id and not request.state.remote %}
+      <div class="card sqt-runbox">
+        <h4>{{ _("运行这个小队") }}</h4>
+        <label>{{ _("这次要它做什么") }}<textarea id="sqt_goal" rows="3" maxlength="2000"></textarea></label>
+        <div class="row small">
+          <label>{{ _("费用上限（美元，0 = 不限）") }} <input type="number" id="sqt_cap" min="0" max="50" step="0.1" value="{{ squad_defaults.default_cap_usd }}" style="width:5em"></label>
+        </div>
+        <div class="muted small" id="sqt_estimate"></div>
+        <div class="row"><button type="button" id="sqt_run">{{ _("开始") }}</button></div>
+        <p class="muted small">{{ _("保存后的改动才会用在下一次运行；正在运行的小队不受影响。") }}</p>
+        <p class="error small" id="sqt_run_err" hidden></p>
+      </div>
+      {% endif %}
+    </aside>
+  </div>
+</div>
+<script type="application/json" id="sqs_roster">{{ roster|tojson }}</script>
+<script type="application/json" id="sqt_template">{{ team.template|tojson }}</script>
+{% endblock %}
+{% block scripts %}
+<script src="/static/squad-teams.js?v={{ static_v }}"></script>
+{% endblock %}

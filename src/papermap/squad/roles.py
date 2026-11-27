@@ -194,7 +194,7 @@ PAPER_ONLY = {"deep"}
 
 
 def roster(t: Template) -> str:
-    return "\n".join(f"- {m.key}: {m.brief[:220]}" for m in t.members.values())
+    return "\n".join(f"- {m.key} ({m.label}): {m.brief[:220]}" for m in t.members.values())
 
 
 def configured(key: str, s: dict) -> Template:

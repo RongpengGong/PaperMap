@@ -18,7 +18,7 @@ from datetime import datetime
 from ..jobs import _worker_lock
 from ..llm import BudgetExceeded, LLMError, LLMNotConfigured, compute_cost
 from ..registry import now_iso
-from . import cite, roles, store, tools
+from . import cite, roles, store, teams, tools
 from . import messages as M
 from . import models
 
@@ -109,15 +109,27 @@ def role_calls(template: str, params: dict, available: int = 0) -> dict[str, int
     return {"lead": 3, **calls}
 
 
+def resolve(config, template: str, params: dict) -> tuple[roles.Template, dict]:
+    """The team a run uses and the squad settings it runs with. Built-in squads come from
+    ``roles``; the researcher's own squads and single-member chats ('team' / 'solo') from the
+    snapshot stored with the run."""
+    s = models.settings(config)
+    if template in ("team", "solo"):
+        snap = params["team"]
+        return teams.template_of(snap), teams.role_settings(s, snap)
+    return roles.configured(template, s), s
+
+
 def estimate(config, template: str, params: dict, available: int = 0) -> dict:
     """Calls and money per model: paid models in dollars, subscriptions in calls (their quota)."""
-    s = models.settings(config)
-    t = roles.configured(template, s)
+    t, s = resolve(config, template, params)
     picker = models.RoleModels(config, s)
     by: dict[str, dict] = {}
     usd = 0.0
     total = 0
-    for role, n in role_calls(template, params, available).items():
+    calls = (teams.estimate_calls(params["team"], template == "solo") if template in ("team", "solo")
+             else role_calls(template, params, available))
+    for role, n in calls.items():
         if role != "lead" and role not in t.members:
             continue
         pick = picker.pick(role)
@@ -224,9 +236,10 @@ class Squad:
         self.llm = pipeline.llm
         self.run_id = run_id
         self.info = store.get_run(self.reg, run_id)
-        self.s = models.settings(self.config)
-        self.t = roles.configured(self.info["template"], self.s)
+        self.t, self.s = resolve(self.config, self.info["template"], self.info["params"])
         self.params = {**self.t.params, **self.info["params"]}
+        self.solo = self.info["template"] == "solo"
+        self.scope_ids = (self.params.get("team") or {}).get("scope_ids")
         self.models = models.RoleModels(self.config, self.s)
         self.clients: dict[str, object] = {}
         self.abort: Exception | None = None
@@ -279,7 +292,7 @@ class Squad:
     # -- main loop
     def run(self) -> None:
         reg = self.reg
-        if not store.tasks(reg, self.run_id):
+        if not store.tasks(reg, self.run_id) and not self.solo:
             store.log(reg, self.run_id, "system", "note", M.STARTED)
             self.lead_turn()
         parallel = int(self.params.get("parallel") or self.s.get("parallel") or DEFAULT_PARALLEL)
@@ -296,7 +309,7 @@ class Squad:
                         wait(list(running))
                         self._collect(running, all_done=True)
                     raise self.abort
-                if store.pending_messages(reg, self.run_id, "lead"):
+                if not self.solo and store.pending_messages(reg, self.run_id, "lead"):
                     self.lead_turn()
                 board = store.tasks(reg, self.run_id)
                 status = {t["key"]: t["status"] for t in board}
@@ -314,6 +327,8 @@ class Squad:
                     for t in queued:
                         store.set_task(reg, self.run_id, t["key"], blocked_by_json="[]")
                     continue
+                if self.solo:
+                    break
                 run = store.get_run(reg, self.run_id)
                 if run["lead_turns"] >= MAX_LEAD_TURNS:
                     break
@@ -347,8 +362,37 @@ class Squad:
             lines.append(line)
         return "\n".join(lines) or "(empty: plan the work)"
 
+    def _scope_text(self) -> str:
+        snap = self.params.get("team") or {}
+        if not snap.get("scope"):
+            return ""
+        ids = snap.get("scope_ids") or []
+        if not ids:
+            return f"SCOPE: {snap.get('scope_label', '')} (no library papers in it yet)."
+        rows = self.reg.query(f"SELECT id, title, first_author, year FROM papers WHERE status='done' AND id IN "
+                              f"({','.join('?' * len(ids[:60]))}) ORDER BY year DESC", tuple(ids[:60]))
+        lines = [f"[P{r['id']}] {r['first_author'] or '?'} {r['year'] or ''} — {r['title']}" for r in rows]
+        more = f"\n(and {len(ids) - 60} more; list_papers shows them)" if len(ids) > 60 else ""
+        q = ""
+        if snap["scope"].startswith("q:"):
+            row = self.reg.one("SELECT id, title FROM evidence_questions WHERE id=?", (int(snap["scope"][2:]),))
+            q = f" The research question is Q{row['id']}: {row['title']} (use question_evidence)." if row else ""
+        return (f"SCOPE: {snap.get('scope_label', '')}. Work with these library papers unless the researcher says "
+                f"otherwise (list_papers and search_library are limited to them by default).{q}\n" + "\n".join(lines) + more)
+
     def _brief(self) -> str:
         p = self.params
+        if self.info["template"] == "team":
+            snap = p["team"]
+            parts = [f"Goal: the researcher's goal above, worked on by the team '{snap['name']}'."]
+            if snap.get("description"):
+                parts.append(f"What this team is for: {snap['description']}")
+            parts.append("How the researcher wants the work split (follow it as far as the goal allows):\n"
+                         + snap["lead_brief"] if snap.get("lead_brief") else
+                         "Plan sensibly: find the relevant material first, let members work on independent parts in "
+                         "parallel, have the work checked where a member can do that, and end with the final task.")
+            parts.append(self._scope_text())
+            return "\n\n".join(x for x in parts if x)
         extra = {
             "max_papers": p.get("max_papers", 8),
             "external": "Also search outside literature (external_search)." if p.get("external", True)
@@ -443,7 +487,7 @@ class Squad:
         if member is None:
             store.set_task(reg, self.run_id, task["key"], status="error", result={"summary": "unknown member"})
             return
-        ctx = tools.Ctx(self.pipeline, self.run_id, task["key"], member.key)
+        ctx = tools.Ctx(self.pipeline, self.run_id, task["key"], member.key, self.scope_ids)
         system = MEMBER_SYSTEM.format(member=member.key, brief=member.brief, catalog=tools.catalog(member.tools),
                                       lang=_lang(self.config))
         board = {t["key"]: t for t in store.tasks(reg, self.run_id)}
@@ -504,8 +548,25 @@ class Squad:
         store.log(reg, self.run_id, member.key, "result", summary, task["key"])
 
     def _member_prompt(self, task, inputs, notes, history, step, max_steps, last) -> str:
-        parts = [f"TEAM GOAL: {self.info['goal'] or self.t.label}", "",
-                 f"YOUR TASK ({task['key']}): {task['title']}", task["instructions"] or ""]
+        if self.solo:
+            parts = ["YOU ARE TALKING WITH THE RESEARCHER DIRECTLY (no team lead). Answer their latest message.", ""]
+            earlier = [t for t in store.tasks(self.reg, self.run_id) if t["key"] != task["key"] and t["status"] == "done"]
+            if earlier:
+                parts += ["CONVERSATION SO FAR (oldest first):"]
+                for t in earlier[-8:]:
+                    parts += [f"RESEARCHER: {t['instructions']}",
+                              f"YOU: {((t['result'] or {}).get('summary') or '')[:3000]}", ""]
+            parts += [f"YOUR TASK ({task['key']}): answer the researcher's latest message.",
+                      f"RESEARCHER'S LATEST MESSAGE: {task['instructions']}"]
+            scope = self._scope_text()
+            if scope:
+                parts += ["", scope]
+        else:
+            parts = [f"TEAM GOAL: {self.info['goal'] or self.t.label}", "",
+                     f"YOUR TASK ({task['key']}): {task['title']}", task["instructions"] or ""]
+            if self.scope_ids is not None:
+                parts += ["", f"SCOPE: {self.params['team'].get('scope_label', '')} — list_papers and search_library "
+                          "show only papers in scope unless you pass all=true."]
         if inputs:
             parts += ["", "RESULTS OF EARLIER TASKS YOU DEPEND ON:"] + inputs
         if notes:
@@ -524,6 +585,8 @@ class Squad:
 
     # -- the result
     def finalize(self) -> None:
+        if self.solo:
+            return self._finalize_solo()
         reg = self.reg
         board = store.tasks(reg, self.run_id)
         final = [t for t in board if t["final"] and t["status"] == "done" and t["result"]]
@@ -578,12 +641,71 @@ class Squad:
             pass
 
 
+    def _finalize_solo(self) -> None:
+        """A single-member chat: every reply passes the source check; the whole conversation is kept
+        as one Markdown file."""
+        reg = self.reg
+        board = store.tasks(reg, self.run_id)
+        total_dropped = 0
+        for t in board:
+            res = t["result"] or {}
+            if t["status"] != "done" or not res.get("summary") or "reply" in res:
+                continue
+            text, dropped = cite.check(reg, self.run_id, res["summary"])
+            res["reply"] = cite.readable(reg, self.run_id, text)
+            res["dropped"] = dropped
+            store.set_task(reg, self.run_id, t["key"], result=res)
+            total_dropped += dropped
+        board = store.tasks(reg, self.run_id)
+        run = store.get_run(reg, self.run_id)
+        member = next(iter(self.t.members.values()))
+        lines = [f"# {run['title']}", "",
+                 f"> PaperMap · {member.label} · {datetime.now().strftime('%Y-%m-%d %H:%M')} · 模型生成，结论需核对", ""]
+        for t in board:
+            res = t["result"] or {}
+            lines += [f"**我**：{t['instructions']}", "", f"**{member.label}**：", "",
+                      res.get("reply") or res.get("summary") or "（没有回复）", ""]
+        folder = self.config.knowledge_dir / "squads"
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f"{run['created_at'][:10]}-chat-{self.run_id}.md"
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        rel = path.relative_to(self.config.knowledge_dir).as_posix()
+        last = next((t for t in reversed(board) if t["result"]), None)
+        again = any(t["status"] == "queued" for t in store.tasks(reg, self.run_id))  # asked while finishing
+        store.set_run(reg, self.run_id, status="queued" if again else "done",
+                      result_md=((last or {}).get("result") or {}).get("reply", ""),
+                      result_path=rel, dropped=run["dropped"] + total_dropped, finished_at=now_iso(), message="")
+        store.log(reg, self.run_id, "system", "done", M.DONE, data={"path": rel,
+                                                                    "pending": len(store.proposals(reg, self.run_id, "pending"))})
+
+
+def ask_member(pipeline, run_id: int, text: str) -> None:
+    """The next message of a single-member chat becomes the member's next task."""
+    reg = pipeline.registry
+    run = store.get_run(reg, run_id)
+    if run is None or run["template"] != "solo":
+        raise ValueError(M.NO_RUN)
+    text = (text or "").strip()
+    if not text or len(text) > 2000:
+        raise ValueError(M.FOLLOW_UP_LEN)
+    board = store.tasks(reg, run_id)
+    if any(t["status"] in ("queued", "running") for t in board):
+        raise ValueError(M.STILL_ANSWERING)
+    member = run["params"]["team"]["members"][0]["key"]
+    store.add_task(reg, run_id, f"t{len(board) + 1}", member, text.splitlines()[0][:200], text, [], True)
+    store.log(reg, run_id, "user", "user", text, f"t{len(board) + 1}")
+    if run["status"] != "running":
+        squad_runner(pipeline).start(run_id)
+
+
 def follow_up(pipeline, run_id: int, to: str, text: str) -> None:
     """A message from the researcher. A finished or stopped run starts again so the lead can act on it."""
     reg = pipeline.registry
     run = store.get_run(reg, run_id)
     if run is None:
         raise ValueError(M.NO_RUN)
+    if run["template"] == "solo":
+        return ask_member(pipeline, run_id, text)
     text = (text or "").strip()
     if not text or len(text) > 2000:
         raise ValueError(M.FOLLOW_UP_LEN)

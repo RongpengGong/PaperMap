@@ -11,7 +11,8 @@ from starlette.concurrency import run_in_threadpool
 from .. import chat, evidence
 from ..registry import now_iso
 from ..squad import proposals as props
-from ..squad import evaluate, models, roles, runtime, store
+from ..squad import evaluate, models, roles, runtime, store, teams
+from ..squad import tools as squad_tools
 
 STATUS = {"queued": "排队中", "running": "进行中", "stopping": "正在停止", "stopped": "已停止", "done": "已完成",
           "error": "出错", "cancelled": "已取消"}
@@ -81,14 +82,46 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
             title = tr("新文献分诊") + " " + date.today().isoformat()
         return key, title, goal, params
 
+    def run_label(template: str, params: dict | None = None) -> str:
+        if template in roles.TEMPLATES:
+            return tr(str(roles.TEMPLATES[template].label))
+        snap = (params or {}).get("team") or {}
+        if template == "solo":
+            return tr("单独对话") + " · " + (snap.get("members") or [{}])[0].get("label", "")
+        if template == "team":
+            return snap.get("name") or tr("我的小队")
+        return template
+
+    def member_labels_of(run: dict) -> dict[str, str]:
+        if run["template"] in ("team", "solo"):
+            out = {m["key"]: m["label"] for m in run["params"]["team"]["members"]}
+        else:
+            t = roles.TEMPLATES.get(run["template"])
+            out = {k: tr(str(m.label)) for k, m in (t.members.items() if t else [])}
+        out["lead"] = tr(str(roles.LEAD))
+        return out
+
+    def library_view() -> dict:
+        s = models.settings(config)
+        builtins = [teams.member_view(registry, k, s, tr) for k in teams.builtin_members()]
+        mine = teams.agents(registry)
+        labels = {m["key"]: m["name"] for m in builtins + mine}
+        team_rows = teams.teams(registry)
+        for t in team_rows:
+            t["member_labels"] = [labels.get(k, k) for k in t["members"]]
+            t["scope_label"] = teams.scope_label(registry, t["scope"], tr) if t["scope"] else ""
+        return {"builtin_members": builtins, "my_members": mine, "my_teams": team_rows}
+
     @app.get("/squads", response_class=HTMLResponse)
     def squads_page(request: Request):
         rows = store.runs(registry)
         for r in rows:
             r["status_label"] = tr(STATUS.get(r["status"], r["status"]))
-            r["template_label"] = tr(str(roles.TEMPLATES[r["template"]].label)) if r["template"] in roles.TEMPLATES else r["template"]
+            params = (store.get_run(registry, r["id"]) or {}).get("params") if r["template"] in ("team", "solo") else None
+            r["template_label"] = run_label(r["template"], params)
         return render(request, "squads.html", runs=rows, squad_templates=templates_view(), squad_defaults=models.settings(config),
-                      questions=evidence.questions(registry), candidates=available())
+                      questions=evidence.questions(registry), candidates=available(), **library_view(),
+                      scopes=teams.scope_options(registry, tr))
 
     @app.post("/api/squads/estimate")
     async def squad_estimate(request: Request):
@@ -124,10 +157,11 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
     @app.get("/squad/{rid}", response_class=HTMLResponse)
     def squad_page(request: Request, rid: int):
         run = get_run(rid)
-        t = roles.TEMPLATES.get(run["template"])
-        members = {k: tr(str(m.label)) for k, m in (t.members.items() if t else [])}
-        members["lead"] = tr(str(roles.LEAD))
-        return render(request, "squad_run.html", run=run, template_label=tr(str(t.label)) if t else run["template"],
+        members = member_labels_of(run)
+        snap = run["params"].get("team") or {}
+        return render(request, "squad_run.html", run=run, template_label=run_label(run["template"], run["params"]),
+                      solo=run["template"] == "solo", team_id=snap.get("team_id"),
+                      scope_label=snap.get("scope_label", ""),
                       member_labels=members, status_labels={k: tr(v) for k, v in STATUS.items()},
                       proposal_kinds={k: tr(v) for k, v in PROPOSAL_KINDS.items()},
                       stances={k: tr(str(v)) for k, v in evidence.STANCES.items()},
@@ -146,6 +180,10 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
             if e["who"] == "system":
                 e["text"] = tr(e["text"])
         run["message"] = tr(run["message"]) if run["message"] else ""
+        if run["template"] == "solo":
+            for t in tasks:
+                reply = (t["result"] or {}).get("reply")
+                t["reply_html"] = chat.page_links(md_html(reply)) if reply else ""
         return {"run": {k: run[k] for k in ("id", "status", "message", "cap_usd", "spent_usd", "estimate_usd", "calls",
                                             "title", "goal", "result_path", "dropped")},
                 "result_html": md_html(run["result_md"]) if run["result_md"] else "",
@@ -296,13 +334,13 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
     def squad_brief(rid: int):
         """A compact view for the chat drawer's progress card."""
         run = get_run(rid)
-        t = roles.TEMPLATES.get(run["template"])
-        label = (lambda k: tr(str(t.members[k].label)) if t and k in t.members else k)
+        names = member_labels_of(run)
+        label = (lambda k: names.get(k, k))
         tasks = [{"key": x["key"], "member": label(x["member"]), "title": x["title"], "status": x["status"]}
                  for x in store.tasks(registry, rid)]
         pending = len(store.proposals(registry, rid, "pending"))
         return {"ok": True, "id": rid, "status": run["status"], "status_label": tr(STATUS.get(run["status"], run["status"])),
-                "template_label": tr(str(t.label)) if t else run["template"], "title": run["title"],
+                "template_label": run_label(run["template"], run["params"]), "title": run["title"],
                 "spent_usd": run["spent_usd"], "cap_usd": run["cap_usd"], "message": tr(run["message"]) if run["message"] else "",
                 "tasks": tasks, "pending": pending,
                 "result_html": chat.page_links(md_html(run["result_md"])) if run["result_md"] else ""}
@@ -314,6 +352,9 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
             for k, m in t.members.items():
                 out.setdefault(k, tr(str(m.label)))
         return out
+
+    def all_labels() -> dict[str, str]:
+        return {**role_labels(), **{a["key"]: a["name"] for a in teams.agents(registry)}}
 
     def role_uses() -> dict[str, list[str]]:
         uses: dict[str, list[str]] = {"lead": [tr(str(t.label)) for t in roles.TEMPLATES.values()]}
@@ -339,8 +380,9 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
             est = await run_in_threadpool(runtime.estimate, config, t.key, params, 30)
             estimates.append({"label": tr(str(t.label)), **est})
         cards = store.scorecards(registry)
+        names = all_labels()
         for c in cards:
-            c["role_label"] = labels.get(c["role"], c["role"])
+            c["role_label"] = names.get(c["role"], c["role"])
         review = evaluate.latest(registry)
         return render(request, "squad_settings.html", roster=roster, s=s, role_order=models.ROLE_ORDER,
                       review=review, es=evaluate.eval_settings(config), review_due=evaluate.due(registry),
@@ -425,3 +467,201 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
         except ValueError as exc:
             return problem(exc)
         return {"ok": True, **res}
+
+    # ---------------------------------------------------------------- the researcher's own squads and members
+    async def known_models() -> dict:
+        return {m["key"]: m for m in await run_in_threadpool(models.roster, config, True)}
+
+    def editor_common() -> dict:
+        return {"tool_labels": {k: tr(str(v)) for k, v in teams.TOOL_LABELS.items()},
+                "tool_kinds": {k: t.kind for k, t in squad_tools.TOOLS.items()},
+                "scopes": teams.scope_options(registry, tr)}
+
+    @app.get("/squads/team/{team_id}", response_class=HTMLResponse)
+    @app.get("/squads/team/new", response_class=HTMLResponse)
+    async def team_editor(request: Request, team_id: int | None = None, template: str = ""):
+        if team_id is not None:
+            team = teams.get_team(registry, team_id)
+            if team is None:
+                raise HTTPException(404, tr("没有这个小队。"))
+        elif template in roles.TEMPLATES:
+            team = teams.from_template(template, tr)
+        else:
+            team = {"name": "", "description": "", "scope": "", "lead_brief": "", "lead_models": [], "members": [],
+                    "final_member": "", "template": ""}
+        roster = await run_in_threadpool(models.roster, config, True)
+        lib = library_view()
+        return render(request, "squad_team.html", team=team, team_id=team_id, roster=roster, **{**lib, **editor_common()},
+                      squad_defaults=models.settings(config))
+
+    @app.post("/api/squads/teams")
+    async def team_save(request: Request):
+        local_only(request)
+        body = await json_body(request)
+        try:
+            data = teams.clean_team(registry, body, await known_models())
+            tid = int(body["id"]) if str(body.get("id") or "").isdigit() else None
+            tid = teams.save_team(registry, data, tid)
+        except ValueError as exc:
+            return problem(exc)
+        return {"ok": True, "id": tid, "url": f"/squads/team/{tid}"}
+
+    @app.post("/api/squads/teams/{team_id}/delete")
+    async def team_delete(request: Request, team_id: int):
+        local_only(request)
+        await json_body(request)
+        teams.delete_team(registry, team_id)
+        return {"ok": True, "url": "/squads"}
+
+    def team_snapshot(team: dict, team_id: int | None) -> dict:
+        return teams.snapshot(registry, models.settings(config), team["members"], team["final_member"], team["name"],
+                              team["description"], team["scope"], team["lead_brief"], team["lead_models"], team_id, tr)
+
+    def team_params(team_id: int, body: dict) -> tuple[dict, str, str]:
+        team = teams.get_team(registry, team_id)
+        if team is None:
+            raise ValueError("没有这个小队。")
+        goal = str(body.get("goal") or "").strip()
+        if not goal:
+            raise ValueError("请写下这次要小队做什么。")
+        if len(goal) > 2000:
+            raise ValueError("目标太长了（最多 2000 字）。")
+        defaults = models.settings(config)
+        params = {"team": team_snapshot(team, team_id),
+                  "parallel": max(1, min(4, int(body.get("parallel") or defaults["parallel"])))}
+        return params, goal, team["name"] + "：" + goal.splitlines()[0][:60]
+
+    def cap_from(body: dict) -> float:
+        cap = float(body.get("cap_usd") if body.get("cap_usd") not in (None, "") else models.settings(config)["default_cap_usd"])
+        if not 0 <= cap <= 50:
+            raise ValueError("费用上限需要在 0–50 美元之间。")
+        return cap
+
+    @app.post("/api/squads/teams/{team_id}/estimate")
+    async def team_estimate(request: Request, team_id: int):
+        body = await json_body(request)
+        try:
+            params, _, _ = team_params(team_id, {**body, "goal": body.get("goal") or "-"})
+        except (ValueError, TypeError) as exc:
+            return problem(exc)
+        return {"ok": True, **await run_in_threadpool(runtime.estimate, config, "team", params)}
+
+    @app.post("/api/squads/teams/{team_id}/start")
+    async def team_start(request: Request, team_id: int):
+        local_only(request)
+        body = await json_body(request)
+        try:
+            params, goal, title = team_params(team_id, body)
+            cap = cap_from(body)
+        except (ValueError, TypeError) as exc:
+            return problem(exc)
+        est = await run_in_threadpool(runtime.estimate, config, "team", params)
+        rid = store.create_run(registry, "team", title, goal, params, cap, est["usd"])
+        await run_in_threadpool(runner.start, rid)
+        return {"ok": True, "id": rid, "url": f"/squad/{rid}"}
+
+    @app.get("/squads/member/{key}", response_class=HTMLResponse)
+    @app.get("/squads/member/new", response_class=HTMLResponse)
+    async def member_editor(request: Request, key: str | None = None, base: str = ""):
+        s = models.settings(config)
+        if key is not None:
+            member = teams.member_view(registry, key, s, tr)
+            if member is None:
+                raise HTTPException(404, tr("没有这个成员。"))
+        elif base:
+            b = teams.member_view(registry, base, s, tr)
+            if b is None:
+                raise HTTPException(404, tr("没有这个成员。"))
+            member = {**b, "key": None, "builtin": False, "name": b["name"] + " " + tr("（副本）"),
+                      "base": b["base"] or ""}
+        else:
+            member = {"key": None, "name": "", "description": "", "brief": "", "tools": list(roles.READ_LIB),
+                      "max_steps": 6, "models": [], "base": "", "builtin": False}
+        roster = await run_in_threadpool(models.roster, config, True)
+        used_in = [t["name"] for t in teams.teams(registry) if member.get("key") and member["key"] in t["members"]]
+        base_models = (s["roles"].get(member.get("base") or "") or {}).get("candidates") or []
+        return render(request, "squad_member.html", member=member, roster=roster, used_in=used_in,
+                      base_label=tr(str(teams.builtin_members()[member["base"]].label)) if member.get("base") else "",
+                      base_models=base_models, **editor_common(), squad_defaults=s)
+
+    @app.post("/api/squads/members")
+    async def member_save(request: Request):
+        local_only(request)
+        body = await json_body(request)
+        key = str(body.get("key") or "")
+        if key and teams.get_agent(registry, key) is None:
+            return problem("内置成员请在「小队设置」里修改，或者复制一份再改。")
+        try:
+            data = teams.clean_agent(body, await known_models())
+            key = teams.save_agent(registry, data, teams.get_agent(registry, key)["id"] if key else None)
+        except ValueError as exc:
+            return problem(exc)
+        return {"ok": True, "key": key, "url": f"/squads/member/{key}"}
+
+    @app.post("/api/squads/members/{key}/delete")
+    async def member_delete(request: Request, key: str):
+        local_only(request)
+        await json_body(request)
+        try:
+            teams.delete_agent(registry, key)
+        except ValueError as exc:
+            return problem(exc)
+        return {"ok": True, "url": "/squads"}
+
+    @app.post("/api/squads/describe")
+    async def squad_describe(request: Request):
+        """Draft a one- or two-sentence description from the name and what the user wrote so far."""
+        local_only(request)
+        body = await json_body(request)
+        name = str(body.get("name") or "").strip()[:60]
+        if not name:
+            return problem("名字不能为空")
+        text = str(body.get("text") or "").strip()[:3000]
+        kind = "team" if body.get("kind") == "team" else "member"
+        from ..i18n import prose_language
+
+        system = (f"You write the short description shown on a card in PaperMap, a researcher's literature library app. "
+                  f"Describe what this {'team of research assistants' if kind == 'team' else 'research assistant'} is "
+                  f"for in one or two plain sentences (at most 60 words), in {prose_language(config)}. No marketing "
+                  'words. Return JSON: {"description": "..."}')
+        user = f"NAME: {name}\n\nWHAT THE RESEARCHER WROTE ABOUT IT:\n{text or '(nothing yet)'}"
+
+        def validate(d: dict) -> list[str]:
+            return [] if isinstance(d.get("description"), str) and d["description"].strip() else ["description is required"]
+        try:
+            res = await run_in_threadpool(pipeline.llm.chat_json, system, user, validate, "squad_describe", None, 300)
+        except Exception as exc:  # noqa: BLE001 - shown to the user
+            return problem(str(exc)[:300] or "请求失败")
+        return {"ok": True, "description": res.data["description"].strip()[:500]}
+
+    def solo_params(key: str, body: dict) -> tuple[dict, str]:
+        s = models.settings(config)
+        member = teams.member_view(registry, key, s, tr)
+        if member is None:
+            raise ValueError("没有这个成员。")
+        scope = str(body.get("scope") or "")
+        if not teams.valid_scope(registry, scope):
+            raise ValueError("范围无效，请重新选择。")
+        text = str(body.get("text") or "").strip()
+        if not text or len(text) > 2000:
+            raise ValueError("请写下要交给小队的问题（最多 2000 字）。")
+        snap = teams.snapshot(registry, s, [key], key, member["name"], member.get("description", ""), scope, tr=tr)
+        return {"team": snap}, text
+
+    @app.post("/api/squads/members/{key}/chat")
+    async def member_chat(request: Request, key: str):
+        """Talk to one member on its own: its instructions, tools and models, no lead."""
+        local_only(request)
+        body = await json_body(request)
+        try:
+            params, text = solo_params(key, body)
+            cap = cap_from(body)
+        except (ValueError, TypeError) as exc:
+            return problem(exc)
+        est = await run_in_threadpool(runtime.estimate, config, "solo", params)
+        if not body.get("confirm"):
+            return {"ok": True, "preview": True, **est}
+        title = params["team"]["members"][0]["label"] + "：" + text.splitlines()[0][:60]
+        rid = store.create_run(registry, "solo", title, text, params, cap, est["usd"])
+        await run_in_threadpool(runtime.ask_member, pipeline, rid, text)
+        return {"ok": True, "id": rid, "url": f"/squad/{rid}"}

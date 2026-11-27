@@ -1,10 +1,10 @@
 {% extends "base.html" %}
 {% block title %}{{ run.title }} - {{ _("智能体小队") }}{% endblock %}
 {% block content %}
-<div class="squad-run" id="squad" data-id="{{ run.id }}" data-remote="{{ 1 if request.state.remote else 0 }}">
-  <p class="muted small"><a href="/squads">← {{ _("智能体小队") }}</a> · {{ template_label }}</p>
+<div class="squad-run{{ ' squad-solo' if solo }}" id="squad" data-id="{{ run.id }}" data-remote="{{ 1 if request.state.remote else 0 }}" data-solo="{{ 1 if solo else 0 }}">
+  <p class="muted small"><a href="/squads">← {{ _("智能体小队") }}</a> · {% if team_id %}<a href="/squads/team/{{ team_id }}">{{ template_label }}</a>{% else %}{{ template_label }}{% endif %}{% if scope_label %} · {{ _("范围") }}：{{ scope_label }}{% endif %}</p>
   <h2>{{ run.title }}</h2>
-  {% if run.goal %}<p class="squad-goal">{{ run.goal }}</p>{% endif %}
+  {% if run.goal and not solo %}<p class="squad-goal">{{ run.goal }}</p>{% endif %}
   <div class="row squad-bar">
     <span class="chip" id="sq_status"></span>
     <span class="small" id="sq_money"></span>
@@ -16,7 +16,10 @@
     {% endif %}
   </div>
 
-  <section class="squad-board" aria-label="{{ _("任务板") }}">
+  {% if solo %}
+  <section class="squad-chat" id="sq_chat" aria-live="polite"></section>
+  {% endif %}
+  <section class="squad-board" aria-label="{{ _("任务板") }}" {{ 'hidden' if solo }}>
     {% for col, label in [('queued', _('排队中')), ('running', _('进行中')), ('done', _('已完成'))] %}
     <div class="squad-col" data-col="{{ col }}"><h4>{{ label }} <i class="n"></i></h4><div class="squad-cards"></div></div>
     {% endfor %}
@@ -25,11 +28,11 @@
   {% if not request.state.remote %}
   <section class="squad-follow card">
     <div class="row">
-      <label class="small">{{ _("发给") }} <select id="sq_to"><option value="lead">{{ member_labels.lead }}</option></select></label>
-      <input type="text" id="sq_text" maxlength="2000" placeholder="{{ _("追加指令，例如：多看人类样本的研究；跳过综述类论文") }}" class="grow">
+      <label class="small" {{ 'hidden' if solo }}>{{ _("发给") }} <select id="sq_to"><option value="lead">{{ member_labels.lead }}</option></select></label>
+      <input type="text" id="sq_text" maxlength="2000" placeholder="{{ _("继续问它") if solo else _("追加指令，例如：多看人类样本的研究；跳过综述类论文") }}" class="grow">
       <button type="button" id="sq_send">{{ _("发送") }}</button>
     </div>
-    <p class="muted small">{{ _("运行中的成员在下一步收到；已结束的小队会重新开始，由队长决定怎么做。") }}</p>
+    <p class="muted small">{{ _("它用自己的指令、工具和模型回答，答完再发下一条。回答里没有出处的句子会被删去。") if solo else _("运行中的成员在下一步收到；已结束的小队会重新开始，由队长决定怎么做。") }}</p>
   </section>
   {% endif %}
 

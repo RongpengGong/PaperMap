@@ -2,7 +2,7 @@
 (function () {
   const root = document.getElementById("squad");
   if (!root) return;
-  const id = root.dataset.id, remote = root.dataset.remote === "1", csrf = document.body.dataset.csrf;
+  const id = root.dataset.id, remote = root.dataset.remote === "1", csrf = document.body.dataset.csrf, solo = root.dataset.solo === "1";
   const L = JSON.parse(document.getElementById("sq_labels").textContent);
   const $ = s => document.getElementById(s);
   const esc = s => { const d = document.createElement("div"); d.textContent = s == null ? "" : String(s); return d.innerHTML; };
@@ -48,6 +48,21 @@
     f.innerHTML = `<option value="">${esc(t("全部成员"))}</option><option value="lead">${esc(L.members.lead)}</option>` +
       tasks.map(x => `<option value="${esc(x.key)}">${esc(who(x.member))} · ${esc(x.key)}</option>`).join("");
     f.value = fv;
+  }
+
+  function conversation(status) {
+    const box = $("sq_chat");
+    if (!box) return;
+    const busy = ["queued", "running", "stopping"].includes(status);
+    const html = tasks.map(tk => {
+      const reply = tk.reply_html || tk.summary_html;
+      const waiting = !reply && (tk.status === "queued" || tk.status === "running") && busy;
+      return `<div class="sq-msg sq-me"><div>${esc(tk.instructions).replace(/\n/g, "<br>")}</div></div>
+        <div class="sq-msg sq-them"><b class="small">${esc(who(tk.member))}</b>
+          ${reply ? `<div class="md">${reply}</div>` : `<p class="muted small">${esc(waiting ? t("正在回答…") : tk.status === "error" ? L.status.error : t("没有回复"))}</p>`}
+          <span class="muted small">${esc(t("{n} 步").replace("{n}", tk.steps))} · $${(tk.cost_usd || 0).toFixed(3)}${tk.model ? " · " + esc(tk.model) : ""}</span></div>`;
+    }).join("");
+    if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; }
   }
 
   function eventLine(e) {
@@ -126,10 +141,11 @@
     $("sq_msg").textContent = run.message || "";
     if ($("sq_stop")) $("sq_stop").hidden = !["queued", "running"].includes(run.status);
     board();
+    if (solo) conversation(run.status);
     const ol = $("sq_events");
     for (const e of s.events) { ol.appendChild(eventLine(e)); after = Math.max(after, e.id); }
     drawProposals(s.proposals);
-    if (s.result_html) {
+    if (s.result_html && !solo) {
       $("sq_result_box").hidden = false; $("sq_result").innerHTML = s.result_html;
       $("sq_result_path").textContent = run.result_path;
     }

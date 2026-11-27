@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block title %}{{ member.name or _("新建成员") }} - {{ _("智能体小队") }}{% endblock %}
+{% block content %}
+<div class="sqt" id="sqt" data-key="{{ member.key or '' }}" data-remote="{{ 1 if request.state.remote else 0 }}" data-kind="member"
+     data-builtin="{{ 1 if member.builtin else 0 }}">
+  <p class="muted small"><a href="/squads">← {{ _("智能体小队") }}</a></p>
+  <h2>{% if member.builtin %}{{ member.name }} <span class="chip">{{ _("内置") }}</span>{% elif member.key %}{{ _("编辑成员") }}{% else %}{{ _("新建成员") }}{% endif %}</h2>
+  {% if member.builtin %}
+  <p class="muted small">{{ _("内置成员的指令和工具是固定的。它用哪个模型、额外要求和最多步数在「小队设置」里改；想改指令或工具，复制一份成为你自己的成员。") }}</p>
+  {% else %}
+  <p class="muted small">{{ _("成员是一位可以复用的助手：它的指令、能用的工具和模型。可以放进多个小队，也可以单独对话。") }}</p>
+  {% endif %}
+
+  <div class="sqt-layout">
+    <div class="sqt-form">
+      <fieldset class="card sqt-box" {{ 'disabled' if member.builtin }}>
+        <legend>{{ _("基本信息") }}</legend>
+        <label><span>{{ _("名字") }} <span class="req">*</span></span>
+          <input type="text" id="sqt_name" maxlength="60" value="{{ member.name }}" placeholder="{{ _("例如：统计审查员") }}"></label>
+        <p class="error small" id="sqt_name_err" hidden>{{ _("名字不能为空") }}</p>
+        <label>{{ _("简介（可选）") }}
+          <textarea id="sqt_desc" rows="2" maxlength="500" placeholder="{{ _("这个成员负责什么") }}">{{ member.description }}</textarea></label>
+        {% if not member.builtin %}
+        <div class="row small">
+          <button type="button" class="secondary" id="sqt_describe">{{ _("自动生成简介") }}</button>
+          <span class="muted">{{ _("按名字和指令起草，用一次主模型。") }}</span>
+        </div>
+        {% endif %}
+      </fieldset>
+
+      <fieldset class="card sqt-box" {{ 'disabled' if member.builtin }}>
+        <legend>{{ _("指令") }}</legend>
+        <p class="muted small">{{ _("写给模型看：它负责什么、怎么做、交回什么。英文通常更稳定。出处规则（[P#] 等标记）和只读限制由 PaperMap 自动加上。") }}</p>
+        <textarea id="sqt_brief" rows="9" maxlength="4000" placeholder="{{ _("例如：You check the statistics of ONE paper: sample size, the unit of analysis, multiple testing, effect sizes with uncertainty. Quote the text with page numbers and cite the paper as [P#].") }}">{{ member.brief }}</textarea>
+      </fieldset>
+
+      <fieldset class="card sqt-box" {{ 'disabled' if member.builtin }}>
+        <legend>{{ _("工具") }}</legend>
+        <p class="muted small">{{ _("读取类工具只看不改；「提议」类工具只提交建议，你接受后才写入。") }}</p>
+        <div class="sqt-tools">
+          <div><h5>{{ _("读取") }}</h5>
+            {% for k, label in tool_labels.items() if tool_kinds[k] == 'read' %}
+            <label><input type="checkbox" name="sqt_tool" value="{{ k }}" {{ 'checked' if k in member.tools }}> {{ label }}</label>
+            {% endfor %}</div>
+          <div><h5>{{ _("提议") }}</h5>
+            {% for k, label in tool_labels.items() if tool_kinds[k] == 'propose' %}
+            <label><input type="checkbox" name="sqt_tool" value="{{ k }}" {{ 'checked' if k in member.tools }}> {{ label }}</label>
+            {% endfor %}</div>
+        </div>
+        <label>{{ _("每个任务最多几步") }} <input type="number" id="sqt_steps" min="2" max="15" value="{{ member.max_steps }}" style="width:5em"></label>
+      </fieldset>
+
+      {% if not member.builtin %}
+      <fieldset class="card sqt-box">
+        <legend>{{ _("模型") }}</legend>
+        <p class="muted small">{% if base_label %}{{ _("留空就用「{role}」在小队设置里的模型。", role=base_label) }}{% else %}{{ _("留空就用主模型。") }}{% endif %}
+          {{ _("排在前面的出错时用下一个。") }}</p>
+        <ol class="sqs-cands" data-cands="member">{% for c in member.models %}<li data-cand data-model="{{ c.model }}" data-effort="{{ c.effort }}"></li>{% endfor %}</ol>
+        <div class="row small"><button type="button" class="link small" data-add-cand="member">{{ _("＋ 加一个模型") }}</button></div>
+      </fieldset>
+      {% endif %}
+
+      {% if not request.state.remote %}
+      <div class="row">
+        {% if member.builtin %}
+        <a class="ghost-btn" href="/squads/member/new?base={{ member.key }}">{{ _("复制为我的成员") }}</a>
+        <a class="ghost-btn" href="/squads/settings">{{ _("小队设置") }}</a>
+        {% else %}
+        <button type="button" id="sqt_save">{{ _("保存") if member.key else _("创建") }}</button>
+        <a class="ghost-btn" href="/squads">{{ _("取消") }}</a>
+        <span class="grow"></span>
+        {% if member.key %}<button type="button" class="ghost-btn danger-btn" id="sqt_delete">{{ _("删除成员") }}</button>{% endif %}
+        {% endif %}
+      </div>
+      <p class="error small" id="sqt_err" hidden></p>
+      {% endif %}
+    </div>
+
+    <aside class="sqt-side">
+      <h4>{{ _("预览") }}</h4>
+      <div class="card sqt-preview">
+        <b id="pv_name"></b>
+        <div class="small" id="pv_desc"></div>
+        <div class="squad-members small" id="pv_tools"></div>
+        <div class="muted small" id="pv_env"></div>
+      </div>
+      {% if used_in %}<p class="muted small">{{ _("在这些小队里：") }}{{ used_in|join('、') }}</p>{% endif %}
+      {% if member.key and not request.state.remote %}
+      <div class="card sqt-runbox">
+        <h4>{{ _("单独对话") }}</h4>
+        <label>{{ _("问它什么") }}<textarea id="sqt_goal" rows="3" maxlength="2000"></textarea></label>
+        <label class="small">{{ _("范围") }} <select id="sqt_chat_scope">{% for v, label in scopes %}<option value="{{ v }}">{{ label }}</option>{% endfor %}</select></label>
+        <div class="row small"><label>{{ _("费用上限（美元，0 = 不限）") }} <input type="number" id="sqt_cap" min="0" max="50" step="0.1" value="{{ squad_defaults.default_cap_usd }}" style="width:5em"></label></div>
+        <div class="muted small" id="sqt_estimate"></div>
+        <div class="row"><button type="button" id="sqt_run">{{ _("开始对话") }}</button></div>
+        <p class="error small" id="sqt_run_err" hidden></p>
+      </div>
+      {% endif %}
+    </aside>
+  </div>
+</div>
+<script type="application/json" id="sqs_roster">{{ roster|tojson }}</script>
+<script type="application/json" id="sqt_base">{{ member.base|tojson }}</script>
+{% endblock %}
+{% block scripts %}
+<script src="/static/squad-teams.js?v={{ static_v }}"></script>
+{% endblock %}

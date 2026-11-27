@@ -34,6 +34,7 @@ class Ctx:
     run_id: int
     task_key: str = ""
     member: str = ""
+    scope_ids: list[int] | None = None   # the team's scope; None = whole library
 
     @property
     def registry(self) -> Registry:
@@ -137,13 +138,17 @@ def library_overview(ctx: Ctx, args: dict) -> str:
 
 
 @tool("list_papers", "read",
-      "list_papers(field?: slug, limit?: int ≤ 80) — library papers (P ids) with year, journal and one-line "
-      "conclusion; optionally only one field.")
+      "list_papers(field?: slug, limit?: int ≤ 80, all?: bool) — library papers (P ids) with year, journal and "
+      "one-line conclusion; optionally only one field. When the team has a scope, only papers in scope unless all=true.")
 def list_papers(ctx: Ctx, args: dict) -> str:
     limit = _int(args, "limit", 40, 1, 80)
     field = _str(args, "field", required=False, limit=100)
     sql = "SELECT p.* FROM papers p WHERE p.status='done'"
     params: list = []
+    if ctx.scope_ids is not None and not args.get("all"):
+        ids = ctx.scope_ids or [-1]
+        sql += f" AND p.id IN ({','.join('?' * len(ids))})"
+        params += ids
     if field:
         sql += (" AND p.id IN (SELECT pf.paper_id FROM paper_fields pf JOIN fields f ON f.id=pf.field_id "
                 "WHERE f.slug=? AND pf.status='accepted')")
@@ -165,12 +170,17 @@ def list_papers(ctx: Ctx, args: dict) -> str:
 @tool("search_library", "read",
       "search_library(query: str, limit?: int ≤ 15) — full-text search over PDF pages, cards, notes and "
       "translations. Space-separated terms are ANDed; put phrases in double quotes; set any=true to OR them. "
-      "Returns papers (P ids) with page-numbered snippets.")
+      "Returns papers (P ids) with page-numbered snippets. When the team has a scope, only papers in scope unless "
+      "all=true.")
 def search_library(ctx: Ctx, args: dict) -> str:
     q = _str(args, "query", limit=300)
     limit = _int(args, "limit", 10, 1, 15)
     hits = search.search(ctx.registry, q, limit=300, any_term=bool(args.get("any")), visible_only=True)
-    groups = search.grouped(ctx.registry, hits)[:limit]
+    groups = search.grouped(ctx.registry, hits)
+    if ctx.scope_ids is not None and not args.get("all"):
+        inside = set(ctx.scope_ids)
+        groups = [g for g in groups if g["paper"]["id"] in inside]
+    groups = groups[:limit]
     if not groups:
         return "No hits. Try fewer or broader terms, English terms, or any=true."
     out = []

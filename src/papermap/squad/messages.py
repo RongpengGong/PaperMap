@@ -10,3 +10,4 @@ CAPPED_NOTE = "已达到这次的费用上限，已停止。提高上限后发�
 FOLLOW_UP_LEN = "追加指令需要 1–2000 个字符。"
 NO_RUN = "没有这次小队运行。"
 MAIN_MODEL = "主模型"
+STILL_ANSWERING = "上一条还在回答，等它答完再发。"
