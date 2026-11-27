@@ -157,6 +157,9 @@ window.pmSquadCost = j => {
     const BIG = /比较|对比|综述|梳理|核对|汇总|系统地|所有|哪些研究|哪些论文|compare|review|systematic|which (studies|papers)|all (studies|papers)/i;
     const squadBtn = box.querySelector("[data-chat-squad]"), sqBar = box.querySelector("[data-chat-squad-confirm]");
     const sqPlan = box.querySelector("[data-chat-squad-plan]"), sqCap = box.querySelector("[data-chat-squad-cap]");
+    const sqPick = box.querySelector("[data-chat-squad-pick]"), sqTeam = box.querySelector("[data-chat-squad-team]");
+    // which squad the researcher picked last time ("" = let PaperMap pick a built-in one for this page)
+    const teamChoice = () => { try { return localStorage.getItem("pm_chat_squad_team") || ""; } catch (e) { return ""; } };
     let sqPending = "";
     const squadOn = () => !!squadBtn && !squadBtn.hidden && squadBtn.getAttribute("aria-pressed") === "true";
     function setSquad(on) {
@@ -167,7 +170,7 @@ window.pmSquadCost = j => {
       if (!on) { sqBar.hidden = true; sqPending = ""; }
       hint();
     }
-    const squadBody = (text, more) => ({ text, search: location.search, ...extra(), ...more });
+    const squadBody = (text, more) => ({ text, search: location.search, team_id: teamChoice(), ...extra(), ...more });
     async function squadAsk(text) {
       busy(true);
       const j = await post(squadUrl, squadBody(text, { confirm: false }));
@@ -181,8 +184,14 @@ window.pmSquadCost = j => {
         return;
       }
       sqPending = text;
+      if (sqPick) {
+        sqPick.hidden = !(j.teams || []).length;
+        sqTeam.innerHTML = `<option value="">${esc(t("自动：{name}").replace("{name}", j.auto_label || j.label))}</option>`
+          + (j.teams || []).map(x => `<option value="${+x.id}">${esc(x.name)} · ${esc(t("{n} 位成员").replace("{n}", x.n))}</option>`).join("");
+        sqTeam.value = j.team_id ? String(j.team_id) : "";
+      }
       const scope = j.questions.length ? `${esc(t("研究问题"))}：${j.questions.map(esc).join("；")}`
-        : j.field ? `${esc(t("学科"))}：${esc(j.field)}` : "";
+        : j.field ? `${esc(t("学科"))}：${esc(j.field)}` : j.scope ? `${esc(t("范围"))}：${esc(j.scope)}` : "";
       const cost = window.pmSquadCost(j);
       const simple = text.length < 24 && !BIG.test(text) && !DEEP.test(text);
       sqPlan.innerHTML = (simple ? `<div class="chat-squad-simple">${esc(t("这个问题可能普通回答就够了，不一定需要小队。"))}</div>` : "")
@@ -240,6 +249,10 @@ window.pmSquadCost = j => {
       try { saved = localStorage.getItem("pm_chat_squad") === "1"; } catch (e) { /* private mode */ }
       if (saved) setSquad(true);
       box.querySelector("[data-chat-squad-cancel]").addEventListener("click", () => { sqBar.hidden = true; sqPending = ""; });
+      if (sqTeam) sqTeam.addEventListener("change", () => {
+        try { localStorage.setItem("pm_chat_squad_team", sqTeam.value); } catch (e) { /* private mode */ }
+        if (sqPending) squadAsk(sqPending);
+      });
       box.querySelector("[data-chat-squad-go]").addEventListener("click", async () => {
         const text = sqPending || input.value.trim();
         if (!text || box.classList.contains("chat-busy")) return;

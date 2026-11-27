@@ -1347,3 +1347,6 @@ body.remote-touch .md, body.remote-touch .card-view { font-size:15px; }
 .sq-msg { max-width:80%; padding:9px 12px; border-radius:12px; border:1px solid var(--line); }
 .sq-me { align-self:flex-end; background:var(--accent-soft); }
 .sq-them { align-self:flex-start; display:flex; flex-direction:column; gap:4px; }
+
+.chat-squad-pick { display:flex; align-items:center; gap:6px; margin-bottom:6px; }
+.chat-squad-pick select { flex:1; min-width:0; }

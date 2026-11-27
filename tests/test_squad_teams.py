@@ -188,3 +188,61 @@ def test_single_member_chat(lib, registry, config):
         raise AssertionError("should refuse while answering")
     except ValueError:
         pass
+
+
+def test_ask_ai_squad_mode_can_use_my_own_squad(lib, registry, config):
+    """The confirm bar of the page drawer and the paper chat lists the researcher's squads; a chosen
+    one runs with the page (or paper) as context and its report joins that conversation."""
+    web, pipe, pid, qid = lib
+    from papermap import chat
+
+    tok = _token(web)
+    tid = web.post("/api/squads/teams", json={"csrf": tok, "name": "我的精读队", "members": ["reader", "writer"]}).json()["id"]
+    systems_users = []
+
+    def reader(task, step, user, s):
+        systems_users.append(user)
+        return {"done": True, "result": {"summary": f"读完了 [P{pid}]。"}}
+
+    def writer(task, step, user, s):
+        return {"done": True, "result": {"summary": f"报告：方法可靠 [P{pid}]。"}}
+
+    def plan():
+        return {"note": "分工", "add_tasks": [
+            {"key": "r1", "member": "reader", "title": "读", "instructions": f"P{pid}", "blocked_by": []},
+            {"key": "w1", "member": "writer", "title": "写", "instructions": "", "blocked_by": ["r1"], "final": True}]}
+
+    script = Script([plan(), {"note": "", "add_tasks": [], "finish": True},
+                     plan(), {"note": "", "add_tasks": [], "finish": True}], {"reader": reader, "writer": writer})
+    use(pipe, script)
+
+    # the page drawer: automatic choice first, the squad list comes with it
+    body = {"csrf": tok, "key": "/map", "search": "", "title": "知识地图", "page_text": "地图页面文字",
+            "text": "比较这些研究的方法"}
+    auto = web.post("/api/page-chat/squad", json=body).json()
+    assert auto["ok"] and auto["template"] == "review" and auto["team_id"] is None
+    assert auto["teams"] == [{"id": tid, "name": "我的精读队", "n": 2}] and auto["auto_label"] == "课题综述"
+    mine = web.post("/api/page-chat/squad", json={**body, "team_id": str(tid)}).json()
+    assert mine["template"] == "team" and mine["team_id"] == tid and mine["label"] == "我的精读队"
+    assert mine["members"] == ["队长", "精读员", "执笔员"] and mine["auto_label"] == "课题综述"
+    gone = web.post("/api/page-chat/squad", json={**body, "team_id": "99999"}).json()
+    assert gone["template"] == "review" and gone["team_id"] is None  # a deleted squad falls back to the automatic one
+    assert not store.runs(registry)
+    r = web.post("/api/page-chat/squad", json={**body, "team_id": tid, "confirm": True, "cap_usd": 0}).json()
+    run = _wait(registry, r["id"])
+    assert run["status"] == "done" and run["template"] == "team" and run["params"]["page_context"] == "地图页面文字"
+    lead_user = [u for role, u in script.calls if role == "lead"][0]
+    assert "地图页面文字" in lead_user
+    msgs = chat.load(chat.page_store(config.data_dir, "/map"))["messages"]
+    assert msgs[-1]["role"] == "squad" and "方法可靠" in msgs[-1]["content"]
+
+    # the paper chat: the paper becomes the lead's context
+    prev = web.post(f"/api/paper/{pid}/chat/squad", json={"csrf": tok, "text": "这篇站得住吗？", "team_id": tid}).json()
+    assert prev["template"] == "team"
+    r = web.post(f"/api/paper/{pid}/chat/squad", json={"csrf": tok, "text": "这篇站得住吗？", "team_id": tid,
+                                                       "confirm": True, "cap_usd": 0}).json()
+    run = _wait(registry, r["id"])
+    assert run["status"] == "done" and f"[P{pid}]" in run["params"]["page_context"]
+    assert run["params"]["chat_paper"] == pid
+    page = web.get("/squads").text
+    assert "我的精读队" in page

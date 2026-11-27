@@ -301,20 +301,43 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
                 return problem(exc)
             chat.append(path, {"role": "user", "content": text, "at": now_iso(), "squad_to": running})
             return {"ok": True, "followed": running}
+        team_id = int(body["team_id"]) if str(body.get("team_id") or "").isdigit() else None
+        team = teams.get_team(registry, team_id) if team_id else None  # a deleted squad falls back to the automatic one
         try:
             tkey, title, goal, params = params_from({**plan, "parallel": 4})
         except (ValueError, TypeError) as exc:
-            return problem(exc)
+            if team is None:
+                return problem(exc)
+            tkey, title, goal, params = plan["template"], "", text, {}  # the automatic squad cannot run here; the chosen one can
         params.update({k: plan[k] for k in ("field", "page_title", "page_context") if plan.get(k)})
         t = roles.TEMPLATES[tkey]
-        est = runtime.estimate(config, tkey, params, params.get("available", 0))
-        if not body.get("confirm"):
+        auto_label = tr(str(t.label))
+        if team is not None:
+            tkey, goal = "team", text
+            title = team["name"] + "：" + text.splitlines()[0][:60]
+            params = {"team": team_snapshot(team, team_id), "parallel": models.settings(config)["parallel"],
+                      **chat_context(plan)}
+            snap = params["team"]
+            label, description = team["name"], team["description"] or tr("没有简介")
+            members = [tr(str(roles.LEAD))] + [m["label"] for m in snap["members"]]
+            est = runtime.estimate(config, "team", params)
+            questions, field, scope = [], "", snap.get("scope_label", "")
+        else:
+            team_id = None
+            label, description = auto_label, tr(str(t.description))
+            members = [tr(str(roles.LEAD))] + [tr(str(m.label)) for m in t.members.values()]
+            est = runtime.estimate(config, tkey, params, params.get("available", 0))
             questions = [r["title"] for r in registry.query(
                 f"SELECT title FROM evidence_questions WHERE id IN ({','.join('?' * len(params.get('question_ids') or []))})",
                 tuple(params.get("question_ids") or []))] if params.get("question_ids") else []
-            return {"ok": True, "preview": True, "template": tkey, "label": tr(str(t.label)),
-                    "description": tr(str(t.description)), "questions": questions, "field": params.get("field", ""),
-                    "members": [tr(str(roles.LEAD))] + [tr(str(m.label)) for m in t.members.values()], **est,
+            field, scope = params.get("field", ""), ""
+            if tkey == "review":
+                title = text.splitlines()[0][:80]
+        if not body.get("confirm"):
+            return {"ok": True, "preview": True, "template": tkey, "team_id": team_id, "label": label,
+                    "description": description, "questions": questions, "field": field, "scope": scope,
+                    "members": members, "auto_label": auto_label, **est,
+                    "teams": [{"id": x["id"], "name": x["name"], "n": len(x["members"])} for x in teams.teams(registry)],
                     "cap_usd": models.settings(config)["default_cap_usd"]}
         try:
             cap = float(body.get("cap_usd") if body.get("cap_usd") not in (None, "") else models.settings(config)["default_cap_usd"])
@@ -323,12 +346,23 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
         except (TypeError, ValueError):
             return problem("费用上限需要在 0–50 美元之间。")
         params.update(link)
-        rid = store.create_run(registry, tkey, text.splitlines()[0][:80] if tkey == "review" else title, goal,
-                               params, cap, est["usd"])
+        rid = store.create_run(registry, tkey, title, goal, params, cap, est["usd"])
         chat.append(path, {"role": "user", "content": text, "at": now_iso(), "squad_to": rid},
                     {"role": "squad", "run_id": rid, "content": "", "at": now_iso()})
         await run_in_threadpool(runner.start, rid)
         return {"ok": True, "id": rid, "url": f"/squad/{rid}"}
+
+    def chat_context(plan: dict) -> dict:
+        """What the lead of the researcher's own squad learns about where the question was asked."""
+        if plan.get("page_context") or plan.get("page_title"):
+            return {k: plan[k] for k in ("page_title", "page_context") if plan.get(k)}
+        row = registry.get_paper(int(plan["paper_id"])) if plan.get("paper_id") else None
+        if row is None:
+            return {}
+        return {"page_title": row["title"] or "",
+                "page_context": (f"The researcher asked this in the AI chat of the library paper [P{row['id']}] "
+                                 f"{row['title']} ({row['first_author'] or '?'} {row['year'] or ''}). "
+                                 "Unless the question says otherwise, it is about this paper.")}
 
     @app.get("/api/squads/{rid}/brief")
     def squad_brief(rid: int):

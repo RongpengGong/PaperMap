@@ -22,6 +22,8 @@
     <div class="chat-log" data-chat-log></div>
     <div class="chat-compose">
       <div class="chat-squad-confirm" data-chat-squad-confirm hidden>
+        <label class="small chat-squad-pick" data-chat-squad-pick hidden>{{ _("用哪个小队") }}
+          <select data-chat-squad-team></select></label>
         <div class="small" data-chat-squad-plan></div>
         <div class="chat-squad-confirm-foot">
           <label class="small">{{ _("费用上限") }} $<input type="number" min="0" max="50" step="0.1" value="0.5" data-chat-squad-cap></label>
