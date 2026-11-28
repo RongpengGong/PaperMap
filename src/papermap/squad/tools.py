@@ -4,7 +4,8 @@ Read tools return text the model sees. Propose tools never change the library: t
 proposal (a quotation must be found verbatim in the PDF, ids must exist) and file it for the user,
 who accepts or rejects it on the run page (CLAUDE.md §16.1: the model proposes, the user confirms).
 Citation markers members may use: [P12] library paper, [E5] evidence excerpt, [C7] tracking
-candidate, [W3] an outside work found during this run.
+candidate, [W3] an outside work found during this run, [J3f9a1c2e] one of the researcher's jots
+(their own idea, never evidence).
 """
 from __future__ import annotations
 
@@ -134,6 +135,12 @@ def library_overview(ctx: Ctx, args: dict) -> str:
                          "ON q.id=g.question_id WHERE g.status='open' AND q.status='active' LIMIT 40")
         if gaps:
             lines += ["", "OPEN GAPS:"] + [f"- gap {g['id']} (Q{g['question_id']}): {g['text']}" for g in gaps]
+    from .. import notecards
+
+    recent = [j for j in notecards.list_jots(ctx.config.knowledge_dir) if not j["draft"]]
+    if recent:
+        lines += ["", f"THE RESEARCHER'S JOTS: {len(recent)} (their own ideas; search_jots / read_jot). Latest:"]
+        lines += [f"- [J{j['id']}] {j['created'][:10]} — {notecards.jot_title(j['body'], 80)}" for j in recent[:5]]
     return "\n".join(lines)
 
 
@@ -181,7 +188,8 @@ def search_library(ctx: Ctx, args: dict) -> str:
         inside = set(ctx.scope_ids)
         groups = [g for g in groups if g["paper"]["id"] in inside]
     groups = groups[:limit]
-    if not groups:
+    jots = _jot_hits(ctx, q, bool(args.get("any")), 3)
+    if not groups and not jots:
         return "No hits. Try fewer or broader terms, English terms, or any=true."
     out = []
     for g in groups:
@@ -190,7 +198,64 @@ def search_library(ctx: Ctx, args: dict) -> str:
         for h in g["hits"][:3]:
             where = f"p.{h['page'] + 1}" if h["page"] is not None else h["kind"]
             out.append(f"    {where}: {h['snippet'][:220]}")
+    if jots:
+        out.append("The researcher's own jots that match (their ideas, not evidence; read_jot for the full text):")
+        out += _jot_lines(jots)
     return "\n".join(out)
+
+
+def _jot_hits(ctx: Ctx, q: str, any_term: bool, limit: int) -> list[dict]:
+    from .. import notecards
+
+    return notecards.search_jots(ctx.config.knowledge_dir, search.query_terms(q), any_term=any_term,
+                                 include_drafts=False, limit=limit)
+
+
+def _jot_lines(jots: list[dict]) -> list[str]:
+    from .. import notecards
+
+    return [f"[J{j['id']}] {notecards.when(j['created'])[:10]} — {notecards.jot_title(j['body'], 80)}\n    {j['snippet'][:220]}"
+            for j in jots]
+
+
+@tool("search_jots", "read",
+      "search_jots(query: str, limit?: int ≤ 10) — search the researcher's own jots (随笔): library-wide notes with "
+      "their ideas, hunches, plans and open questions, not tied to one paper. Terms are ANDed; any=true ORs them. "
+      "Returns J ids. Jots are not evidence: cite [J…] only to relate findings to the researcher's own thinking.")
+def search_jots(ctx: Ctx, args: dict) -> str:
+    q = _str(args, "query", limit=300)
+    jots = _jot_hits(ctx, q, bool(args.get("any")), _int(args, "limit", 8, 1, 10))
+    if not jots:
+        return "No jots match. Try fewer terms or any=true."
+    return "\n".join(_jot_lines(jots))
+
+
+@tool("read_jot", "read",
+      "read_jot(jot_id: str) — the full text of one of the researcher's jots (the id after J, e.g. 3f9a1c2e), with "
+      "the papers, fields and research questions it links to.")
+def read_jot(ctx: Ctx, args: dict) -> str:
+    from .. import notecards, notelinks
+
+    jid = _str(args, "jot_id", limit=20).strip().removeprefix("J").removeprefix("[J").rstrip("]").lower()
+    if not re.fullmatch(r"[0-9a-f]{4,16}", jid):
+        raise ToolError("jot_id is the hex id after J, e.g. 3f9a1c2e")
+    j = notecards.get_jot(ctx.config.knowledge_dir, jid)
+    if j is None or j["draft"]:
+        raise ToolError(f"no finished jot J{jid}")
+    owners = {r["kb_path"][:-3].split("/")[-1]: r["id"] for r in ctx.registry.query(
+        "SELECT id, kb_path FROM papers WHERE kb_path IS NOT NULL AND status!='ignored'")}
+    links = []
+    for target in sorted(notelinks._targets(j["body"])):  # noqa: SLF001
+        kind, _, key = target.partition("/")
+        stem = target.split("/")[-1].removesuffix(".notes")
+        if stem in owners:
+            links.append(f"P{owners[stem]}")
+        elif kind == "questions" and key.isdigit():
+            links.append(f"Q{key}")
+        elif kind == "fields":
+            links.append(f"field {key}")
+    head = f"[J{j['id']}] jot written {notecards.when(j['created'])}" + (f"; links: {', '.join(links)}" if links else "")
+    return _cap(head + "\n\n" + j["body"], 6000)
 
 
 @tool("read_card", "read", "read_card(paper_id: int) — the paper's structured card (design, methods, findings, "
@@ -400,10 +465,11 @@ def propose_judgment(ctx: Ctx, args: dict) -> str:
     from . import cite
 
     q = _question(ctx, args)
-    text, dropped = cite.check(ctx.registry, ctx.run_id, _str(args, "text", limit=3000))
-    if not cite.markers(text):
+    kd = ctx.config.knowledge_dir
+    text, dropped = cite.check(ctx.registry, ctx.run_id, _str(args, "text", limit=3000), kd)
+    if not any(k in cite.EVIDENCE_KINDS for k, _ in cite.markers(text)):  # a jot is an idea, not evidence
         raise ToolError("no sentence carries a valid [E#] or [P#] citation")
-    payload = {"question_id": q["id"], "question": q["title"], "text": text, "readable": cite.readable(ctx.registry, ctx.run_id, text),
+    payload = {"question_id": q["id"], "question": q["title"], "text": text, "readable": cite.readable(ctx.registry, ctx.run_id, text, kd),
                "previous": q["judgment"] or "", "dropped": dropped}
     return _propose(ctx, "judgment", payload, f"judg:{q['id']}", f"Q{q['id']} judgment draft") + (
         f" {dropped} uncited sentence(s) were removed." if dropped else "")

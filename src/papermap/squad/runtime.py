@@ -83,6 +83,8 @@ TOOLS:
 
 Rules:
 - Only state what tools showed you. Cite library papers as [P#], excerpts as [E#], candidates as [C#], outside works as [W#].
+- [J…] markers are the researcher's own jots (ideas, plans, open questions), not evidence. Cite one only to relate
+  findings to what the researcher was thinking ("this bears on your idea that … [J3f9a1c2e]"), never to support a finding.
 - Tools that start with propose_ only file a suggestion for the researcher; they change nothing by themselves.
 - Stay within your task; do not do other members' work.
 - Write your report in {lang}; keep quotations in their original language.
@@ -229,6 +231,9 @@ class SquadRunner:
 
 # ------------------------------------------------------------------ one run
 class Squad:
+    def _jot_label(self) -> str:
+        return {"zh-TW": "隨筆", "en": "Jot", "de": "Notiz"}.get(getattr(self.config, "content_language", "zh"), "随笔")
+
     def __init__(self, pipeline, run_id: int):
         self.pipeline = pipeline
         self.reg = pipeline.registry
@@ -596,8 +601,8 @@ class Squad:
             raw = "\n\n".join(f"## {self.t.members[t['member']].label if t['member'] in self.t.members else t['member']}"
                               f" · {t['title']}\n\n{t['result']['summary']}"
                               for t in board if t["status"] == "done" and t["result"])
-        text, dropped = cite.check(reg, self.run_id, raw)
-        body = cite.readable(reg, self.run_id, text)
+        text, dropped = cite.check(reg, self.run_id, raw, self.config.knowledge_dir)
+        body = cite.readable(reg, self.run_id, text, self.config.knowledge_dir, self._jot_label())
         run = store.get_run(reg, self.run_id)
         n_prop = len(store.proposals(reg, self.run_id, "pending"))
         head = (f"# {run['title']}\n\n> PaperMap 小队 · {self.t.label} · {datetime.now().strftime('%Y-%m-%d %H:%M')}"
@@ -651,8 +656,8 @@ class Squad:
             res = t["result"] or {}
             if t["status"] != "done" or not res.get("summary") or "reply" in res:
                 continue
-            text, dropped = cite.check(reg, self.run_id, res["summary"])
-            res["reply"] = cite.readable(reg, self.run_id, text)
+            text, dropped = cite.check(reg, self.run_id, res["summary"], self.config.knowledge_dir)
+            res["reply"] = cite.readable(reg, self.run_id, text, self.config.knowledge_dir, self._jot_label())
             res["dropped"] = dropped
             store.set_task(reg, self.run_id, t["key"], result=res)
             total_dropped += dropped

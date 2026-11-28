@@ -1,19 +1,40 @@
 """Citation markers in squad output: keep only markers that point at something real, drop prose
-sentences that cite nothing, and turn markers into readable links."""
+sentences that cite nothing, and turn markers into readable links.
+
+[P12] library paper, [E5] evidence excerpt, [C7] tracking candidate, [W3] outside work of this run,
+[J3f9a1c2e] one of the researcher's own jots (随笔): their idea or plan, never evidence.
+"""
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 from ..registry import Registry
 from . import store
 
-MARK = re.compile(r"\[([PECW])(\d+)\]")
-GROUP = re.compile(r"(?:\s*\[[PECW]\d+\])+")
+MARK = re.compile(r"\[(?:([PECW])(\d+)|(J)([0-9a-f]{4,16}))\]")
+GROUP = re.compile(r"(?:\s*\[(?:[PECW]\d+|J[0-9a-f]{4,16})\])+")
+EVIDENCE_KINDS = ("P", "E")
 _SENT = re.compile(r"(?<=[。！？!?])|(?<=[.;])\s+(?=[A-Z\[\(“\"])")
 KEEP_SHORT = 24  # short connective lines ("Summary:") stay without a citation
 
 
-def _exists(registry: Registry, run_id: int, kind: str, n: int) -> bool:
+def _key(m: re.Match) -> tuple[str, int | str]:
+    return (m.group(1), int(m.group(2))) if m.group(1) else ("J", m.group(4))
+
+
+def _jot(knowledge_dir: Path | None, jot_id: str) -> dict | None:
+    if knowledge_dir is None:
+        return None
+    from .. import notecards
+
+    j = notecards.get_jot(knowledge_dir, jot_id)
+    return j if j and not j["draft"] else None
+
+
+def _exists(registry: Registry, run_id: int, kind: str, n, knowledge_dir: Path | None = None) -> bool:
+    if kind == "J":
+        return _jot(knowledge_dir, n) is not None
     if kind == "P":
         return registry.one("SELECT 1 FROM papers WHERE id=? AND status!='ignored'", (n,)) is not None
     if kind == "E":
@@ -24,8 +45,8 @@ def _exists(registry: Registry, run_id: int, kind: str, n: int) -> bool:
     return store.get_work(registry, run_id, n) is not None
 
 
-def markers(text: str) -> list[tuple[str, int]]:
-    return [(k, int(n)) for k, n in MARK.findall(text)]
+def markers(text: str) -> list[tuple[str, int | str]]:
+    return [_key(m) for m in MARK.finditer(text)]
 
 
 def _size(text: str) -> int:
@@ -39,16 +60,18 @@ def _prose(line: str) -> bool:
     return bool(s) and not s.startswith(("#", "|", ">", "```", "---")) and _size(s) >= KEEP_SHORT
 
 
-def check(registry: Registry, run_id: int, text: str) -> tuple[str, int]:
-    """Remove unknown markers, then prose sentences without any marker. Returns (text, dropped)."""
-    cache: dict[tuple[str, int], bool] = {}
+def check(registry: Registry, run_id: int, text: str, knowledge_dir: Path | None = None) -> tuple[str, int]:
+    """Remove unknown markers, then prose sentences without any marker. Returns (text, dropped).
 
-    def ok(k: str, n: int) -> bool:
-        if (k, n) not in cache:
-            cache[(k, n)] = _exists(registry, run_id, k, n)
-        return cache[(k, n)]
+    Jot markers [J…] are kept only when ``knowledge_dir`` is given and the jot exists (finished)."""
+    cache: dict[tuple, bool] = {}
 
-    text = MARK.sub(lambda m: m.group(0) if ok(m.group(1), int(m.group(2))) else "", text)
+    def ok(key: tuple) -> bool:
+        if key not in cache:
+            cache[key] = _exists(registry, run_id, key[0], key[1], knowledge_dir)
+        return cache[key]
+
+    text = MARK.sub(lambda m: m.group(0) if ok(_key(m)) else "", text)
     dropped, out = 0, []
     for line in text.splitlines():
         if not _prose(line):
@@ -73,11 +96,17 @@ def check(registry: Registry, run_id: int, text: str) -> tuple[str, int]:
     return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip(), dropped
 
 
-def readable(registry: Registry, run_id: int, text: str) -> str:
-    """[P12] -> [Zhang 2024](/paper/12), [E5] -> excerpt link, [C7] / [W3] -> titles."""
+def readable(registry: Registry, run_id: int, text: str, knowledge_dir: Path | None = None,
+             jot_label: str = "随笔") -> str:
+    """[P12] -> [Zhang 2024](/paper/12), [E5] -> excerpt link, [C7] / [W3] -> titles, [J…] -> the jot."""
 
     def sub(m: re.Match) -> str:
-        k, n = m.group(1), int(m.group(2))
+        k, n = _key(m)
+        if k == "J":
+            from .. import notecards
+
+            j = _jot(knowledge_dir, n)
+            return f"[{jot_label} {notecards.when(j['created'])[:10]}](/notes#jot-{n})" if j else ""
         if k == "P":
             r = registry.get_paper(n)
             return f"[{_label(r)}](/paper/{n})" if r else ""

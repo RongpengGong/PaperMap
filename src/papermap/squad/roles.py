@@ -6,7 +6,8 @@ from dataclasses import dataclass, field
 
 from ..i18n import L
 
-READ_LIB = ["library_overview", "list_papers", "search_library", "read_card", "find_in_paper", "read_pages"]
+READ_LIB = ["library_overview", "list_papers", "search_library", "read_card", "find_in_paper", "read_pages",
+            "search_jots", "read_jot"]
 
 
 @dataclass
@@ -35,7 +36,9 @@ WRITER_RULES = (
     "Write in Markdown with short sections. Every sentence that states a finding must cite its source with "
     "markers exactly as given by your teammates or tools: [P12] for a library paper, [E5] for an evidence "
     "excerpt, [C7] for a tracking candidate, [W3] for an outside work. Sentences without a marker are deleted "
-    "automatically, so do not write uncited claims; say what is missing instead. Do not invent markers.")
+    "automatically, so do not write uncited claims; say what is missing instead. Do not invent markers. "
+    "[J…] marks one of the researcher's own jots: use it only to connect findings to their ideas, never as "
+    "the source of a finding.")
 
 REVIEW = Template(
     key="review",
@@ -74,7 +77,7 @@ REVIEW = Template(
                          "You write the final review from your teammates' results: background, what the library "
                          "shows (grouped by theme), disagreements and their likely reasons, limitations, gaps "
                          "and recommended next reading. " + WRITER_RULES,
-                         ["read_card", "find_in_paper"], 4),
+                         ["read_card", "find_in_paper", "read_jot"], 4),
     },
     params={"max_papers": 8, "external": True},
 )
@@ -116,7 +119,7 @@ CHECK = Template(
                          "(2–6 sentences, each citing [E#] excerpts or [P#] papers), then write a short report: "
                          "per question, what supports it, what opposes it, comparability caveats and gaps. "
                          + WRITER_RULES,
-                         ["question_evidence", "read_card", "propose_judgment"], 5),
+                         ["question_evidence", "read_card", "read_jot", "propose_judgment"], 5),
     },
     params={"max_papers": 6},
 )
@@ -184,7 +187,7 @@ DEEP = Template(
                          "design and data, main findings (with pages), how far the evidence reaches and its limits, "
                          "how it relates to the researcher's library and questions, and what to read or check next. "
                          "Answer the researcher's question first if one was asked. " + WRITER_RULES,
-                         ["read_card", "find_in_paper"], 4),
+                         ["read_card", "find_in_paper", "read_jot"], 4),
     },
 )
 

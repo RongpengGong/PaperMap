@@ -576,3 +576,62 @@ def test_disabled_role_leaves_the_roster_and_scorecards_count(lib, registry, con
     cards = {c["role"]: c for c in store.scorecards(registry)}
     assert cards["reader"]["refused"] == 2  # both readers first copied a sentence that is not in the PDF
     assert cards["writer"]["dropped"] >= 1 and cards["reader"]["pending"] >= 1
+
+
+def test_jots_are_searchable_and_citable_but_not_evidence(lib, registry, config):
+    from papermap import notecards
+    from papermap.squad import tools
+
+    web, pipe, pid, qid = lib
+    j = notecards.save_jot(config.knowledge_dir, None,
+                           f"## fibroblast niches\n\nMaybe fibroblast niches gate invasion [[questions/{qid}|Q]]", finish=True)
+    draft = notecards.save_jot(config.knowledge_dir, None, "fibroblast draft still being written")
+    rid = store.create_run(registry, "review", "综述", "fibroblast", {}, 0, 0)
+    ctx = tools.Ctx(pipe, rid, "x", "searcher")
+    allowed = list(tools.TOOLS)
+    found = tools.call(ctx, "search_jots", {"query": "fibroblast"}, allowed)
+    assert f"[J{j['id']}]" in found and draft["id"] not in found  # unfinished jots stay private
+    assert f"[J{j['id']}]" in tools.call(ctx, "search_library", {"query": "fibroblast"}, allowed)
+    full = tools.call(ctx, "read_jot", {"jot_id": f"J{j['id']}"}, allowed)
+    assert "gate invasion" in full and f"Q{qid}" in full
+    assert tools.call(ctx, "read_jot", {"jot_id": draft["id"]}, allowed).startswith("ERROR")
+    assert f"[J{j['id']}]" in tools.call(ctx, "library_overview", {}, allowed)
+    # a jot alone cannot carry a judgment draft: it is the researcher's idea, not evidence
+    only_jot = f"成纤维细胞小生境可能控制侵袭，这是研究者自己的设想 [J{j['id']}]。"
+    assert tools.call(ctx, "propose_judgment", {"question_id": qid, "text": only_jot}, allowed).startswith("ERROR")
+    # citations: a real jot is kept and linked; an unknown or unfinished one is removed with its sentence
+    text = (f"空间转录组定位到了成纤维细胞小生境 [P{pid}]。这和你在随笔里的设想一致，值得继续追 [J{j['id']}]。"
+            f"这一句引用了一条不存在的随笔所以应该被删掉 [Jdeadbeef]。还没写完的随笔也不能引用，这句也要删除 [J{draft['id']}]。")
+    out, dropped = cite.check(registry, rid, text, config.knowledge_dir)
+    assert f"[J{j['id']}]" in out and "deadbeef" not in out and draft["id"] not in out and dropped == 2
+    assert f"/notes#jot-{j['id']}" in cite.readable(registry, rid, out, config.knowledge_dir)
+    assert "[J" not in cite.check(registry, rid, text)[0]  # without the knowledge folder no jot is trusted
+
+
+def test_writer_can_cite_a_jot_in_the_final_report(lib, registry, config):
+    from papermap import notecards
+
+    web, pipe, pid, qid = lib
+    j = notecards.save_jot(config.knowledge_dir, None, "fibroblast niches might gate invasion", finish=True)
+    plan = {"note": "", "add_tasks": [{"key": "w1", "member": "writer", "title": "写", "instructions": "",
+                                       "blocked_by": [], "final": True}]}
+
+    def writer(task, step, user, s):
+        assert "[J…] marks one of the researcher's own jots" in s_system[0]
+        return {"done": True, "result": {"summary":
+                f"空间转录组定位到了成纤维细胞小生境 [P{pid}]。这一点和你随笔里的设想有关，可以作为下一步 [J{j['id']}]。"}}
+
+    s_system = []
+    script = Script([plan], {"writer": writer})
+    orig = script.create
+
+    def create(**kw):
+        s_system[:] = [kw["messages"][0]["content"]]
+        return orig(**kw)
+
+    use(pipe, SimpleNamespace(create=create))
+    rid = store.create_run(registry, "review", "综述", "fibroblast", {"external": False}, 0, 0)
+    runtime.SquadRunner(pipe).execute(rid)
+    run = store.get_run(registry, rid)
+    assert run["status"] == "done", run["message"]
+    assert f"/notes#jot-{j['id']}" in run["result_md"] and "随笔里的设想" in run["result_md"]

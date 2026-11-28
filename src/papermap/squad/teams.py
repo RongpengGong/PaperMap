@@ -41,6 +41,8 @@ TOOL_LABELS = {
     "library_overview": L("文献库概况（学科、问题、篇数）"),
     "list_papers": L("列出论文"),
     "search_library": L("全文搜索文献库"),
+    "search_jots": L("搜索你的随笔"),
+    "read_jot": L("读一条随笔"),
     "read_card": L("读论文卡片"),
     "read_pages": L("读 PDF 原文页"),
     "find_in_paper": L("在单篇论文里搜索"),
