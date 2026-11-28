@@ -1,0 +1,8 @@
+{# Jots (随笔) that link to this page with [[...]]: shown on field pages and research questions. #}
+{% macro jot_backlinks(jots) -%}
+{% if jots %}<section class="card jot-backlinks">
+  <h3>{{ _("提到这里的随笔") }} <small class="muted">{{ jots|length }}</small></h3>
+  <ul>{% for j in jots[:8] %}<li><a href="{{ j.url }}">{{ j.title or _("随笔") }}</a> <span class="muted small">{{ j.when }}</span></li>{% endfor %}</ul>
+  {% if jots|length > 8 %}<p class="small"><a href="/notes">{{ _("全部随笔") }} →</a></p>{% endif %}
+</section>{% endif %}
+{%- endmacro %}

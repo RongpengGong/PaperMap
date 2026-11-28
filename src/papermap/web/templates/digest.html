@@ -33,6 +33,7 @@
     <div><b>{{ c.excerpts }}</b><span>{{ _("条新摘录") }}{% if c.excerpts %} <small>{{ _("支持") }} {{ c.supports }} · {{ _("相反") }} {{ c.opposes }}</small>{% endif %}</span></div>
     <div><b>{{ c.clips + c.annotations }}</b><span>{{ _("条收藏与标注") }}</span></div>
     <div><b>{{ c.notes }}</b><span>{{ _("篇写了笔记") }}</span></div>
+    {% if c.jots %}<div><b>{{ c.jots }}</b><span>{{ _("条随笔") }}</span></div>{% endif %}
     <div><b>{{ c.gaps_closed }}</b><span>{{ _("个缺口补上") }}</span></div>
   </div>
 
@@ -97,6 +98,11 @@
     <ol class="dg-list">{% for b in d.backlog %}<li><a href="/?id={{ b.id }}">{{ b.title }}</a> <span class="muted small">{{ b.label }} · {% for r in b.reasons %}{{ _(r) }}{% if not loop.last %}、{% endif %}{% endfor %}</span></li>{% endfor %}</ol>
     {% if d.missed %}<p class="small"><b>{{ _("可能漏读") }}</b> <span class="muted">{{ _("库里多篇论文都引用、你还没收") }}</span></p>
     <ul class="dg-list">{% for m in d.missed %}<li>{{ m.title }} <span class="muted small">{{ m.year or '' }} · {{ _("{n} 篇引用", n=m.n) }}{% if m.doi %} · <a href="https://doi.org/{{ m.doi }}" target="_blank" rel="noopener">{{ m.doi }}</a>{% endif %}</span></li>{% endfor %}</ul>{% endif %}
+  </section>{% endif %}
+
+  {% if d.jots %}<section class="dg-sec">
+    <h3>{{ _("这期的随笔") }} <span class="muted small">{{ _("以问号结尾的行也在「值得追问」里") }}</span></h3>
+    <ul class="dg-list">{% for j in d.jots %}<li><a href="/notes#jot-{{ j.id }}">{{ j.title or _("随笔") }}</a> <span class="muted small">{{ j.created[:10] }}{% if j.questions %} · {{ _("{n} 个问题", n=j.questions|length) }}{% endif %}</span></li>{% endfor %}</ul>
   </section>{% endif %}
 
   {% if d.tracking or d.clip_digests %}<section class="dg-sec">

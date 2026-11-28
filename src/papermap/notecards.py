@@ -33,10 +33,14 @@ _BOILERPLATE = re.compile(r"^\s*[（(][^）)]*(PaperMap|程序)[^）)]*[）)]\s*
 _APPENDED = re.compile(r"^## (?:与 AI 讨论|Discussion with AI|来自 Zotero 的笔记|Notes from Zotero|.+ 讲解（p\.\d+）)", re.M)
 _MINE_HEAD = re.compile(r"^\s*##\s+(与我相关的点|Relevance to me)\s*\n", re.S)
 _DATE = re.compile(r"(\d{4}-\d{2}-\d{2})")
-HEADERS = {
-    "zh": "# 我的笔记 · {title}\n\n（这个文件完全属于你，PaperMap 永远不会改动它。）\n",
-    "en": "# My notes · {title}\n\n(This file is yours; PaperMap never changes it.)\n",
+HINTS = {
+    "zh": "（你写的内容 PaperMap 不会改动；它只在每张卡片前加一行隐藏标记。）",
+    "en": "(PaperMap never changes what you write; it only adds a hidden marker line before each card.)",
 }
+HEADERS = {k: ("# 我的笔记 · {title}" if k == "zh" else "# My notes · {title}") + "\n\n" + v + "\n" for k, v in HINTS.items()}
+# The hint written before notes became cards: replaced on the next save, since markers are now added.
+_OLD_HINTS = {"（这个文件完全属于你，PaperMap 永远不会改动它。）": HINTS["zh"],
+              "(This file is yours; PaperMap never changes it.)": HINTS["en"]}
 JOTS_DIR = "notes"
 
 
@@ -118,6 +122,8 @@ def parse(text: str, fallback_created: str = "") -> tuple[str, list[dict]]:
 
 
 def serialize(header: str, cards: list[dict]) -> str:
+    for was, now_ in _OLD_HINTS.items():
+        header = header.replace(was, now_)
     out = [header.strip()] if header.strip() else []
     for c in cards:
         mark = f"<!-- pm-note id={c['id']} created={c['created']}{' draft' if c.get('draft') else ''} -->"
@@ -297,3 +303,44 @@ def delete_jot(knowledge_dir: Path, jot_id: str, trash: Path | None = None) -> b
         else:
             f.unlink()
         return True
+
+
+def _snippet(text: str, terms: list[str], width: int = 90) -> str:
+    low = text.lower()
+    pos = min((i for i in (low.find(t.lower()) for t in terms) if i >= 0), default=0)
+    start = max(0, pos - width)
+    s = ("…" if start else "") + text[start:pos + width * 2] + ("…" if pos + width * 2 < len(text) else "")
+    return " ".join(s.split())
+
+
+def search_jots(knowledge_dir: Path, terms: list[str], *, any_term: bool = False, limit: int = 50,
+                include_drafts: bool = True) -> list[dict]:
+    """Jots whose text has all ``terms`` (any of them with ``any_term``), most matches first.
+
+    Jots are small files and few, so they are read directly rather than kept in the paper index.
+    Each hit: the jot plus ``snippet`` and ``score`` (number of term occurrences).
+    """
+    terms = [t for t in (x.strip() for x in terms) if t]
+    if not terms:
+        return []
+    out = []
+    for j in list_jots(knowledge_dir):
+        if j["draft"] and not include_drafts:
+            continue
+        low = j["body"].lower()
+        counts = [low.count(t.lower()) for t in terms]
+        if not (any(counts) if any_term else all(counts)):
+            continue
+        out.append({**j, "snippet": _snippet(j["body"], terms), "score": sum(counts)})
+    out.sort(key=lambda j: (-j["score"], j["created"]), reverse=False)
+    return out[:limit]
+
+
+def jot_title(body: str, width: int = 60) -> str:
+    """A one-line name for a jot: its first line of text, without Markdown."""
+    for line in body.splitlines():
+        line = re.sub(r"\[\[([^\]|]*\|)?([^\]]*)\]\]", r"\2", line)
+        line = re.sub(r"!\[[^\]]*\]\([^)]*\)|<[^>]+>|^[#>\-*+\s]+|[*_`]", "", line).strip()
+        if line:
+            return line if len(line) <= width else line[:width] + "…"
+    return ""

@@ -7,7 +7,8 @@ from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse
 from starlette.concurrency import run_in_threadpool
 
-from .. import library, notecards, notelinks, search
+from .. import evidence, library, notecards, notelinks, search
+from .. import gaps as gapmod
 from ..trash import trash_dir
 
 
@@ -54,7 +55,24 @@ def mount_notes(app, config, registry, render, json_body, md_html, background):
             if p and p["id"] not in seen:
                 seen.add(p["id"])
                 out.append({"id": p["id"], "label": f"{p['first_author'] or '?'} {p['year'] or ''}".strip(),
-                            "title": p["title"] or ""})
+                            "title": p["title"] or "", "url": f"/?id={p['id']}"})
+        return out
+
+    def other_links(text: str) -> list[dict]:
+        """Fields and research questions a jot links to, as chips."""
+        out = []
+        for target in sorted(notelinks._targets(text)):  # noqa: SLF001
+            kind, _, key = target.partition("/")
+            if kind == "fields" and key:
+                f = registry.field_by_slug(key)
+                if f is not None:
+                    out.append({"kind": "field", "label": f["name_zh"], "title": f["name_en"] or "", "url": f"/field/{key}"})
+            elif kind == "questions" and key.isdigit():
+                qn = registry.one("SELECT title FROM evidence_questions WHERE id=?", (int(key),)) if registry.one(
+                    "SELECT 1 FROM sqlite_master WHERE name='evidence_questions'") else None
+                if qn is not None:
+                    out.append({"kind": "question", "label": "? " + qn["title"][:40], "title": qn["title"],
+                                "url": f"/evidence?question={key}"})
         return out
 
     def owners() -> dict:
@@ -62,7 +80,8 @@ def mount_notes(app, config, registry, render, json_body, md_html, background):
             "SELECT id, title, first_author, year, kb_path FROM papers WHERE kb_path IS NOT NULL AND status!='ignored'")}
 
     def jot_view(j: dict, own: dict) -> dict:
-        return {**card_view(j), "updated": j["updated"], "papers": paper_links(j["body"], own)}
+        papers = paper_links(j["body"], own)
+        return {**card_view(j), "updated": j["updated"], "papers": papers, "links": papers + other_links(j["body"])}
 
     @app.get("/notes", response_class=HTMLResponse)
     def jots_page(request: Request, q: str = "", paper: int = 0):
@@ -106,6 +125,37 @@ def mount_notes(app, config, registry, render, json_body, md_html, background):
         ok = await run_in_threadpool(notecards.delete_jot, config.knowledge_dir, jid,
                                      trash_dir(config.data_dir) / "notes")
         return {"ok": ok}
+
+    @app.get("/api/jots/questions")
+    def jot_questions():
+        return {"questions": [{"id": r["id"], "title": r["title"]} for r in evidence.questions(registry)]}
+
+    @app.post("/api/jots/promote")
+    async def jot_promote(request: Request):
+        """Turn a jot into a research question, or an evidence gap under one; the jot then links to it."""
+        body = await json_body(request)
+        jot = notecards.get_jot(config.knowledge_dir, str(body.get("id") or ""))
+        if jot is None:
+            raise HTTPException(404)
+        text = str(body.get("text") or "").strip()
+        try:
+            if body.get("as") == "gap":
+                qid = int(body.get("question") or 0)
+                gid = gapmod.add_gap(registry, qid, text)
+                qtitle = registry.one("SELECT title FROM evidence_questions WHERE id=?", (qid,))["title"]
+                result = {"question": qid, "gap": gid, "url": f"/evidence?question={qid}#gaps"}
+            else:
+                qid = evidence.create_question(registry, text)
+                qtitle = text
+                result = {"question": qid, "url": f"/evidence?question={qid}"}
+        except (ValueError, TypeError) as exc:
+            return {"ok": False, "message": str(exc)}
+        link = f"[[questions/{qid}|{qtitle.replace(']', '').replace('|', '/')[:80]}]]"
+        if link.split("|")[0] not in jot["body"]:
+            saved = await run_in_threadpool(notecards.save_jot, config.knowledge_dir, jot["id"],
+                                            jot["body"] + "\n\n→ " + link, finish=not jot["draft"])
+            jot = saved or jot
+        return {"ok": True, **result, "jot": jot_view(jot, owners())}
 
     @app.get("/api/jots/link/{paper_id}")
     def jot_link(paper_id: int):

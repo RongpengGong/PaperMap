@@ -74,7 +74,7 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
     mobile = MobileLan(config, registry, pipeline)
     @asynccontextmanager
     async def lifespan(app):
-        async with hooks.lifespan(app), mcp_api.lifespan(registry) as transport:
+        async with hooks.lifespan(app), mcp_api.lifespan(registry, config.knowledge_dir) as transport:
             mobile.resume()  # a share that was on when PaperMap quit reopens with the same pairing
             try:
                 yield {"papermap_mcp": transport}
@@ -714,15 +714,21 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
     def search_page(request: Request, q: str = "", kind: str = ""):
         from .. import search as srch
 
-        groups, total = [], 0
+        from .. import notecards
+
+        groups, total, jots = [], 0, []
         if q.strip():
-            hits = srch.search(registry, q, {kind} if kind in srch.KINDS else None)
-            total = len(hits)
-            groups = srch.grouped(registry, hits)
+            if kind != "jot":
+                hits = srch.search(registry, q, {kind} if kind in srch.KINDS else None)
+                total = len(hits)
+                groups = srch.grouped(registry, hits)
+            if kind in ("", "jot"):  # jots are not tied to a paper: listed above the papers
+                jots = notecards.search_jots(config.knowledge_dir, srch.query_terms(q), limit=30)
         state = registry.one("SELECT count(*) AS n FROM search_state")["n"] if registry.one(
             "SELECT name FROM sqlite_master WHERE name='search_state'") else 0
-        return render(request, "search.html", q=q, kind=kind, groups=groups, total=total, kinds=srch.KINDS,
-                      terms=srch.query_terms(q), indexed=state)
+        return render(request, "search.html", q=q, kind=kind, groups=groups, total=total,
+                      kinds={**srch.KINDS, "jot": "随笔"}, terms=srch.query_terms(q), indexed=state, jots=jots,
+                      when=notecards.when)
 
     # ------------------------------------------------------------- comparison
     def compare_ids(ids: str, field: str, c: str) -> tuple[list[int], str]:
@@ -1120,7 +1126,9 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
             if src is None:
                 return ""
             n = list(by).index(m.group(1)) + 1
-            if src["kind"] in ("page", "annotation") and src["page"] is not None:
+            if src.get("url"):
+                href = src["url"]
+            elif src["kind"] in ("page", "annotation") and src["page"] is not None:
                 href = f"/reader/{src['paper_id']}?page={src['page'] + 1}"
             else:
                 href = f"/?id={src['paper_id']}"
@@ -1848,7 +1856,10 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
 
         changes, unchanged_n = upd.confirmed_for_field(registry, f["id"])
         handbook_state = field_tasks.handbook_state(slug)
+        from .. import notelinks as _nl
+
         return render(request, "field.html", f=f, body_html=body_html, rel=f"fields/{slug}.md",
+                      jot_links=_nl.jots_linking(config.knowledge_dir, {f"fields/{slug}"}),
                       changes=changes, unchanged_n=unchanged_n, update_outcomes=upd.OUTCOMES,
                       field_questions=qmod.field_questions(registry, f["id"]), suggested_questions=suggested,
                       suggest_busy=("questions:" + slug) in busy,
@@ -2920,6 +2931,8 @@ def _wikilinks(text: str, registry: Registry) -> str:
             return f"[{label}](/field/{target.split('/', 1)[1]})"
         if target.startswith("concepts/"):
             return f"[{label}](/concept/{target.split('/', 1)[1]})"
+        if target.startswith("questions/") and target.split("/", 1)[1].isdigit():
+            return f"[{label}](/evidence?question={target.split('/', 1)[1]})"
         if target.startswith("handbooks/"):
             return f"[{label}](/handbook/{target.split('/', 1)[1]})"
         if target.startswith("papers/"):

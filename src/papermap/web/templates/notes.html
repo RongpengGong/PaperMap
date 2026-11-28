@@ -11,7 +11,7 @@
       <input type="search" name="q" value="{{ q|keep }}" placeholder="{{ _("搜索随笔") }}" aria-label="{{ _("搜索随笔") }}">
     </form>
   </div>
-  <p class="muted small">{{ _("读了几篇文献之后，和你自己课题有关的想法、猜测、下一步要查的东西都记在这里，不属于哪一篇论文。一条写完点「结束这条」，再写就是新的一张卡片。输入 [[ 可以链接论文或学科，被链接的论文在「我的笔记」下面会显示这条随笔。任何页面按 ⇧⌘J 都能随手记一条。") }}</p>
+  <p class="muted small">{{ _("读了几篇文献之后，和你自己课题有关的想法、猜测、下一步要查的东西都记在这里，不属于哪一篇论文。一条写完点「结束这条」，再写就是新的一张卡片。输入 [[ 可以链接论文、学科或研究问题，被链接的页面会显示这条随笔；点「→ 问题」可以把一条随笔变成研究问题或证据缺口。任何页面按 ⇧⌘J 都能随手记一条。") }}</p>
   {% if mentioned %}<div class="jots-filter">
     <span class="muted small">{{ _("提到的论文") }}</span>
     <a class="purpose-chip {{ 'on' if not paper }}" href="/notes{{ '?q=' ~ q|urlencode if q }}">{{ _("全部") }}</a>

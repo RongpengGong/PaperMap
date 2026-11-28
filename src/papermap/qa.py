@@ -7,6 +7,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
+from . import notecards
 from . import search as srch
 from .config import Config
 from .extract import LANGUAGE_RULES
@@ -15,7 +16,7 @@ from .kb_writer import atomic_write
 from .llm import LLMClient
 from .registry import Registry, now_iso
 
-PROMPT_VERSION = "qa_v1"
+PROMPT_VERSION = "qa_v2"
 MAX_PAPERS = 12
 PASSAGES_PER_PAPER = 3
 PASSAGE_CHARS = 700
@@ -124,6 +125,26 @@ def build_sources(items: list[dict]) -> tuple[list[dict], str]:
     return sources, "\n\n".join(blocks)
 
 
+MAX_JOTS = 3
+
+
+def retrieve_jots(knowledge_dir: Path, terms: list[str]) -> list[dict]:
+    """The user's own jots (随笔) that share the most terms with the question: their ideas, not evidence."""
+    hits = notecards.search_jots(knowledge_dir, terms, any_term=True, include_drafts=False, limit=20)
+    return [h for h in hits if sum(1 for t in terms if t.lower() in h["body"].lower()) >= min(2, len(terms))][:MAX_JOTS]
+
+
+def add_jot_sources(sources: list[dict], blocks: list[str], jots: list[dict], terms: list[str]) -> None:
+    for j in jots:
+        sid = f"S{len(sources) + 1}"
+        when = notecards.when(j["created"])
+        sources.append({"id": sid, "paper_id": None, "who": f"随笔 · {when}", "doi": None,
+                        "title": notecards.jot_title(j["body"]), "kind": "jot", "page": None,
+                        "url": f"/notes#jot-{j['id']}", "jot": j["id"], "file": j.get("file")})
+        blocks.append(f"[{sid}] the user's own jot ({when}) — their idea or plan, NOT evidence from a paper\n"
+                      f"{srch.snippet(j['body'], terms, PASSAGE_CHARS // 3)}")
+
+
 def clean_answer(answer: str, valid: set[str]) -> tuple[str, list[str]]:
     """Drop citation markers that point to no source; return (answer, cited ids in order)."""
     cited: list[str] = []
@@ -146,10 +167,15 @@ def ask(config: Config, registry: Registry, llm: LLMClient, question: str, scope
         raise ValueError("问题是空的")
     terms = keywords(llm, question)
     items = retrieve(registry, terms, scope_paper_ids(registry, scope))
+    jots = retrieve_jots(config.knowledge_dir, terms) if items else []
     if not items:
         answer, sources, cited, model, cost = "在你的文献库里没有找到和这个问题相关的内容。", [], [], "", 0.0
     else:
         sources, context = build_sources(items)
+        if jots:
+            blocks: list[str] = []
+            add_jot_sources(sources, blocks, jots, terms)
+            context += "\n\n" + "\n\n".join(blocks)
         rule = LANGUAGE_RULES.get(config.content_language, LANGUAGE_RULES["zh"]).replace("all string values", "the answer")
         system = _load_prompt(PROMPT_VERSION).replace("{language_rule}", rule)
         res = llm.chat_text(system, f"QUESTION: {question}\n\nSOURCES:\n\n{context}", purpose="qa", max_tokens=4000)
@@ -172,6 +198,9 @@ def write_md(knowledge_dir: Path, registry: Registry, r: dict) -> str:
     rel = f"qa/{datetime.now().strftime('%Y%m%d-%H%M')}-{slug}.md"
     links = {}
     for s in r["sources"]:
+        if s.get("kind") == "jot":
+            links[s["id"]] = f"[[notes/{(s.get('file') or '').removesuffix('.md')}|{s['who']}]]" if s.get("file") else s["who"]
+            continue
         p = registry.get_paper(s["paper_id"])
         target = (p["kb_path"] or "").removesuffix(".md") if p else ""
         where = f" p.{s['page'] + 1}" if s["page"] is not None else ""

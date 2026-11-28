@@ -29,6 +29,7 @@
     {% if not linked_fields %}<span class="muted small">{{ _("挂到学科后，这个问题会出现在知识地图和学科页上；一个问题可以挂多个学科。") }}</span>{% endif %}
   </div>
   {% if comparison %}{% include "_evidence_comparison.html" %}{% include "_dataset_overlap.html" %}{% endif %}
+  {% from "_jot_links.html" import jot_backlinks %}{{ jot_backlinks(jot_links) }}
   <section class="gaps" id="gaps" data-question="{{ selected.id }}">
     <div class="gaps-head"><h2 class="ev-question-title">{{ _("还缺什么证据") }}</h2>
       <button type="button" class="secondary" data-gap-new>{{ _("＋ 记一个缺口") }}</button></div>

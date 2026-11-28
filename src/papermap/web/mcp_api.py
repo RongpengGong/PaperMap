@@ -15,7 +15,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from .. import evidence, search
+from .. import evidence, notecards, search
 from ..registry import Registry
 from .plugin_api import LocalToken, MAX_ID, PAPER_FIELDS, check_local_request
 
@@ -47,7 +47,7 @@ class _LibraryReader(sqlite3.Connection):
         return self.execute(sql, params).fetchall()
 
 
-def _server(db_path: Path) -> FastMCP:
+def _server(db_path: Path, knowledge_dir: Path | None = None) -> FastMCP:
     uri = db_path.resolve().as_uri() + "?mode=ro"
     workers = anyio.CapacityLimiter(4)
 
@@ -80,7 +80,8 @@ def _server(db_path: Path) -> FastMCP:
 
     @read_tool
     def search_library(query: Query, ctx: Context, offset: After = 0, limit: PageSize = 15) -> dict[str, Any]:
-        """Search indexed PDF pages, cards, notes and translations. Pages are one-based; follow next_offset."""
+        """Search indexed PDF pages, cards, notes and translations. Pages are one-based; follow next_offset.
+        The first page also lists matching jots: the user's own library-wide notes (ideas, not evidence)."""
         with open_library() as registry:
             hits = search.search(registry, query, limit=limit + 1, offset=offset, visible_only=True)
             base = _base(ctx)
@@ -101,7 +102,13 @@ def _server(db_path: Path) -> FastMCP:
                 path = f"/reader/{pid}?page={page}" if page else f"/paper/{pid}"
                 items.append({"paper_id": pid, "title": papers[pid]["title"], "doi": papers[pid]["doi"],
                               "kind": hit["kind"], "page": page, "snippet": hit["snippet"], "url": base + path})
-            return {"items": items, "next_offset": offset + limit if len(hits) > limit else None}
+            out = {"items": items, "next_offset": offset + limit if len(hits) > limit else None}
+            jots = notecards.search_jots(knowledge_dir, search.query_terms(query), include_drafts=False, limit=5) \
+                if knowledge_dir is not None and offset == 0 else []
+            if jots:  # only when something matched, so the result shape stays the same otherwise
+                out["jots"] = [{"id": j["id"], "created": j["created"], "snippet": j["snippet"],
+                                "url": f"{base}/notes#jot-{j['id']}"} for j in jots]
+            return out
 
     @read_tool
     def get_paper_card(paper_id: Identifier, ctx: Context) -> dict[str, Any]:
@@ -163,9 +170,9 @@ def _server(db_path: Path) -> FastMCP:
 
 
 @asynccontextmanager
-async def lifespan(registry: Registry):
+async def lifespan(registry: Registry, knowledge_dir: Path | None = None):
     """A fresh SDK session manager for each ASGI lifespan."""
-    server = _server(registry.db_path)
+    server = _server(registry.db_path, knowledge_dir)
     transport = server.streamable_http_app()
     async with server.session_manager.run():
         yield transport

@@ -23,6 +23,24 @@ def suggest(registry: Registry, q: str, limit: int = 12) -> list[dict]:
     for f in registry.query("SELECT slug, name_zh, name_en FROM fields WHERE status='active' AND "
                             "(name_zh LIKE ? OR name_en LIKE ? OR slug LIKE ?) LIMIT ?", (like, like, like, 6)):
         out.append({"kind": "field", "label": f"学科 · {f['name_zh']}", "insert": f"[[fields/{f['slug']}|{f['name_zh']}]]"})
+    if registry.one("SELECT 1 FROM sqlite_master WHERE name='evidence_questions'"):
+        for qn in registry.query("SELECT id, title FROM evidence_questions WHERE status='active' AND title LIKE ? "
+                                 "ORDER BY id DESC LIMIT ?", (like, 6)):
+            label = qn["title"].replace("]", "").replace("|", "/")[:80]
+            out.append({"kind": "question", "label": f"研究问题 · {qn['title']}", "insert": f"[[questions/{qn['id']}|{label}]]"})
+    return out
+
+
+def jots_linking(knowledge_dir: Path, targets: set[str]) -> list[dict]:
+    """Finished jots that link to any of ``targets`` (e.g. {"fields/x"} or {"questions/3"}), newest first."""
+    from . import notecards
+
+    out = []
+    for j in notecards.list_jots(knowledge_dir):
+        if j["draft"] or not (_targets(j["body"]) & targets):
+            continue
+        out.append({"id": j["id"], "when": notecards.when(j["created"]), "title": notecards.jot_title(j["body"]),
+                    "url": f"/notes#jot-{j['id']}"})
     return out
 
 

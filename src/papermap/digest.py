@@ -241,7 +241,8 @@ def activity(config, registry: Registry, start: datetime, end: datetime) -> dict
         except ValueError:
             continue
         if lo <= when < hi:
-            jots.append({"id": j["id"], "created": j["created"]})
+            jots.append({"id": j["id"], "created": j["created"], "title": notecards.jot_title(j["body"], 90),
+                         "questions": _note_questions(j["body"])})
             note_questions += [{"text": q, "paper_id": None, "label": "", "origin": "jot",
                                 "url": f"/notes#jot-{j['id']}"} for q in _note_questions(j["body"])]
     for c in clips:
@@ -763,6 +764,7 @@ def build(config, registry: Registry, kind: str, period: str) -> dict:
             "added": [{"id": p["id"], "title": p["title"], "label": _paper_label(p)} for p in act["papers_added"]],
             "tracking": tracking_items(registry, start, end, 5),
             "clip_digests": clip_digests(registry, start, end),
+            "jots": sorted(act.get("jots") or [], key=lambda j: j["created"])[:20],
             "todo": todo(registry), "backlog": backlog(registry), "missed": missed(registry)}
     if kind == "week":
         data["goals"] = goal_progress(registry, period, act)
@@ -932,6 +934,10 @@ def markdown(config, data: dict, summary: str = "") -> str:
         out += [f"- {b['label']} · {b['title']}（{'、'.join(t(x) for x in b['reasons'])}）" for b in data["backlog"]]
         out += [f"- {t('库里 {n} 篇都引用、你还没收：', n=m['n'])}{m['title']}" + (f" doi:{m['doi']}" if m["doi"] else "")
                 for m in data["missed"]]
+        out.append("")
+    if data.get("jots"):
+        out += [f"## {t('这期的随笔')}", ""]
+        out += [f"- {j['created'][:10]} · {j['title']}" for j in data["jots"]]
         out.append("")
     if data["tracking"]:
         out += [f"## {t('新文献')}", ""] + [f"- {x['title']}" for x in data["tracking"]] + [""]

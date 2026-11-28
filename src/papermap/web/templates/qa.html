@@ -21,7 +21,7 @@
     <div id="qa_answer" class="qa-answer">
       {% if current %}
       <div class="md">{{ current.html|safe }}</div>
-      <h3>{{ _("来源") }}</h3><ol class="qa-sources">{% for s in current.sources %}<li><a href="{{ '/reader/' ~ s.paper_id ~ '?page=' ~ (s.page + 1) if s.page is not none and s.kind in ('page','annotation') else '/?id=' ~ s.paper_id }}">{{ s.who }}{% if s.page is not none %} · p.{{ s.page + 1 }}{% endif %}</a> <span class="muted small">{{ {'card':_('卡片'),'page':_('正文'),'notes':_('我的笔记'),'annotation':_('批注')}[s.kind] }} · {{ s.title }}</span></li>{% endfor %}</ol>
+      <h3>{{ _("来源") }}</h3><ol class="qa-sources">{% for s in current.sources %}<li><a href="{{ s.url if s.url else ('/reader/' ~ s.paper_id ~ '?page=' ~ (s.page + 1) if s.page is not none and s.kind in ('page','annotation') else '/?id=' ~ s.paper_id) }}">{{ s.who }}{% if s.page is not none %} · p.{{ s.page + 1 }}{% endif %}</a> <span class="muted small">{{ {'card':_('卡片'),'page':_('正文'),'notes':_('我的笔记'),'annotation':_('批注'),'jot':_('你的随笔')}[s.kind] }} · {{ s.title }}</span></li>{% endfor %}</ol>
       {% endif %}
     </div>
   </section>
@@ -35,7 +35,7 @@
 <script>
 (function () {
   const q = document.getElementById("qa_q"), go = document.getElementById("qa_go"), out = document.getElementById("qa_answer");
-  const kinds = { card: t("卡片"), page: t("正文"), notes: t("我的笔记"), annotation: t("批注") };
+  const kinds = { card: t("卡片"), page: t("正文"), notes: t("我的笔记"), annotation: t("批注"), jot: t("你的随笔") };
   const esc = s => { const d = document.createElement("div"); d.textContent = s; return d.innerHTML; };
   async function ask() {
     const question = q.value.trim(); if (!question) return;
@@ -45,7 +45,7 @@
     const j = await r.json(); go.disabled = false;
     if (!j.ok) { out.innerHTML = `<p class="err-text">${esc(j.message || "出错了")}</p>`; return; }
     const src = j.sources.map(s => {
-      const href = (s.page !== null && (s.kind === "page" || s.kind === "annotation")) ? `/reader/${s.paper_id}?page=${s.page + 1}` : `/?id=${s.paper_id}`;
+      const href = s.url ? s.url : (s.page !== null && (s.kind === "page" || s.kind === "annotation")) ? `/reader/${s.paper_id}?page=${s.page + 1}` : `/?id=${s.paper_id}`;
       return `<li><a href="${href}">${esc(s.who)}${s.page !== null ? " · p." + (s.page + 1) : ""}</a> <span class="muted small">${kinds[s.kind]} · ${esc(s.title)}</span></li>`;
     }).join("");
     out.innerHTML = `<div class="md">${j.html}</div>${src ? `<h3>来源</h3><ol class="qa-sources">${src}</ol>` : ""}

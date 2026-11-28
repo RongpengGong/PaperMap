@@ -148,3 +148,66 @@ def test_jots_page_drawer_and_backlinks(config, registry, pdfs):
     assert 'id="jot_drawer"' in c.get("/").text and 'id="jot_drawer"' not in page
     assert c.post("/api/jots/delete", json={"csrf": tok, "id": j["id"]}).json()["ok"]
     assert c.post("/api/jots", json={"csrf": "bad", "body": "x"}).status_code == 403
+
+
+def test_notestream_loads_before_the_paper_panel_is_built():
+    """A page opened with ?id= builds the panel while app.js runs: the note stream must already exist."""
+    from pathlib import Path
+
+    base = (Path(__file__).parents[1] / "src/papermap/web/templates/base.html").read_text("utf-8")
+    assert base.index("/static/notestream.js") < base.index("/static/app.js")
+
+
+def test_search_jots_and_title(tmp_path):
+    notecards.save_jot(tmp_path, None, "## SPP1 巨噬细胞\n\nSPP1+ TAM 和 CCA 侵袭有关？", finish=True)
+    notecards.save_jot(tmp_path, None, "unrelated idea", finish=True)
+    hits = notecards.search_jots(tmp_path, ["SPP1", "CCA"])
+    assert len(hits) == 1 and hits[0]["score"] == 3 and "SPP1" in hits[0]["snippet"]
+    assert notecards.search_jots(tmp_path, ["SPP1", "nothing"]) == []
+    assert len(notecards.search_jots(tmp_path, ["SPP1", "unrelated"], any_term=True)) == 2
+    assert notecards.jot_title(hits[0]["body"]) == "SPP1 巨噬细胞"
+    assert notecards.jot_title("[[papers/a/a|Smith 2024]] says **x**") == "Smith 2024 says x"
+
+
+def test_old_file_hint_is_replaced_on_save(tmp_path):
+    path = tmp_path / "x.notes.md"
+    path.write_text(OLD, "utf-8")
+    notecards.save_card(path, None, "new")
+    text = path.read_text("utf-8")
+    assert "永远不会改动它" not in text and notecards.HINTS["zh"] in text and "TAM 亚群" in text
+
+
+def test_jots_link_questions_and_fields_and_become_questions(config, registry, pdfs):
+    from papermap import evidence, gaps, qa
+
+    c, tok, pipe, row = _paper(config, registry, pdfs)
+    j = c.post("/api/jots", json={"csrf": tok, "body": "SPP1 niches might explain invasion", "finish": True}).json()["jot"]
+    # a jot becomes a research question; the jot then links to it and the question lists the jot
+    r = c.post("/api/jots/promote", json={"csrf": tok, "id": j["id"], "as": "question", "text": "SPP1 niches and invasion?"}).json()
+    assert r["ok"] and r["url"] == f"/evidence?question={r['question']}"
+    assert f"[[questions/{r['question']}|" in r["jot"]["body"] and any(x["kind"] == "question" for x in r["jot"]["links"])
+    assert [q["title"] for q in evidence.questions(registry)] == ["SPP1 niches and invasion?"]
+    page = c.get(f"/evidence?question={r['question']}").text
+    assert "提到这里的随笔" in page and f"/notes#jot-{j['id']}" in page
+    # ... or a gap under an existing question
+    g = c.post("/api/jots/promote", json={"csrf": tok, "id": j["id"], "as": "gap", "question": r["question"],
+                                          "text": "no spatial data in CCA"}).json()
+    assert g["ok"] and gaps.get_gap(registry, g["gap"])["text"] == "no spatial data in CCA"
+    assert c.post("/api/jots/promote", json={"csrf": tok, "id": j["id"], "as": "gap", "question": 999, "text": "x"}).json()["ok"] is False
+    assert [x["id"] for x in c.get("/api/jots/questions").json()["questions"]] == [r["question"]]
+    # [[questions/..]] links render as links, and the link menu offers questions
+    assert f'href="/evidence?question={r["question"]}"' in c.get("/notes").text
+    assert any(s["kind"] == "question" for s in c.get("/api/link-suggest?q=SPP1").json())
+    # a field page lists jots that link to it
+    slug = registry.one("SELECT slug FROM fields WHERE status='active' LIMIT 1")["slug"]
+    k = c.post("/api/jots", json={"csrf": tok, "body": f"field idea [[fields/{slug}|F]]", "finish": True}).json()["jot"]
+    assert f"/notes#jot-{k['id']}" in c.get(f"/field/{slug}").text
+    # full-text search lists jots above papers
+    s = c.get("/search?q=SPP1+niches").text
+    assert f"/notes#jot-{j['id']}" in s
+    assert f"/notes#jot-{j['id']}" in c.get("/search?q=SPP1&kind=jot").text
+    # Q&A: a matching jot is offered as the user's own idea, with its own link
+    hits = qa.retrieve_jots(config.knowledge_dir, ["SPP1", "invasion"])
+    sources, blocks = [], []
+    qa.add_jot_sources(sources, blocks, hits, ["SPP1", "invasion"])
+    assert sources[0]["kind"] == "jot" and sources[0]["url"] == f"/notes#jot-{j['id']}" and "NOT evidence" in blocks[0]

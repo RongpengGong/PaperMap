@@ -1400,3 +1400,12 @@ body.remote-touch .md, body.remote-touch .card-view { font-size:15px; }
 .jots-search input { width:220px; }
 .jots-filter { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:8px 0 12px; }
 .jots-filter .purpose-chip { text-decoration:none; }
+.note-paper.note-link-field { border-style:dashed; }
+.note-paper.note-link-question { color:var(--accent); }
+.jot-promote { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:8px 12px; border-bottom:1px solid var(--line); }
+.jot-promote select { max-width:240px; }
+.jot-promote input[data-text] { flex:1 1 220px; min-width:0; }
+.jot-promote button { margin:0; }
+.jot-promote [data-hint] { flex-basis:100%; margin:0; }
+.jot-backlinks ul { margin:4px 0 0; padding-left:18px; }
+.jot-backlinks li { margin:2px 0; }

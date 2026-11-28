@@ -26,10 +26,6 @@ from .registry import Registry
 
 log = logging.getLogger(__name__)
 
-NOTES_TEMPLATE = {
-    "zh": "# 我的笔记 · {title}\n\n（这个文件完全属于你，PaperMap 永远不会改动它。）\n\n## 与我相关的点\n\n{body}\n",
-    "en": "# My notes · {title}\n\n(This file is yours; PaperMap never changes it.)\n\n## Relevance to me\n\n{body}\n",
-}
 _DEFAULT_HINTS = ("（在这里写你自己的笔记，程序更新卡片时不会改动这一节。）",
                   "(Your own notes go here; PaperMap never overwrites this section.)")
 

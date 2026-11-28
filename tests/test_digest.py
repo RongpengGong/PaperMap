@@ -197,3 +197,15 @@ def test_auto_reports_send_one_notification(config, registry, pdfs, monkeypatch)
     assert made[0]["status"] == "empty" and sent == []
     st = c.post("/api/digest/settings", json={"csrf": _token(c), "ai_summary": False}).json()["settings"]
     assert st["ai_summary"] is False and json.loads(json.dumps(config.raw["digest"]))["ai_summary"] is False
+
+
+def test_jots_of_the_week_are_listed(config, registry, pdfs):
+    from papermap import notecards
+
+    c, *_ = _setup(config, registry, pdfs)
+    notecards.save_jot(config.knowledge_dir, None, "## CAF 和侵袭\n\nCAF 亚群是否先于侵袭出现？", finish=True)
+    week = digest.current_period("week")
+    data = digest.build(config, registry, "week", week)
+    assert data["counts"]["jots"] == 1 and data["jots"][0]["title"] == "CAF 和侵袭" and data["jots"][0]["questions"]
+    assert "这期的随笔" in digest.markdown(config, data) and "CAF 和侵袭" in digest.markdown(config, data)
+    assert "这期的随笔" in c.get(f"/digest?kind=week&period={week}").text

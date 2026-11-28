@@ -245,8 +245,8 @@ def _tail(out: list[str], h: dict, stem, has_pdf, user_section, language, fields
         out.extend([f"## {title}", "", body.strip() or "—", ""])
 
     if stem:  # notes live in their own file next to the card; embedded for Obsidian
-        hint = {"en": "(edit {f}; PaperMap never changes it)", "de": "(in {f} bearbeiten; PaperMap ändert sie nie)",
-                "zh-TW": "（在 {f} 裡寫，PaperMap 永遠不會改動它）"}.get(language, "（在 {f} 里写，PaperMap 永远不会改动它）")
+        hint = {"en": "(edit {f}; PaperMap never changes what you write)", "de": "(in {f} bearbeiten; PaperMap ändert nie, was Sie schreiben)",
+                "zh-TW": "（在 {f} 裡寫，PaperMap 不會改動你寫的內容）"}.get(language, "（在 {f} 里写，PaperMap 不会改动你写的内容）")
         out.extend([f"## {h['mine']}", "", f"![[{stem}.notes]]", "", hint.format(f=f"{stem}.notes.md"), ""])
         if has_pdf:
             out.extend([f"📄 [[{stem}.pdf]]", ""])

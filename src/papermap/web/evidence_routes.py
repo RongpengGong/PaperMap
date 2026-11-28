@@ -8,7 +8,7 @@ import pymupdf
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
-from .. import evidence, evidence_links, i18n, versions
+from .. import evidence, evidence_links, i18n, notelinks, versions
 from ..registry import now_iso
 from .. import gaps as gapmod
 from .. import questions as qmod
@@ -50,6 +50,8 @@ def mount_evidence(app, config, registry, render, csrf_token, reader_pdf):
                       update_cards=upd.for_question(registry, selected["id"]) if selected and not comparing else [],
                       update_outcomes=upd.OUTCOMES,
                       gaps=gapmod.for_question(registry, selected["id"]) if selected else [],
+                      jot_links=notelinks.jots_linking(config.knowledge_dir, {f"questions/{selected['id']}"})
+                      if selected and not comparing else [],
                       stances=evidence.STANCES, sources=evidence.SOURCES, anchor_path=evidence.anchor_path)
 
     @app.get("/evidence/{qid}.md")

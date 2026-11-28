@@ -11,7 +11,8 @@
   </div>
   <div class="note-list" data-note-list>
     {% for c in cards %}<article class="note-card" data-card="{{ c.id }}"{% if anchor %} id="{{ anchor }}{{ c.id }}"{% endif %}>
-      <header class="note-card-head"><time>{{ c.when }}</time>{% if c.papers %}{% for pp in c.papers[:4] %}<a class="note-paper" href="/?id={{ pp.id }}" title="{{ pp.title }}">{{ pp.label }}</a>{% endfor %}{% endif %}<span class="grow"></span>
+      <header class="note-card-head"><time>{{ c.when }}</time>{% for pp in (c.links or [])[:6] %}<a class="note-paper {{ 'note-link-' ~ pp.kind if pp.kind }}" href="{{ pp.url }}" title="{{ pp.title }}">{{ pp.label }}</a>{% endfor %}<span class="grow"></span>
+        {% if anchor == "jot-" %}<button type="button" class="note-act" data-jot-promote title="{{ _("把这条随笔变成研究问题，或记为某个问题下的证据缺口") }}">{{ _("→ 问题") }}</button>{% endif %}
         <button type="button" class="note-act" data-note-edit title="{{ _("编辑这张笔记卡片") }}">{{ _("编辑") }}</button>
         <button type="button" class="note-act danger" data-note-delete title="{{ _("删除这张笔记卡片") }}">×</button></header>
       <div class="md note-card-body" data-note-body>{{ c.html|safe }}</div>

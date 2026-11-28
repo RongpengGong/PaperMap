@@ -129,7 +129,7 @@
     let writing = null, editing = null;
 
     const cardHtml = c => `<article class="note-card" data-card="${esc(c.id)}" id="${opts.anchor ? opts.anchor + esc(c.id) : ""}">
-      <header class="note-card-head"><time>${esc(c.when || "")}</time>${opts.cardExtra ? opts.cardExtra(c) : ""}<span class="grow"></span>
+      <header class="note-card-head"><time>${esc(c.when || "")}</time>${opts.cardExtra ? opts.cardExtra(c) : ""}<span class="grow"></span>${opts.cardActions ? opts.cardActions(c) : ""}
         <button type="button" class="note-act" data-note-edit title="${t("编辑这张笔记卡片")}">${t("编辑")}</button>
         <button type="button" class="note-act danger" data-note-delete title="${t("删除这张笔记卡片")}">×</button></header>
       <div class="md note-card-body" data-note-body>${c.html || ""}</div>
@@ -234,8 +234,49 @@
 // Jots (随笔): the /notes page, and a drawer on every other page (⇧⌘J, or "随笔" on a paper).
 (function () {
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-  const papers = c => (c.papers || []).slice(0, 4).map(p => `<a class="note-paper" href="/?id=${p.id}" title="${esc(p.title)}">${esc(p.label)}</a>`).join("");
-  const opts = { anchor: "jot-", cardExtra: papers, placeholder: t("写下这一条想法… 输入 [[ 链接论文或学科；⌘↩ 结束这条") };
+  const csrf = document.body.dataset.csrf;
+  const links = c => (c.links || []).slice(0, 6).map(p => `<a class="note-paper${p.kind ? " note-link-" + esc(p.kind) : ""}" href="${esc(p.url)}" title="${esc(p.title || "")}">${esc(p.label)}</a>`).join("")
+;
+  const promote = () => `<button type="button" class="note-act" data-jot-promote title="${t("把这条随笔变成研究问题，或记为某个问题下的证据缺口")}">${t("→ 问题")}</button>`;
+  const opts = { anchor: "jot-", cardExtra: links, cardActions: promote, placeholder: t("写下这一条想法… 输入 [[ 链接论文、学科或研究问题；⌘↩ 结束这条") };
+
+  // "→ 问题": a jot becomes a research question, or a gap under an existing one; the jot links to it
+  const firstLine = md => (md.split("\n").map(l => l.replace(/\[\[([^\]|]*\|)?([^\]]*)\]\]/g, "$2").replace(/!\[[^\]]*\]\([^)]*\)|<[^>]+>|^[#>\-*+\s]+|[*_`]/g, "").trim())
+    .find(Boolean) || "").slice(0, 300);
+  document.addEventListener("click", async e => {
+    const btn = e.target.closest("[data-jot-promote]"); if (!btn) return;
+    const art = btn.closest(".note-card"); if (!art || art.querySelector(".jot-promote")) return;
+    const qs = await fetch("/api/jots/questions").then(r => r.json()).then(j => j.questions || []).catch(() => []);
+    const form = document.createElement("form"); form.className = "jot-promote";
+    form.innerHTML = `<select data-as><option value="question">${t("新建研究问题")}</option>${qs.map(q => `<option value="${q.id}">${t("证据缺口 · ")}${esc(q.title.slice(0, 60))}</option>`).join("")}</select>
+      <input type="text" data-text maxlength="300" aria-label="${t("问题或缺口的描述")}">
+      <button type="submit">${t("确定")}</button><button type="button" class="secondary" data-cancel>${t("取消")}</button>
+      <p class="muted small" data-hint></p>`;
+    art.querySelector(".note-card-head").after(form);
+    const input = form.querySelector("[data-text]"), sel = form.querySelector("[data-as]"), hint = form.querySelector("[data-hint]");
+    input.value = firstLine(art.querySelector("[data-note-src]").value);
+    const explain = () => { hint.textContent = sel.value === "question"
+      ? t("确认后它就是一个研究问题，可以在证据笔记里收集支持和相反的摘录。")
+      : t("缺口会在新论文导入时自动对照全文，可能回答它时提醒你。"); };
+    sel.addEventListener("change", explain); explain();
+    input.focus(); input.select();
+    form.querySelector("[data-cancel]").addEventListener("click", () => form.remove());
+    form.addEventListener("submit", async ev => {
+      ev.preventDefault();
+      const body = { csrf, id: art.dataset.card, text: input.value, as: sel.value === "question" ? "question" : "gap", question: sel.value };
+      const r = await fetch("/api/jots/promote", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+        .then(x => x.json()).catch(() => ({ ok: false }));
+      if (!r.ok) { hint.textContent = r.message || t("没有成功，请再试一次"); hint.classList.add("err-text"); return; }
+      form.remove();
+      if (r.jot) {
+        art.querySelector("[data-note-body]").innerHTML = r.jot.html; art.querySelector("[data-note-src]").value = r.jot.body;
+        const head = art.querySelector(".note-card-head");
+        head.querySelectorAll(".note-paper").forEach(a => a.remove());
+        head.querySelector("time").insertAdjacentHTML("afterend", (r.jot.links || []).slice(0, 6).map(p => `<a class="note-paper${p.kind ? " note-link-" + esc(p.kind) : ""}" href="${esc(p.url)}" title="${esc(p.title || "")}">${esc(p.label)}</a>`).join(""));
+      }
+      window.pmToast && window.pmToast(body.as === "gap" ? t("已记为证据缺口，点卡片上的问题可以打开。") : t("已建成研究问题，点卡片上的问题可以打开。"));
+    });
+  });
 
   const page = document.querySelector("[data-jots-page] [data-note-stream]");
   if (page) {
