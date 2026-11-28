@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}{{ _("随笔 - PaperMap") }}{% endblock %}
+{% block content %}
+{% from "_note_stream.html" import note_stream %}
+<div class="jots-page" data-jots-page>
+  <div class="tr-head">
+    <h1>{{ _("随笔") }} <span class="muted small">{{ total }}</span></h1>
+    <span class="grow"></span>
+    <form class="jots-search" method="get" action="/notes" role="search">
+      {% if paper %}<input type="hidden" name="paper" value="{{ paper }}">{% endif %}
+      <input type="search" name="q" value="{{ q|keep }}" placeholder="{{ _("搜索随笔") }}" aria-label="{{ _("搜索随笔") }}">
+    </form>
+  </div>
+  <p class="muted small">{{ _("读了几篇文献之后，和你自己课题有关的想法、猜测、下一步要查的东西都记在这里，不属于哪一篇论文。一条写完点「结束这条」，再写就是新的一张卡片。输入 [[ 可以链接论文或学科，被链接的论文在「我的笔记」下面会显示这条随笔。任何页面按 ⇧⌘J 都能随手记一条。") }}</p>
+  {% if mentioned %}<div class="jots-filter">
+    <span class="muted small">{{ _("提到的论文") }}</span>
+    <a class="purpose-chip {{ 'on' if not paper }}" href="/notes{{ '?q=' ~ q|urlencode if q }}">{{ _("全部") }}</a>
+    {% for m in mentioned[:30] %}<a class="purpose-chip {{ 'on' if paper == m.id }}" href="/notes?paper={{ m.id }}{{ '&q=' ~ q|urlencode if q }}" title="{{ m.title }}">{{ m.label }} <small>{{ m.n }}</small></a>{% endfor %}
+  </div>{% endif %}
+  {{ note_stream("/api/jots", "/api/jots/delete", "../attachments/", draft, jots,
+                 _("没有符合条件的随笔。") if (q or paper) else _("还没有随笔。点上面的「记一条…」开始。"), "jot-") }}
+  <p class="muted small">{{ _("每条随笔是一个 Markdown 文件，存在") }} <code>{{ folder }}</code>{{ _("，可以直接用 Obsidian 打开。删除的随笔移到资料目录的 trash/notes。") }}</p>
+</div>
+{% endblock %}

@@ -1,7 +1,7 @@
 """AI discussion next to the PDF: chat with a chosen model, summary, write to notes on request."""
 import json
 
-from papermap import chat, library
+from papermap import chat, library, notecards
 from papermap.evidence import document_revision
 
 from .conftest import OWN_DOI
@@ -112,7 +112,9 @@ def test_chat_send_summary_and_notes(config, registry, pdfs):
 
     w = c.post(f"/api/paper/{pid}/chat/notes", json={"csrf": tok, "text": s["text"] + "\n- 我加的一条", "clear": True}).json()
     text = notes.read_text("utf-8")
-    assert w["ok"] and text.startswith("我自己的笔记\n\n## 与 AI 讨论 · ") and "- 我加的一条" in text
+    # the summary becomes a note card of its own after what the user wrote
+    cards = notecards.parse(text)[1]
+    assert w["ok"] and [c["body"][:6] for c in cards] == ["我自己的笔记", "## 与 A"] and "- 我加的一条" in cards[1]["body"]
     assert c.get(f"/api/paper/{pid}/chat").json()["messages"] == []
     assert not c.post(f"/api/paper/{pid}/chat/summary", json={"csrf": tok}).json()["ok"]
     c.post(f"/api/paper/{pid}/chat", json={"csrf": tok, "text": "再问一个"})

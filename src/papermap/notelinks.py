@@ -42,7 +42,7 @@ def backlinks(registry: Registry, knowledge_dir: Path, paper_id: int) -> list[di
         "SELECT id, title, first_author, year, kb_path FROM papers WHERE kb_path IS NOT NULL")}
     out = []
     files = list((knowledge_dir / "papers").glob("*/*.notes.md")) + list((knowledge_dir / "qa").glob("*.md")) \
-        + list((knowledge_dir / "comparisons").glob("*.md"))
+        + list((knowledge_dir / "comparisons").glob("*.md")) + list((knowledge_dir / "notes").glob("*.md"))
     for f in files:
         if f.name == f"{stem}.notes.md":
             continue
@@ -59,6 +59,10 @@ def backlinks(registry: Registry, knowledge_dir: Path, paper_id: int) -> list[di
             out.append({"kind": "notes", "paper_id": owner["id"] if owner else None,
                         "label": f"{owner['first_author'] or '?'} {owner['year'] or ''} 的笔记" if owner else f.name,
                         "snippet": snippet})
+        elif f.parent.name == "notes":  # a library-wide jot: notes/<date>-<time>-<id>.md
+            when = f.stem[:10] + (" " + f.stem[11:13] + ":" + f.stem[13:15] if len(f.stem) > 16 else "")
+            out.append({"kind": "jot", "paper_id": None, "label": f"随笔 · {when}", "snippet": snippet,
+                        "url": f"/notes#jot-{f.stem.rsplit('-', 1)[-1]}", "path": f"notes/{f.name}"})
         else:
             out.append({"kind": f.parent.name, "paper_id": None, "label": f"{'问答' if f.parent.name == 'qa' else '对比'} · {f.stem}",
                         "snippet": snippet, "path": f"{f.parent.name}/{f.name}"})

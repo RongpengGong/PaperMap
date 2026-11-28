@@ -281,6 +281,11 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
                 return Path(f)
         return None
 
+    def note_card_view(c: dict) -> dict:
+        from .. import notecards
+
+        return {**c, "html": md_html(c["body"]), "when": notecards.when(c["created"])}
+
     def paper_panel_ctx(paper_id: int) -> dict | None:
         row = registry.get_paper(paper_id)
         if row is None:
@@ -353,9 +358,14 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
             except OSError:
                 pass  # A missing or unreadable source can still have a readable translation.
 
-        notes_cards = cardify(md_html(notes_text), whole=True) if notes_written(notes_text) else ""
+        note_cards = []
+        if notes_text is not None:
+            from .. import notecards
+
+            note_cards = [note_card_view(c) for c in reversed(notecards.parse(notes_text)[1])]
         return {"gap_hits": gapmod.for_paper(registry, paper_id), "p": row, "body_html": body_html, "notes_text": notes_text,
-                "notes_cards": notes_cards, "has_pdf": pdf is not None,
+                "note_cards": [c for c in note_cards if not c["draft"]],
+                "note_draft": next((c for c in note_cards if c["draft"]), None), "has_pdf": pdf is not None,
                 "update_cards": ucards, "update_pending": sum(u["status"] == "pending" for u in ucards),
                 "update_questions": upd.candidate_questions(registry, paper_id), "update_outcomes": upd.OUTCOMES,
                 "backlinks": notelinks.backlinks(registry, config.knowledge_dir, paper_id),
@@ -407,10 +417,20 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
                                           {"papers": papers, "labels": labels, "selected": selected})
 
     @app.get("/api/state")
-    def api_state():
+    def api_state(paper: int = 0):
         jobs = registry.one("SELECT count(*) AS n, max(updated_at) AS u FROM jobs WHERE status IN ('queued','running')")
         last_job = registry.one("SELECT max(updated_at) AS u FROM jobs")["u"] or ""
+        lst = registry.one("SELECT count(*) AS n, max(updated_at) AS u FROM papers")
+        # What the open paper's panel shows: refresh it only when this changes (not for other papers' jobs)
+        pv = ""
+        if paper:
+            pr = registry.one("SELECT updated_at FROM papers WHERE id=?", (paper,))
+            pj = registry.one("SELECT max(updated_at) AS u, count(*) AS n FROM jobs WHERE paper_id=?", (paper,))
+            pe = registry.one("SELECT max(id) AS m FROM events WHERE paper_id=?", (paper,))
+            pv = f"{pr['updated_at'] if pr else ''}|{pj['u'] or ''}|{pj['n']}|{pe['m'] or 0}"
         return {"pending": pipeline.pending_count() + (jobs["n"] or 0),
+                "list_version": f"{lst['n']}|{lst['u'] or ''}",
+                "paper_version": pv,
                 "busy": bool(busy) or hooks.running.is_set() or pipeline._lock.locked() or bool(jobs["n"]),
                 "jobs_version": last_job,
                 "papers": registry.one("SELECT count(*) AS n FROM papers")["n"],
@@ -458,7 +478,9 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
 
         atomic_write(library.notes_path(config.knowledge_dir, row["kb_path"]),
                      str(body.get("text", "")).replace("\r\n", "\n"))
-        background("reindex", pipeline.reindex, paper_id)
+        from .. import search as _search
+
+        background("notes-index", _search.index_notes, config.knowledge_dir, registry, paper_id)
         return {"ok": True}
 
     def _card_path(paper_id: int) -> tuple:
@@ -872,10 +894,12 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
             return {"ok": False, "message": "还没有讲解"}
         from ..kb_writer import atomic_write
 
-        notes = library.notes_path(config.knowledge_dir, row["kb_path"])
-        old = notes.read_text("utf-8") if notes.exists() else ""
-        atomic_write(notes, old.rstrip() + f"\n\n## {f['label']} 讲解（p.{f['page'] + 1}）\n\n{f['explanation'].strip()}\n")
-        background("reindex", pipeline.reindex, f["paper_id"])
+        from .. import notecards, search as _search
+
+        notecards.append_card(library.notes_path(config.knowledge_dir, row["kb_path"]),
+                              f"## {f['label']} 讲解（p.{f['page'] + 1}）\n\n{f['explanation'].strip()}",
+                              row["title"] or "", config.output_language)
+        background("notes-index", _search.index_notes, config.knowledge_dir, registry, f["paper_id"])
         return {"ok": True}
 
     FIGURES_PAGE = 60
@@ -2743,7 +2767,10 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
     from .extras_routes import mount_extras
 
     mount_extras(app, config, registry, pipeline, render, _gettext, _fname, lambda t: _check_csrf(t, csrf_token))
+    from .notes_routes import mount_notes
     from .writing_routes import mount_writing
+
+    mount_notes(app, config, registry, render, json_body, md_html, background)
 
     mount_writing(app, config, registry, pipeline, render, json_body, md_html, _gettext, _check_csrf, csrf_token, _flat_tree)
     from .digest_routes import mount_digest

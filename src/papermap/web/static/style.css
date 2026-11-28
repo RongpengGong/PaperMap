@@ -1356,3 +1356,47 @@ body.remote-touch .md, body.remote-touch .card-view { font-size:15px; }
 .trial-notice { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px 14px 0; border-left-color: var(--accent); }
 .trial-notice button { padding: 4px 11px; }
 .trial-intro { margin: 0 12px 8px; }
+
+/* Note cards: a paper's "My notes", the jots page and the jot drawer (notestream.js) */
+.note-stream { display:flex; flex-direction:column; gap:10px; }
+.note-compose { border:1px dashed var(--line-strong); border-radius:var(--card-radius); background:var(--card); }
+.note-compose.writing { border-style:solid; border-color:var(--accent); box-shadow:0 0 0 3px rgba(48,111,215,.08); }
+.note-compose-start { display:block; width:100%; margin:0; padding:11px 14px; border:0; background:none; color:var(--muted); text-align:left; font-size:13px; cursor:text; }
+.note-compose-start:hover { color:var(--fg); }
+.note-compose-preview { padding:10px 14px; cursor:text; font-size:13px; }
+.note-draft-tag { display:block; margin-bottom:4px; font-size:11px; color:var(--accent); }
+.note-compose-editor:empty { display:none; }
+.note-compose-editor, .note-card-editor { padding:2px 10px; }
+.note-compose-editor .tiptap, .note-card-editor .tiptap { min-height:90px; outline:none; }
+.note-compose-editor .tiptap p.is-editor-empty:first-child::before { content:attr(data-placeholder); color:var(--muted); float:left; height:0; pointer-events:none; }
+.note-compose-editor img, .note-card-editor img, .note-card-body img { max-width:100%; height:auto; border-radius:6px; }
+.note-compose-bar { display:none; align-items:center; gap:8px; padding:4px 10px 8px; }
+.note-compose.writing .note-compose-bar, .note-compose.has-draft .note-compose-bar { display:flex; }
+.note-compose-bar .ghost-btn { margin:0; }
+.note-fallback { min-height:120px !important; }
+.note-list { display:flex; flex-direction:column; gap:8px; }
+.note-card { padding:10px 14px 12px; border:1px solid var(--line); border-radius:var(--card-radius); background:var(--card); }
+.note-card.editing { border-color:var(--accent); }
+.note-card.flash-target { box-shadow:0 0 0 3px rgba(48,111,215,.25); }
+.note-card-head { display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:11.5px; color:var(--muted); }
+.note-card-head time { font-variant-numeric:tabular-nums; }
+.note-paper { padding:1px 7px; border-radius:999px; background:rgba(48,111,215,.09); font-size:11px; text-decoration:none; }
+.note-act { margin:0; padding:2px 7px; border:0; border-radius:6px; background:none; color:var(--muted); font-size:11.5px; cursor:pointer; opacity:0; transition:opacity .12s; }
+.note-card:hover .note-act, .note-card.editing .note-act, .note-act:focus-visible { opacity:1; }
+.note-act:hover { background:rgba(127,127,127,.12); color:var(--fg); }
+.note-act.danger:hover { color:#c2413b; }
+.note-card-body { margin-top:4px; font-size:13.5px; line-height:1.65; overflow-wrap:anywhere; }
+.note-card-body > :first-child { margin-top:0; } .note-card-body > :last-child { margin-bottom:0; }
+.note-card-body h2 { font-size:14px; margin:4px 0 6px; padding:0; border:0; }
+.note-empty { margin:4px 0; }
+.note-foot { margin-top:12px; }
+.remote-touch .note-act { opacity:1; }
+/* the jot drawer */
+.jot-drawer { position:fixed; top:0; right:0; bottom:0; z-index:42; width:clamp(340px, 32vw, 480px); display:flex; flex-direction:column;
+  background:var(--bg); border-left:1px solid var(--line); box-shadow:-10px 0 30px rgba(20,38,62,.12); }
+.jot-drawer-body { flex:1; min-height:0; overflow-y:auto; padding:12px 14px; }
+@media (max-width: 900px) { .jot-drawer { width:92vw; } }
+.jots-page { max-width:860px; }
+.jots-search input { width:220px; }
+.jots-filter { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:8px 0 12px; }
+.jots-filter .purpose-chip { text-decoration:none; }

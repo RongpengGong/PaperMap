@@ -91,7 +91,13 @@ function toolbar(editor, opts) {
   btn("↶", "撤销 ⌘Z", () => c().undo().run());
   btn("↷", "重做 ⇧⌘Z", () => c().redo().run());
   const buttons = [...bar.querySelectorAll(".pm-tb")];
-  function sync() { buttons.forEach(b => b._active && b.classList.toggle("on", !!b._active())); }
+  // Every keystroke is a transaction: check the buttons once per frame, not twice per key.
+  let queued = false;
+  function sync() {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => { queued = false; buttons.forEach(b => b._active && b.classList.toggle("on", !!b._active())); });
+  }
   editor.on("selectionUpdate", sync); editor.on("transaction", sync);
   return bar;
 }

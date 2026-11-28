@@ -73,9 +73,13 @@ def notes_path(knowledge_dir: Path, kb_path: str) -> Path:
 def ensure_notes(knowledge_dir: Path, kb_path: str, title: str, language: str, body: str = "") -> Path:
     p = notes_path(knowledge_dir, kb_path)
     if not p.exists():
-        tpl = NOTES_TEMPLATE["en" if language in ("en", "de") else "zh"]
+        from . import notecards
+
         p.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write(p, tpl.format(title=(title or "")[:120], body=body.strip()))
+        header = notecards.header_for(title, language)
+        cards = [{"id": notecards.new_id(), "created": notecards.now(), "draft": False, "body": body.strip()}] \
+            if notecards.written(body) else []
+        atomic_write(p, notecards.serialize(header, cards))
     return p
 
 

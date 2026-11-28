@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pymupdf
 
-from . import library, ocr
+from . import library, notecards, ocr
 from .registry import Registry
 
 KINDS = {"page": "正文", "card": "卡片", "notes": "笔记", "annotation": "批注", "translation": "译文", "skill": "技能解读"}
@@ -59,7 +59,7 @@ def _docs(knowledge_dir: Path, registry: Registry, row, pdf: Path | None) -> lis
         if row["kb_path"].count("/") >= 2:
             notes = library.notes_path(knowledge_dir, row["kb_path"])
             if notes.exists():
-                docs.append(("notes", None, "我的笔记", notes.read_text("utf-8")))
+                docs.append(("notes", None, "我的笔记", notecards.plain(notes.read_text("utf-8"))))
             tj = card.with_name(f"{card.stem}.translation.json")
             if tj.exists():
                 try:
@@ -87,7 +87,9 @@ def _signature(knowledge_dir: Path, registry: Registry, row, pdf: Path | None) -
     if row["kb_path"]:
         folder = (knowledge_dir / row["kb_path"]).parent
         if folder.exists():
-            parts += [f"{f.name}:{f.stat().st_mtime}" for f in sorted(folder.glob("*.md")) + sorted(folder.glob("*.json"))]
+            # notes change while typing; index_notes updates them alone (no PDF re-read)
+            parts += [f"{f.name}:{f.stat().st_mtime}" for f in sorted(folder.glob("*.md")) + sorted(folder.glob("*.json"))
+                      if not f.name.endswith(".notes.md")]
     parts += [str(a["updated_at"]) for a in registry.annotations(row["id"])]
     return "|".join(parts)
 
@@ -124,6 +126,21 @@ def index_paper(knowledge_dir: Path, registry: Registry, paper_id: int, pdf: Pat
             [(paper_id, k, p, lbl, body) for k, p, lbl, body in docs])
         registry.conn.execute("INSERT OR REPLACE INTO search_state(paper_id, signature) VALUES (?,?)", (paper_id, sig))
     return True
+
+
+def index_notes(knowledge_dir: Path, registry: Registry, paper_id: int) -> None:
+    """Refresh only the "My notes" rows of one paper: cheap enough to run after every save."""
+    ensure_schema(registry)
+    row = registry.get_paper(paper_id)
+    if row is None or not row["kb_path"] or row["kb_path"].count("/") < 2:
+        return
+    notes = library.notes_path(knowledge_dir, row["kb_path"])
+    text = notecards.plain(notes.read_text("utf-8")) if notes.exists() else ""
+    with registry._lock, registry.conn:  # noqa: SLF001
+        registry.conn.execute("DELETE FROM search_index WHERE paper_id=? AND kind='notes'", (paper_id,))
+        if text.strip():
+            registry.conn.execute("INSERT INTO search_index(paper_id, kind, page, label, body) VALUES (?,?,?,?,?)",
+                                  (paper_id, "notes", None, "我的笔记", text))
 
 
 def index_ocr_page(registry: Registry, paper_id: int, page: int, words: list) -> None:

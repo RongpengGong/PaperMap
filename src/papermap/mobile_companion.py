@@ -7,7 +7,7 @@ import re
 import stat
 from pathlib import Path
 
-from . import kb_writer, ocr, translate
+from . import kb_writer, notecards, ocr, translate
 
 # Leave headroom below the phone's 10 MiB HTTP response limit, including JSON escaping.
 _CARD_BYTES = 1024 * 1024
@@ -143,5 +143,6 @@ def read(config, row, revision, pdf, page_count):
         notes = _read(card.with_name(f"{card.stem}.notes.md"), _NOTES_BYTES) if card is not None else ""
     except (ValueError, OSError, RuntimeError):
         notes = ""
-    return {"id": row["id"], "revision": revision, "version": original_version, "card": body, "notes": notes or "",
+    return {"id": row["id"], "revision": revision, "version": original_version, "card": body,
+            "notes": notecards.plain(notes) if notes else "",
             "translation": _translation(translation, config, row["id"], revision, pdf, page_count)}

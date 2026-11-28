@@ -60,14 +60,18 @@ window.pmReadingProgress = function (root, pagesEl, pageEls, csrf) {
   document.addEventListener("pointerdown", engage, {passive:true});
   document.addEventListener("keydown", engage);
   pagesEl.addEventListener("wheel", engage, {passive:true});
+  let queued = false;
   pagesEl.addEventListener("scroll", () => {
     if (pagesEl.scrollTop === placedTop) return;  // Restoration and reflow are passive.
     placedTop = null;
-    record();
+    if (queued) return;  // once per frame is plenty
+    queued = true;
+    (window.requestAnimationFrame || setTimeout)(flushQueued);
   }, {passive:true});
-  window.addEventListener("pagehide", () => send(true));
+  function flushQueued() { if (queued) { queued = false; record(); } }
+  window.addEventListener("pagehide", () => { flushQueued(); send(true); });
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) send(true);
+    if (document.hidden) { flushQueued(); send(true); }
     else if (!embedded) { engaged = true; record(); }
   });
   function start() {

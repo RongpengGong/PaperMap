@@ -28,6 +28,7 @@
 {%- elif name == 'feedback' %}<path d="M4 4h16v12H8l-4 4z"/><path d="M12 7v4M12 13.5h.01"/>
 {%- elif name == 'digest' %}<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4M16 3v4M4 10h16M8 14h3M8 17h6"/>
 {%- elif name == 'squads' %}<circle cx="12" cy="6.5" r="2.5"/><circle cx="5.5" cy="15" r="2.2"/><circle cx="18.5" cy="15" r="2.2"/><path d="M12 9v3M12 12l-5 1.5M12 12l5 1.5M8 20c.6-1.5 2-2.5 4-2.5s3.4 1 4 2.5"/>
+{%- elif name == 'jots' %}<path d="M5 4h10l4 4v12H5z"/><path d="M15 4v4h4"/><path d="M8.5 15.5l5.5-5.5 1.5 1.5-5.5 5.5H8.5z"/>
 {%- elif name == 'clips' %}<path d="M6 3h12v18l-6-4-6 4z"/><path d="M9.5 8.5h5"/>
 {%- elif name == 'trial' %}<path d="M3 5h5.5A3.5 3.5 0 0 1 12 8.5V20a2.5 2.5 0 0 0-2.5-2.5H3z"/><path d="M21 5h-5.5A3.5 3.5 0 0 0 12 8.5V20a2.5 2.5 0 0 1 2.5-2.5H21z"/>
 {%- elif name == 'tracking' %}<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5"/><path d="M12 12l5.5-5.5M12 2v2M22 12h-2"/>
@@ -37,7 +38,7 @@
 {%- set nav = [('/', 'papers', _('论文')), ('/tracking', 'tracking', _('新文献')), ('/review', 'review', _('待审核')), ('/squads', 'squads', _('智能体小队'))] -%}
 {#- Everything else in collapsible sections; a section opens by itself when the current page is in it. -#}
 {%- set nav_groups = [
-  ('read', _('阅读与笔记'), [('/digest', 'digest', _('回顾')), ('/evidence', 'evidence', _('证据笔记')), ('/qa', 'qa', _('问答')), ('/clips', 'clips', _('收藏簿'))]),
+  ('read', _('阅读与笔记'), [('/digest', 'digest', _('回顾')), ('/notes', 'jots', _('随笔')), ('/evidence', 'evidence', _('证据笔记')), ('/qa', 'qa', _('问答')), ('/clips', 'clips', _('收藏簿'))]),
   ('write', _('写作'), [('/write', 'write', _('写作')), ('/citecheck', 'citecheck', _('引用核对'))]),
   ('know', _('知识整理'), [('/map', 'map', _('知识地图')), ('/fields', 'fields', _('学科')), ('/handbooks', 'handbooks', _('手册')), ('/concepts', 'concepts', _('工具'))]),
   ('data', _('资料'), [('/figures', 'figures', _('图片库')), ('/resources', 'resources', _('数据资源')), ('/citations', 'citations', _('引用'))]),
@@ -138,6 +139,17 @@
   </div>
 </aside>
 {% endif %}
+{% if settings_groups is not defined and not _path.startswith('/reader') and _path != '/notes' %}
+<aside class="jot-drawer" id="jot_drawer" hidden aria-label="{{ _("随笔") }}">
+  <div class="ai-drawer-head"><strong>✎ {{ _("随笔") }}</strong><span class="muted small">{{ _("跨论文的想法和探索，不属于哪一篇") }}</span><span class="grow"></span>
+    <a class="small" href="/notes">{{ _("全部随笔") }}</a>
+    <button type="button" class="icon-btn" id="jot_close" title="{{ _("收起（⇧⌘J）") }}" aria-label="{{ _("收起") }}">×</button></div>
+  <div class="jot-drawer-body">
+    {% from "_note_stream.html" import note_stream %}
+    {{ note_stream("/api/jots", "/api/jots/delete", "../attachments/", none, [], _("还没有随笔。"), "jot-") }}
+  </div>
+</aside>
+{% endif %}
 <div id="drop_overlay" hidden><div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M12 11v6M9 14l3 3 3-3"/></svg><p>{{ _("松开以导入 PDF") }}</p><span>{{ _("会复制进你的文献库，原文件不动") }}</span></div></div>
 <dialog id="ids_dialog" class="evidence-dialog ids-dialog" aria-labelledby="ids_title">
   <form>
@@ -184,6 +196,7 @@
 <script src="/static/updates.js?v={{ static_v }}"></script>
 <script src="/static/gaps.js?v={{ static_v }}"></script>
 <script src="/static/paneledit.js?v={{ static_v }}"></script>
+<script src="/static/notestream.js?v={{ static_v }}"></script>
 <script src="/static/kbnotes.js?v={{ static_v }}"></script>
 <script src="/static/chat.js?v={{ static_v }}"></script>
 <script src="/static/selection.js?v={{ static_v }}"></script>

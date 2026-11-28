@@ -1,0 +1,150 @@
+"""Note cards in a paper's "My notes", library-wide jots (随笔), and the notes-only search refresh."""
+import time
+
+from fastapi.testclient import TestClient
+
+from papermap import chat, library, notecards, search
+from papermap.web.app import create_app
+
+from .test_pipeline import make_pipeline
+from .test_web import _token
+
+OLD = """# 我的笔记 · A paper
+
+（这个文件完全属于你，PaperMap 永远不会改动它。）
+
+## 与我相关的点
+
+TAM 亚群可能和我们的 CCA 队列有关。
+
+- 要查 SPP1
+
+## 与 AI 讨论 · 2026-11-24
+
+- 第一段讨论
+
+## 与 AI 讨论 · 2026-11-25
+
+- 第二段讨论
+"""
+
+
+def test_old_notes_become_cards_without_losing_text(tmp_path):
+    header, cards = notecards.parse(OLD, "2026-11-28T10:00:00")
+    assert header.startswith("# 我的笔记 · A paper") and "PaperMap" in header
+    assert [c["created"][:10] for c in cards] == ["2026-11-24", "2026-11-24", "2026-11-25"]
+    assert cards[0]["body"] == "TAM 亚群可能和我们的 CCA 队列有关。\n\n- 要查 SPP1"
+    assert cards[1]["body"].startswith("## 与 AI 讨论 · 2026-11-24") and not any(c["draft"] for c in cards)
+    assert notecards.when(cards[1]["created"]) == "2026-11-24"  # old cards only know their day
+    # the first save adds markers; parsing again gives the same cards
+    path = tmp_path / "x.notes.md"
+    path.write_text(OLD, "utf-8")
+    notecards.save_card(path, None, "新的一条", title="A paper")
+    text = path.read_text("utf-8")
+    for piece in ("TAM 亚群可能和我们的 CCA 队列有关。", "- 第一段讨论", "- 第二段讨论", "新的一条"):
+        assert piece in text
+    again = notecards.parse(text)[1]
+    assert [c["body"] for c in again[:3]] == [c["body"] for c in cards] and again[-1]["draft"]
+    # an empty template is no card at all
+    assert notecards.parse("# 我的笔记 · x\n\n（这个文件完全属于你，PaperMap 永远不会改动它。）\n\n## 与我相关的点\n\n")[1] == []
+
+
+def test_write_finish_and_start_a_second_card(tmp_path):
+    path = tmp_path / "p.notes.md"
+    c1 = notecards.save_card(path, None, "first thought", title="T")
+    assert c1["draft"]
+    c1 = notecards.save_card(path, c1["id"], "first thought, longer")
+    assert notecards.save_card(path, c1["id"], "first thought, longer", finish=True)["draft"] is False
+    c2 = notecards.save_card(path, None, "second")
+    cards = notecards.load(path)[1]
+    assert [c["body"] for c in cards] == ["first thought, longer", "second"] and cards[1]["draft"] and c2["id"] != c1["id"]
+    # an AI summary is appended as its own card, before the unfinished one
+    notecards.append_card(path, "## 与 AI 讨论 · 2026-11-28\n\n- point")
+    assert [c["body"][:6] for c in notecards.load(path)[1]] == ["first ", "## 与 A", "second"]
+    # clearing a card removes it; deleting keeps a copy in the trash
+    assert notecards.save_card(path, c2["id"], "") is None
+    assert notecards.delete_card(path, c1["id"], tmp_path / "trash")
+    assert [c["body"][:2] for c in notecards.load(path)[1]] == ["##"]
+    assert "first thought, longer" in next((tmp_path / "trash").glob("*.md")).read_text("utf-8")
+    assert "pm-note" not in notecards.plain(path.read_text("utf-8")) and "- point" in notecards.plain(path.read_text("utf-8"))
+
+
+def test_jots(tmp_path):
+    j = notecards.save_jot(tmp_path, None, "idea linking [[papers/x/x|X 2024]]")
+    assert j["draft"] and (tmp_path / "notes" / j["file"]).exists()
+    notecards.save_jot(tmp_path, j["id"], "idea linking [[papers/x/x|X 2024]] and more", finish=True)
+    k = notecards.save_jot(tmp_path, None, "second idea")
+    listed = notecards.list_jots(tmp_path)
+    assert listed[0]["id"] == k["id"] and listed[0]["draft"]  # the unfinished one first
+    assert listed[1]["body"].endswith("and more") and not listed[1]["draft"]
+    # a new jot finishes the previous unfinished one
+    notecards.save_jot(tmp_path, None, "third")
+    assert sum(1 for x in notecards.list_jots(tmp_path) if x["draft"]) == 1
+    assert notecards.delete_jot(tmp_path, j["id"], tmp_path / "trash")
+    assert all(x["id"] != j["id"] for x in notecards.list_jots(tmp_path))
+    assert notecards.get_jot(tmp_path, "../etc") is None
+
+
+def _paper(config, registry, pdfs):
+    pipe, _ = make_pipeline(config, registry)
+    config.ensure_dirs()
+    c = TestClient(create_app(config, registry, pipe), base_url="http://127.0.0.1:8765")
+    tok = _token(c)
+    r = c.post("/api/import", data={"csrf": tok}, files=[("files", ("p.pdf", pdfs["paper"].read_bytes(), "application/pdf"))])
+    assert r.json()["ok"]
+    for _ in range(100):
+        rows = registry.list_papers()
+        if rows and rows[0]["status"] == "done" and rows[0]["kb_path"]:
+            break
+        time.sleep(0.05)
+    return c, tok, pipe, registry.list_papers()[0]
+
+
+def test_paper_note_cards_over_the_web(config, registry, pdfs):
+    c, tok, pipe, row = _paper(config, registry, pdfs)
+    pid = row["id"]
+    r = c.post(f"/paper/{pid}/notes/card", json={"csrf": tok, "body": "一条笔记 [[fields/x|X]]"}).json()
+    card = r["card"]
+    assert r["ok"] and card["draft"] and "<p>" in card["html"]
+    assert c.post(f"/paper/{pid}/notes/card", json={"csrf": tok, "id": card["id"], "body": "一条笔记", "finish": True}).json()["card"]["draft"] is False
+    second = c.post(f"/paper/{pid}/notes/card", json={"csrf": tok, "body": "第二条还没写完"}).json()["card"]
+    panel = c.get(f"/paper/{pid}/panel").text
+    assert 'data-note-stream' in panel and f'data-card="{card["id"]}"' in panel
+    assert f'data-id="{second["id"]}"' in panel and "没写完的一条" in panel  # the draft waits in the composer
+    assert c.post(f"/paper/{pid}/notes/card", json={"csrf": "bad", "body": "x"}).status_code == 403
+    # the notes are searchable straight away, without re-reading the PDF
+    search.index_notes(config.knowledge_dir, registry, pid)
+    assert any(h["kind"] == "notes" for h in search.search(registry, "第二条还没写完"))
+    # an AI summary written to notes is its own card
+    chat.append_to_notes(config, library.notes_path(config.knowledge_dir, row["kb_path"]), "- summary point")
+    assert len(notecards.load(library.notes_path(config.knowledge_dir, row["kb_path"]))[1]) == 3
+    assert c.post(f"/paper/{pid}/notes/card/delete", json={"csrf": tok, "id": card["id"]}).json()["ok"]
+    assert len(list((config.data_dir / "trash" / "notes").glob("*.md"))) == 1
+
+
+def test_notes_do_not_trigger_a_full_reindex(config, registry, pdfs):
+    c, tok, pipe, row = _paper(config, registry, pdfs)
+    pid = row["id"]
+    pipe.reindex(pid, force=True)
+    sig = registry.one("SELECT signature FROM search_state WHERE paper_id=?", (pid,))["signature"]
+    notecards.save_card(library.notes_path(config.knowledge_dir, row["kb_path"]), None, "typing…")
+    # the notes file is not part of the signature: maintenance does not re-read the whole PDF for it
+    assert search._signature(config.knowledge_dir, registry, registry.get_paper(pid), pipe.pdf_for(pid)) == sig  # noqa: SLF001
+
+
+def test_jots_page_drawer_and_backlinks(config, registry, pdfs):
+    c, tok, pipe, row = _paper(config, registry, pdfs)
+    pid = row["id"]
+    link = c.get(f"/api/jots/link/{pid}").json()["insert"]
+    j = c.post("/api/jots", json={"csrf": tok, "body": f"跨论文的想法 {link}", "finish": True}).json()["jot"]
+    assert j["papers"] and j["papers"][0]["id"] == pid
+    page = c.get("/notes").text
+    assert "跨论文的想法" in page and f'id="jot-{j["id"]}"' in page
+    assert "跨论文的想法" in c.get(f"/notes?paper={pid}").text
+    assert "跨论文的想法" not in c.get("/notes?q=nomatch").text
+    assert c.get("/api/jots").json()["jots"][0]["id"] == j["id"]
+    # the paper lists the jot that links to it
+    assert f"/notes#jot-{j['id']}" in c.get(f"/paper/{pid}/panel").text
+    assert 'id="jot_drawer"' in c.get("/").text and 'id="jot_drawer"' not in page
+    assert c.post("/api/jots/delete", json={"csrf": tok, "id": j["id"]}).json()["ok"]
+    assert c.post("/api/jots", json={"csrf": "bad", "body": "x"}).status_code == 403

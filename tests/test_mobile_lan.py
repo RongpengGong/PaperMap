@@ -446,7 +446,9 @@ def test_new_papers_and_my_notes_reach_the_phone_without_sharing_again(lan, regi
         assert set(listed) == {1, 2}
         base = f"/v1/papers/1/{listed[1]['revision']}"
         companion = web.get(base + '/companion').json()
-        assert companion['notes'] == '## 与我相关的点\n\n- first thought\n'  # read-only on the phone
+        # read-only on the phone: the note cards as plain Markdown, each with its time
+        assert companion['notes'].startswith('*20') and companion['notes'].endswith('\n\n- first thought\n')
+        assert 'pm-note' not in companion['notes']
         # Editing the notes on the computer changes the version the phone checks on each sync.
         notes.write_text('## 与我相关的点\n\n- first thought\n- second thought\n', 'utf-8')
         again = {p['id']: p for p in web.get('/v1/papers').json()['papers']}

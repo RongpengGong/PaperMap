@@ -18,7 +18,6 @@ from pathlib import Path
 from typing import Callable
 
 from . import library
-from .kb_writer import atomic_write
 from .registry import Registry, now_iso
 
 SCHEMA = """
@@ -148,12 +147,12 @@ def apply_pending_notes(registry: Registry, knowledge_dir: Path, paper_id: int) 
     pending = registry.query("SELECT * FROM zotero_notes WHERE paper_id=? AND applied=0", (paper_id,))
     if not pending:
         return 0
+    from . import notecards
+
     path = library.notes_path(knowledge_dir, row["kb_path"])
-    text = path.read_text("utf-8") if path.exists() else ""
     for n in pending:
-        text = text.rstrip() + f"\n\n## 来自 Zotero 的笔记\n\n{n['markdown']}\n"
+        notecards.append_card(path, f"## 来自 Zotero 的笔记\n\n{n['markdown']}", row["title"] or "")
         registry.execute("UPDATE zotero_notes SET applied=1 WHERE note_key=?", (n["note_key"],))
-    atomic_write(path, text)
     return len(pending)
 
 

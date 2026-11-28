@@ -247,9 +247,20 @@
   async function refreshList() {
     if (!list) return;
     const r = await fetch("/papers/list?" + listParams());
-    list.innerHTML = await r.text();
+    const html = await r.text();
+    if (html !== list._pmHtml) { list.innerHTML = html; list._pmHtml = html; }  // unchanged list: no relayout
   }
   let panelRequest = 0;
+  // Hovering a row fetches its panel, so the click shows the paper without waiting for the server.
+  const prefetched = new Map();
+  const fetchPanel = id => fetch(`/paper/${id}/panel`).then(r => r.ok ? r.text() : null).catch(() => null);
+  list && list.addEventListener("pointerover", e => {
+    const a = e.target.closest(".paper-row"); if (!a || a.classList.contains("selected")) return;
+    clearTimeout(list._pmHover);
+    list._pmHover = setTimeout(() => {
+      if (!prefetched.has(a.dataset.id)) prefetched.set(a.dataset.id, { at: Date.now(), html: fetchPanel(a.dataset.id) });
+    }, 90);
+  });
   async function openPaper(id, push = true) {
     if (!detail) { location.href = "/?id=" + id; return; }
     // A background refresh for the previous paper must not interrupt navigation.
@@ -257,9 +268,10 @@
     const request = ++panelRequest;
     list.dataset.selected = id;
     list.querySelectorAll(".paper-row").forEach(a => a.classList.toggle("selected", a.dataset.id == id));
-    const r = await fetch(`/paper/${id}/panel`);
-    if (!r.ok) return;
-    const html = await r.text();
+    const cached = push && prefetched.get(String(id));
+    prefetched.clear();
+    const html = await (cached && Date.now() - cached.at < 8000 ? cached.html : fetchPanel(id));
+    if (html === null) return;
     if (request !== panelRequest) return;
     const next = new DOMParser().parseFromString(html, "text/html").querySelector(".panel");
     if (!next) return;
@@ -270,12 +282,15 @@
     const freshDrawer = next.querySelector("[data-paper-chat-drawer]");
     if (samePaper && old.querySelector(".pdf-col iframe[src]") && next.querySelector(".pdf-col")) {
       // Keep the live PDF and conversation while updating the paper's metadata.
-      const typing = document.activeElement && document.activeElement.classList.contains("notes");
+      // never take away a note that is being written (focused or not)
+      const typing = (document.activeElement && document.activeElement.closest(".side-col .ProseMirror, .side-col textarea"))
+        || old.querySelector(".note-compose.writing, .note-card.editing, .card-editing");
       old.querySelector(".panel-head").replaceWith(next.querySelector(".panel-head"));
       if (!typing) old.querySelector(".side-col").replaceWith(next.querySelector(".side-col"));
       if (!drawer && freshDrawer) old.querySelector(".paper-workbench").append(freshDrawer);
       if (drawer && !freshDrawer) drawer.remove();
     } else {
+      old?._pmNotes?.leave();  // save the note being written before the panel goes
       if (drawer && freshDrawer) freshDrawer.replaceWith(drawer);
       detail.replaceChildren(next);
     }
@@ -317,6 +332,7 @@
   }
   document.querySelector("[data-show-library-list]")?.addEventListener("click", () => pref("pm_list_collapsed", "0"));
 
+  let shownTab = { paper: null, tab: null };
   function initPanel() {
     const panel = document.querySelector(".panel"); if (!panel) return;
     const id = panel.dataset.paper;
@@ -343,7 +359,7 @@
         coverageButton.disabled = false;
       }
     });
-    // right-hand tabs; the last one used is remembered across papers
+    // right-hand tabs: a refresh of the same paper keeps the tab; another paper opens on its card
     const showTab = name => {
       const tab = panel.querySelector(`.tab[data-tab="${name}"]`) || panel.querySelector(".tab");
       if (!tab) return;
@@ -351,14 +367,20 @@
       panel.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t === tab));
       panel.querySelectorAll(".tab-body").forEach(b => b.hidden = b.dataset.body !== tab.dataset.tab);
       if (tab.dataset.tab === "translation") translationPosition?.show();
+      shownTab = { paper: id, tab: tab.dataset.tab };
+      if (tab.dataset.tab === "figures") { const box = panel.querySelector("[data-figures]"); box && !box.dataset.loaded && loadFigures(box); }
     };
-    panel.querySelectorAll(".tab").forEach(tab => tab.addEventListener("click", () => { showTab(tab.dataset.tab); pref("pm_side_tab", tab.dataset.tab); }));
-    // the card shows the start of "My notes"; the notes tab (the user's own file) is where it is edited
-    const notesTile = panel.querySelector("[data-card-notes-text]"), notesArea = panel.querySelector("textarea.notes");
+    panel.querySelectorAll(".tab").forEach(tab => tab.addEventListener("click", () => showTab(tab.dataset.tab)));
+    // "My notes": a stream of small cards, written one at a time
+    const stream = window.pmNoteStream && window.pmNoteStream(panel.querySelector("[data-note-stream]"), { onChange: () => showNotes() });
+    panel._pmNotes = stream;
+    // the card shows the start of the newest note card; the notes tab is where they are written
+    const notesTile = panel.querySelector("[data-card-notes-text]");
     const showNotes = () => {
-      if (!notesTile || !notesArea) return;
+      if (!notesTile || !stream) return;
+      const n = panel.querySelector("[data-card-notes-n]"); if (n) n.textContent = stream.count() + " " + t("张");
       // skip headings and the file's own "(this file is yours…)" line; keep what the user wrote
-      const plain = notesArea.value.split("\n")
+      const plain = stream.latest().split("\n")
         .filter(l => !/^\s*#/.test(l) && !/^\s*[（(][^）)]*(PaperMap|程序)[^）)]*[）)]\s*$/.test(l))
         .map(l => l.replace(/^\s*(?:[-*+]|\d+\.)\s+(\[[ xX]\]\s*)?/, "")).join(" ")
         .replace(/!\[[^\]]*\]\([^)]*\)/g, "").replace(/\[\[([^\]|]*\|)?([^\]]*)\]\]/g, "$2")
@@ -369,16 +391,17 @@
     showNotes();
     panel.querySelector('.tab[data-tab="card"]')?.addEventListener("click", showNotes);
     panel.querySelector("[data-card-notes-open]")?.addEventListener("click", () => {
-      showTab("notes"); pref("pm_side_tab", "notes");
-      if (panel._pmNotesEdit) panel._pmNotesEdit();
+      showTab("notes");
+      stream && stream.begin();
     });
     // a link such as /?id=3&tab=notes (from the review page) opens that paper on the named tab
     const urlArgs = new URLSearchParams(location.search);
     const asked = urlArgs.get("id") === String(id) ? urlArgs.get("tab") : null;
-    showTab((asked && panel.querySelector(`.tab[data-tab="${CSS.escape(asked)}"]`) ? asked : null) || pref("pm_side_tab") || "card");
+    const again = shownTab.paper === id ? shownTab.tab : null;
+    const want = [asked, again].find(n => n && panel.querySelector(`.tab[data-tab="${CSS.escape(n)}"]`));
+    showTab(want || "card");
+    if (asked) { const u = new URL(location.href); u.searchParams.delete("tab"); history.replaceState(history.state, "", u); }
     if (window.pmChatInit) window.pmChatInit(panel);
-    const figBox = panel.querySelector("[data-figures]");
-    if (figBox && pref("pm_side_tab") === "figures") loadFigures(figBox);
     // PDF column
     const split = panel.querySelector(".panel-split");
     const w = pref("pm_split"); if (split && w) split.style.setProperty("--pdf-w", w);
@@ -392,7 +415,12 @@
       const hidden = pref("pm_pdf_hidden") === "1";
       panel.classList.toggle("pdf-hidden", hidden);
       if (pdfBtn) pdfBtn.textContent = hidden ? t("对照显示 PDF") : t("隐藏 PDF");
-      if (frame && !hidden && !frame.src) frame.src = frame.dataset.src;
+      // Start the PDF reader once the new panel has painted. Flicking through the list with ↑/↓
+      // never loads the readers of the papers passed over.
+      if (frame && !hidden && !frame.src) {
+        clearTimeout(window._pmFrameTimer);
+        window._pmFrameTimer = setTimeout(() => { if (frame.isConnected && !frame.src) frame.src = frame.dataset.src; }, 160);
+      }
     };
     applyPdf();
     pdfBtn && pdfBtn.addEventListener("click", () => { pref("pm_pdf_hidden", pref("pm_pdf_hidden") === "1" ? "0" : "1"); applyPdf(); });
@@ -472,75 +500,8 @@
     const reveal = panel.querySelector('[data-action="reveal"]');
     reveal && reveal.addEventListener("click", () =>
       fetch(`/paper/${id}/reveal`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ csrf }) }));
-    const notes = panel.querySelector("textarea.notes");
-    if (notes) {
-      const status = panel.querySelector("[data-notes-status]");
-      let timer, saved = notes.value;
-      const save = async () => {
-        if (notes.value === saved) return;
-        const text = notes.value;
-        const r = await fetch(`/paper/${id}/notes`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ csrf, text }) });
-        if (r.ok) { saved = text; status.textContent = t("已保存 ") + new Date().toLocaleTimeString(); }
-        else status.textContent = t("保存失败");
-      };
-      notes.addEventListener("input", () => { status.textContent = t("编辑中…"); clearTimeout(timer); timer = setTimeout(save, 800); });
-      notes.addEventListener("keydown", e => { if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); save(); } });
-      notes.addEventListener("blur", () => setTimeout(save, 150));
-      // [[ link suggestions
-      const pop = document.createElement("div"); pop.className = "link-pop"; pop.hidden = true; document.body.appendChild(pop);
-      let items = [], sel = 0, startPos = -1;
-      const close = () => { pop.hidden = true; startPos = -1; };
-      const pick = i => {
-        const it = items[i]; if (!it) return;
-        const v = notes.value, end = notes.selectionStart;
-        notes.value = v.slice(0, startPos) + it.insert + v.slice(end);
-        notes.selectionStart = notes.selectionEnd = startPos + it.insert.length;
-        close(); notes.dispatchEvent(new Event("input"));
-      };
-      const render = () => {
-        pop.innerHTML = items.map((it, i) => `<div class="lp-item ${i === sel ? "on" : ""}" data-i="${i}">${it.label.replace(/[<>&]/g, "")}</div>`).join("") || `<div class="lp-empty">${t("没有匹配的论文或学科")}</div>`;
-      };
-      notes.addEventListener("keyup", async e => {
-        if (["ArrowDown", "ArrowUp", "Enter", "Escape"].includes(e.key) && !pop.hidden) return;
-        const v = notes.value.slice(0, notes.selectionStart), at = v.lastIndexOf("[[");
-        if (at === -1 || v.slice(at).includes("]]") || v.slice(at).includes("\n")) { close(); return; }
-        startPos = at;
-        items = await (await fetch("/api/link-suggest?q=" + encodeURIComponent(v.slice(at + 2)))).json(); sel = 0; render();
-        const r = notes.getBoundingClientRect();
-        pop.style.left = r.left + 12 + "px"; pop.style.top = Math.min(innerHeight - 260, r.top + 40) + "px"; pop.style.width = Math.min(520, r.width - 24) + "px";
-        pop.hidden = false;
-      });
-      notes.addEventListener("keydown", e => {
-        if (pop.hidden) return;
-        if (e.key === "ArrowDown") { e.preventDefault(); sel = Math.min(items.length - 1, sel + 1); render(); }
-        if (e.key === "ArrowUp") { e.preventDefault(); sel = Math.max(0, sel - 1); render(); }
-        if (e.key === "Enter") { e.preventDefault(); pick(sel); }
-        if (e.key === "Escape") close();
-      });
-      pop.addEventListener("mousedown", e => { const d = e.target.closest(".lp-item"); if (d) { e.preventDefault(); pick(+d.dataset.i); } });
-      notes.addEventListener("blur", () => setTimeout(close, 150));
-      // read the notes as tiles, edit them in the editor (or the plain textarea if it failed to load)
-      const notesBody = panel.querySelector('[data-body="notes"]'), toggle = panel.querySelector("[data-notes-toggle]");
-      const cards = panel.querySelector("[data-notes-cards]"), live = panel.querySelector("[data-notes-live]");
-      const setNotesMode = async edit => {
-        if (!edit) {
-          await save();
-          const html = (await api("/api/notes-preview", { text: notes.value, cards: true })).html || "";
-          if (!html.trim()) edit = true;  // nothing written yet: stay in the editor
-          else cards.innerHTML = html;
-        }
-        notesBody.dataset.notesMode = edit ? "edit" : "cards";
-        const ed = live && live._pmEditor;
-        cards.hidden = edit; live.hidden = !edit || !ed; notes.hidden = !edit || !!ed;
-        toggle.textContent = edit ? t("完成") : t("编辑");
-        panel.querySelector("[data-notes-hint-edit]").hidden = !edit;
-        panel.querySelector("[data-notes-hint-cards]").hidden = edit;
-        if (edit) setTimeout(() => (ed ? ed.commands.focus("end") : notes.focus()), 30);
-      };
-      panel._pmNotesEdit = () => setNotesMode(true);
-      toggle && toggle.addEventListener("click", () => setNotesMode(notesBody.dataset.notesMode === "cards"));
-      cards && cards.addEventListener("dblclick", e => { if (!e.target.closest("a")) setNotesMode(true); });
-    }
+    const jotBtn = panel.querySelector('[data-action="jot"]');
+    jotBtn && jotBtn.addEventListener("click", () => window.pmJot && window.pmJot({ paper: id }));
   }
   initPanel();
 
@@ -549,16 +510,21 @@
   async function poll() {
     if (document.hidden) return;  // a hidden window catches up when it is shown again
     try {
-      const s = await (await fetch("/api/state")).json();
-      const ver = s.last_event + "|" + (s.jobs_version || "");
-      if (lastEvent !== null && ver !== lastEvent) {
-        await refreshList();
+      const open = document.querySelector(".panel")?.dataset.paper || "";
+      const s = await (await fetch("/api/state" + (open ? "?paper=" + open : ""))).json();
+      // Other papers' translation jobs used to rebuild the list and this panel every 2.5 s.
+      const ver = { list: s.list_version + "|" + s.last_event, paper: open + "|" + s.paper_version };
+      let held = false;
+      if (lastEvent !== null) {
+        if (ver.list !== lastEvent.list) await refreshList();
         const panel = document.querySelector(".panel");
         const ae = document.activeElement;
-        const typing = (ae && (ae.classList.contains("notes") || ae.closest(".ProseMirror") || ae.closest(".chat-body"))) || document.querySelector(".card-editing, .chat-busy, .chat-summary:not([hidden])");
-        if (panel && !typing) openPaper(panel.dataset.paper, false);
+        const typing = (ae && (ae.classList.contains("notes") || ae.closest(".ProseMirror") || ae.closest(".chat-body") || ae.closest(".side-col textarea")))
+          || document.querySelector(".card-editing, .chat-busy, .chat-summary:not([hidden]), .note-compose.writing, .note-card.editing");
+        held = !!typing && ver.paper !== lastEvent.paper;  // refresh once the note is done
+        if (panel && !typing && ver.paper !== lastEvent.paper && panel.dataset.paper === open) openPaper(panel.dataset.paper, false);
       }
-      lastEvent = ver;
+      lastEvent = held ? { list: ver.list, paper: lastEvent.paper } : ver;
       const reviewLink = document.querySelector('.nav a[href="/review"]');
       const badge = reviewLink?.querySelector(".badge");
       if (s.review && !badge && reviewLink) reviewLink.insertAdjacentHTML("beforeend", `<b class="badge">${s.review}</b>`);

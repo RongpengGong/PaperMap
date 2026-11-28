@@ -1,4 +1,4 @@
-// Live Markdown editing inside the paper panel: the "My notes" tab and the card itself.
+// Live Markdown editing of the card inside the paper panel ("My notes" cards: notestream.js).
 // Uses the same editor bundle as the tool / field pages (toolbar, colours, pasted images).
 (function () {
   const csrf = document.body.dataset.csrf;
@@ -60,22 +60,6 @@
     pop.addEventListener("mousedown", e => { const d = e.target.closest(".lp-item"); if (d) { e.preventDefault(); pick(+d.dataset.i); } });
     editor.on("blur", () => setTimeout(close, 150));
     editor.on("destroy", () => pop.remove());
-  }
-
-  // My notes tab: the textarea stays as the source of truth for the existing autosave
-  async function notes(panel) {
-    const ta = panel.querySelector("textarea.notes"), live = panel.querySelector("[data-notes-live]");
-    if (!ta || !live || live.dataset.ready) return;
-    live.dataset.ready = "1";
-    try { await window.pmLoadEditor(); } catch (e) { return; }  // keep the plain textarea
-    const ed = window.PMEditor.create(live, ta.value, t("写下你的笔记… 直接粘贴图片；输入 [[ 链接其他论文或学科"),
-      e => { ta.value = tidy(e.getMarkdown()); ta.dispatchEvent(new Event("input")); },
-      () => ta.dispatchEvent(new Event("blur")), uploader("../../attachments/"));
-    linkSuggest(ed);
-    live._pmEditor = ed;
-    // notes with content open as tiles (app.js toggles); the editor shows when editing
-    ta.hidden = true; live.hidden = panel.querySelector('[data-body="notes"]')?.dataset.notesMode === "cards";
-    ed.on("focus", () => live.classList.add("typing")); ed.on("blur", () => live.classList.remove("typing"));
   }
 
   // Card: edit in place; saved as the user's version, kept when the card is refreshed.
@@ -154,7 +138,7 @@
     });
   }
 
-  window.pmPanelEditors = panel => { notes(panel); card(panel); };
+  window.pmPanelEditors = panel => { card(panel); };
   const first = document.querySelector(".panel");  // app.js set up this panel before we loaded
   if (first) window.pmPanelEditors(first);
 })();

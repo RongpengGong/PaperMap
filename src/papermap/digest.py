@@ -232,6 +232,18 @@ def activity(config, registry: Registry, start: datetime, end: datetime) -> dict
             notes.append({"paper_id": r["id"], "title": r["title"], "label": _paper_label(r)})
             note_questions += [{"text": q, "paper_id": r["id"], "label": _paper_label(r), "origin": "note"}
                                for q in _note_questions(text)]
+    from . import notecards
+
+    jots = []
+    for j in notecards.list_jots(config.knowledge_dir):  # library-wide jots (随笔)
+        try:
+            when = datetime.fromisoformat(j["updated"]).timestamp()
+        except ValueError:
+            continue
+        if lo <= when < hi:
+            jots.append({"id": j["id"], "created": j["created"]})
+            note_questions += [{"text": q, "paper_id": None, "label": "", "origin": "jot",
+                                "url": f"/notes#jot-{j['id']}"} for q in _note_questions(j["body"])]
     for c in clips:
         note_questions += [{"text": q, "paper_id": c["paper_id"], "label": _paper_label(c) if c["paper_id"] else "",
                             "origin": "clip"} for q in _note_questions(c["note"])]
@@ -239,7 +251,7 @@ def activity(config, registry: Registry, start: datetime, end: datetime) -> dict
         note_questions += [{"text": q, "paper_id": a["paper_id"], "label": _paper_label(a), "origin": "annotation"}
                            for q in _note_questions(a["note"])]
     return {"papers_added": papers_added, "papers_read": papers_read, "excerpts": excerpts,
-            "annotations": annotations, "clips": clips, "notes": notes, "note_questions": note_questions,
+            "annotations": annotations, "clips": clips, "notes": notes, "jots": jots, "note_questions": note_questions,
             "gaps_closed": gaps_closed, "gaps_added": gaps_added, "updates": updates, "judgments": judgments}
 
 
@@ -250,13 +262,13 @@ def counts(act: dict) -> dict:
             "excerpts": len(ex), "supports": sum(1 for x in ex if x["stance"] == "supports"),
             "opposes": sum(1 for x in ex if x["stance"] == "opposes"),
             "pending": sum(1 for x in ex if x["stance"] == "pending"),
-            "annotations": len(act["annotations"]), "clips": len(act["clips"]), "notes": len(act["notes"]),
+            "annotations": len(act["annotations"]), "clips": len(act["clips"]), "notes": len(act["notes"]), "jots": len(act.get("jots") or []),
             "gaps_closed": len(act["gaps_closed"]), "gaps_added": len(act["gaps_added"]),
             "updates": len(act["updates"]), "judgments": len(act["judgments"])}
 
 
 def is_empty(c: dict) -> bool:
-    return not any(c[k] for k in ("added", "read", "excerpts", "annotations", "clips", "notes", "gaps_closed",
+    return not any(c[k] for k in ("added", "read", "excerpts", "annotations", "clips", "notes", "jots", "gaps_closed",
                                   "gaps_added", "updates", "judgments"))
 
 
@@ -420,7 +432,7 @@ def push_candidates(config, registry: Registry, act: dict, start: datetime, end:
         if h in seen or h in titles:
             continue
         seen.add(h)
-        links = [{"label": "" if nq["label"] else L("打开"), "text": nq["label"], "url": f"/?id={nq['paper_id']}&tab=notes" if nq["paper_id"] else "/clips"}]
+        links = [{"label": "" if nq["label"] else L("打开"), "text": nq["label"], "url": nq.get("url") or (f"/?id={nq['paper_id']}&tab=notes" if nq["paper_id"] else "/clips")}]
         out.append({"key": f"noteq:{h}", "kind": "noteq", "scope": str(nq["paper_id"] or ""), "score": 3.0,
                     "why": L("你在笔记里问过：「{note}」。这个问题还没有对应的研究问题或缺口，可以把它记成缺口，导入新论文时会提醒你。"),
                     "args": {"note": nq["text"]}, "signature": "", "links": links})

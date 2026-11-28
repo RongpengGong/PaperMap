@@ -503,11 +503,10 @@ def append_to_notes(config: Config, notes_path: Path, summary: str) -> str:
     summary = (summary or "").strip()
     if not summary:
         raise ValueError("总结是空的")
-    head = _heading(config)
-    old = notes_path.read_text("utf-8") if notes_path.exists() else ""
-    new = (old.rstrip() + "\n\n" if old.strip() else "") + head + "\n\n" + summary + "\n"
-    atomic_write(notes_path, new)
-    return new
+    from . import notecards
+
+    notecards.append_card(notes_path, _heading(config) + "\n\n" + summary, language=config.output_language)
+    return notes_path.read_text("utf-8")
 
 
 def page_links(html: str) -> str:

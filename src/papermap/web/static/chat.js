@@ -318,9 +318,8 @@ window.pmSquadCost = j => {
       sumBox.hidden = true;
       // keep the notes tab in step with the file we just appended to
       const owner = box.closest(".panel") || panel;
-      const ta = owner.querySelector("textarea.notes"), live = owner.querySelector("[data-notes-live]");
-      if (ta) ta.value = j.notes;
-      if (live && live._pmEditor) live._pmEditor.commands.setContent(j.notes, { contentType: "markdown", emitUpdate: false });
+      // the summary is a new card in "My notes": reload the panel's notes (a note being written stays)
+      if (owner && owner._pmNotes && window.pmOpenPaper) window.pmOpenPaper(owner.dataset.paper, false);
       if (isPage && j.where && !rel) { say(t("已保存到") + " knowledge/" + j.where); return; }
       say(t("已写入「我的笔记」"));
       if (isPage && rel) { try { sessionStorage.setItem("pm_ai_open", "1"); } catch (e) { /* */ } location.reload(); }

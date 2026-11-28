@@ -15,6 +15,7 @@
   const ocrButton = document.getElementById("reader_ocr");
   let activeEvidence = null;
   const measure = document.createElement("canvas").getContext("2d");
+  measure.font = "100px sans-serif";  // widths scale with the size, so one font serves every word
   window.pmRegionTool(pagesEl, (page, rect, preview) => {
     window.pmEvidence.capture({paper: pid, revision: info.revision, page, rects: [rect], preview, source: "region", quote: ""});
   });
@@ -60,9 +61,13 @@
   }
   async function loadPage(i) {
     const el = pageEls[i];
+    if (!el.dataset.loaded) {  // (re)entering the view: image, words and highlights come back
+      el.dataset.loaded = "1";
+      loadImage(i, true);
+      if (el._words) buildText(i);
+      drawHighlights(i);
+    }
     if (el._words || el._loading) return el._loading;
-    el.dataset.loaded = "1";
-    loadImage(i);
     el._loading = (async () => {
       try {
         const response = await fetch(`/api/reader/${pid}/page/${i}/words?details=1`);
@@ -125,8 +130,7 @@
       const span = document.createElement("span");
       const h = (y1 - y0) * s, w = (x1 - x0) * s, fs = h * 0.88;
       span.textContent = text + wordSeparator(word, el._words[index + 1]);
-      measure.font = `${fs}px sans-serif`;
-      const natural = measure.measureText(span.textContent).width || w;
+      const natural = (measure.measureText(span.textContent).width * fs / 100) || w;
       span.style.cssText = `left:${x0 * s}px;top:${y0 * s}px;height:${h}px;font-size:${fs}px;transform:scaleX(${w / natural})`;
       frag.appendChild(span);
     }
@@ -166,13 +170,24 @@
     info.pages.forEach((p, i) => {
       const el = document.createElement("div");
       el.className = "page"; el.dataset.page = i;
-      el.innerHTML = `<img alt="第 ${i + 1} ${t("页\" draggable=\"false\">")}<div class="hl-layer"></div><div class="text-layer"></div><div class="flash-layer"></div><span class="page-num">${i + 1}</span>`;
+      el.innerHTML = `<img decoding="async" alt="第 ${i + 1} ${t("页\" draggable=\"false\">")}<div class="hl-layer"></div><div class="text-layer"></div><div class="flash-layer"></div><span class="page-num">${i + 1}</span>`;
       pagesEl.appendChild(el); pageEls.push(el);
     });
     computeFit(); layout();
     const io = new IntersectionObserver(entries => entries.forEach(e => { if (e.isIntersecting) loadPage(+e.target.dataset.page); }),
       { root: pagesEl, rootMargin: "800px 0px" });
     pageEls.forEach(el => io.observe(el));
+    // Far from the view, drop a page's picture and word layer (its words stay cached): long PDFs
+    // otherwise keep every decoded page and thousands of word boxes alive, and scrolling stutters.
+    const far = new IntersectionObserver(entries => entries.forEach(e => {
+      const el = e.target;
+      if (e.isIntersecting || !el.dataset.loaded || el._loading) return;
+      delete el.dataset.loaded; delete el.dataset.imgScale;
+      el.querySelector("img").removeAttribute("src");
+      el.querySelector(".text-layer").textContent = "";
+      el.querySelector(".hl-layer").textContent = "";
+    }), { root: pagesEl, rootMargin: "4000px 0px" });
+    pageEls.forEach(el => far.observe(el));
     renderToc(); renderAnnList();
     const start = Math.max(1, Math.min(info.pages.length, +root.dataset.start || 1));
     const find = (root.dataset.find || "").replace(/"/g, "").trim();
@@ -259,14 +274,22 @@
 
   // ----------------------------------------------------------- page / zoom
   const pageNo = document.getElementById("page_no");
+  let scrollQueued = false, shownPage = -1;
   pagesEl.addEventListener("scroll", () => {
-    const mid = pagesEl.scrollTop + pagesEl.clientHeight / 3;
-    let cur = 0;
-    for (let i = 0; i < pageEls.length; i++) { if (pageEls[i].offsetTop <= mid) cur = i; else break; }
-    if (document.activeElement !== pageNo) pageNo.value = cur + 1;
-    syncOcrButton();
-    hideToolbar();
-  });
+    if (!bar.hidden) hideToolbar();
+    if (scrollQueued) return;
+    scrollQueued = true;
+    requestAnimationFrame(() => {
+      scrollQueued = false;
+      const mid = pagesEl.scrollTop + pagesEl.clientHeight / 3;
+      let lo = 0, hi = pageEls.length - 1;
+      while (lo < hi) { const m = (lo + hi + 1) >> 1; if (pageEls[m].offsetTop <= mid) lo = m; else hi = m - 1; }
+      if (lo === shownPage) return;
+      shownPage = lo;
+      if (document.activeElement !== pageNo) pageNo.value = lo + 1;
+      syncOcrButton();
+    });
+  }, { passive: true });
   pageNo.addEventListener("change", () => goto(Math.max(0, Math.min(pageEls.length - 1, pageNo.value - 1))));
   function relayout(update) {
     if (!info || !pageEls.length) return;

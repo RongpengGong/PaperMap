@@ -56,28 +56,21 @@ def test_card_format_skips_the_title_shown_in_the_header(config, registry, pdfs)
     assert ">liver</mark>" in design and "<mark" not in r["html"].split('class="cc cc-design', 1)[0]
 
 
-def test_notes_tab_reads_as_tiles_and_edits_in_the_editor(config, registry, pdfs):
+def test_notes_tab_shows_note_cards(config, registry, pdfs):
     c, _, _ = reader_client(config, registry, pdfs)
     row = registry.paper_by_doi(OWN_DOI)
     notes = library.notes_path(config.knowledge_dir, row["kb_path"])
     template = notes.read_text("utf-8") if notes.exists() else ""
-    assert not notes_written(template)  # a fresh notes file opens in the editor
+    assert not notes_written(template)  # a fresh notes file: no cards, the composer waits
     html = c.get(f"/paper/{row['id']}/panel").text
-    assert 'data-notes-mode="edit"' in html and "data-notes-cards hidden" in html
+    assert "data-note-stream" in html and 'class="note-card"' not in html and "data-note-empty >" in html
     text = ("# 我的笔记 · x\n\n（这个文件完全属于你，PaperMap 永远不会改动它。）\n\n## 与我相关的点\n\n- niches before invasion?\n\n"
             "## 方法\n\n`cell2location`, `Seurat`\n")
     notes.write_text(text, "utf-8")
     html = c.get(f"/paper/{row['id']}/panel").text
-    assert 'data-notes-mode="cards"' in html
-    tiles = html.split("data-notes-cards", 1)[1].split("data-notes-live", 1)[0]
-    assert 'class="cc cc-other"' in tiles and "niches before invasion?" in tiles and 'class="cc-chips"' in tiles
-    assert f"{text}</textarea>" in html  # the editor still gets the file as written
-    assert notes.read_text("utf-8") == text
-    tok = _token(c)
-    r = c.post("/api/notes-preview", json={"csrf": tok, "text": text, "cards": True}).json()
-    assert r["ok"] and "card-tiles" in r["html"]
-    assert c.post("/api/notes-preview", json={"csrf": tok, "text": template, "cards": True}).json() == {"ok": True, "html": ""}
-    assert "card-tiles" not in c.post("/api/notes-preview", json={"csrf": tok, "text": text}).json()["html"]
+    cards = html.split("data-note-list", 1)[1]
+    assert cards.count('class="note-card"') == 1 and "niches before invasion?" in cards and "cell2location" in cards
+    assert notes.read_text("utf-8") == text  # reading never rewrites the file
 
 
 def test_pages_and_skill_readings_use_tiles(config, registry, pdfs):

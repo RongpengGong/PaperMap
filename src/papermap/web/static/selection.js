@@ -37,7 +37,7 @@
     // only the comparison view knows PDF pages, card and notes text never carry one
     const grid = node.closest('[data-body="translation"] .bilingual');
     const card = node.closest("[data-card-body]");
-    const askFrom = grid || card || node.closest("[data-notes-cards]");
+    const askFrom = grid || card || node.closest("[data-note-list]");
     const canAsk = askFrom && askFrom.contains(e.target) && panel?.querySelector("[data-paper-chat-drawer]");
     if (!canAsk && text.length < 2) return;
     const page = canAsk && grid ? Number(node.closest("[data-quote-page]")?.dataset.quotePage) || null : null;

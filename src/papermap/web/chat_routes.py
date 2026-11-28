@@ -4,7 +4,7 @@ from __future__ import annotations
 from fastapi import HTTPException, Request
 from starlette.concurrency import run_in_threadpool
 
-from .. import chat, library
+from .. import chat, library, notecards, search
 from ..kb_writer import editable_part
 from ..llm import BudgetExceeded, LLMNotConfigured
 
@@ -58,7 +58,7 @@ def mount_chat(app, config, registry, pipeline, md_html, json_body, pdf_file, ba
         body = await json_body(request)
         row, card = paper(paper_id)
         notes_p = library.notes_path(config.knowledge_dir, row["kb_path"])
-        notes = notes_p.read_text("utf-8") if notes_p.exists() else ""
+        notes = notecards.plain(notes_p.read_text("utf-8")) if notes_p.exists() else ""
         card_text = editable_part(card.read_text("utf-8"), config.output_language) if card.exists() else ""
         page = body.get("page")
         try:
@@ -94,7 +94,7 @@ def mount_chat(app, config, registry, pipeline, md_html, json_body, pdf_file, ba
             return {"ok": False, "message": tr(str(exc))}
         if body.get("clear"):
             chat.clear(chat.chat_path(card))
-        background("reindex", pipeline.reindex, paper_id)
+        background("notes-index", search.index_notes, config.knowledge_dir, registry, paper_id)
         return {"ok": True, "notes": notes}
 
     @app.post("/api/paper/{paper_id}/chat/clear")
