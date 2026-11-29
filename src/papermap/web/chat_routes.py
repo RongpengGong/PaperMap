@@ -145,7 +145,7 @@ def mount_chat(app, config, registry, pipeline, md_html, json_body, pdf_file, ba
 
     @app.post("/api/page-chat/notes")
     async def page_chat_notes(request: Request):
-        """Only on the user's click. Pages with a notes area get it there; others a discussion file."""
+        """Only on the user's click. Pages with a notes area get it there; others a new jot."""
         body = await json_body(request)
         key = page_key(body.get("key"))
         rel = str(body.get("rel") or "")
@@ -154,13 +154,19 @@ def mount_chat(app, config, registry, pipeline, md_html, json_body, pdf_file, ba
                 chat.append_to_section(config, kb_notes_path(rel), str(body.get("text", "")))
                 where = rel
             else:
-                where = chat.append_to_discussion(config, str(body.get("title") or key)[:200], key, str(body.get("text", "")))
+                jot = chat.save_as_jot(config, str(body.get("title") or key)[:200], key, str(body.get("text", "")))
+                where = "jot"
+                jot_id = jot["id"] if jot else ""
         except ValueError as exc:
             return {"ok": False, "message": tr(str(exc))}
         pipeline.kb_commit(f"AI discussion notes for {key}")
         if body.get("clear"):
             chat.clear(chat.page_store(config.data_dir, key))
-        return {"ok": True, "where": where}
+        out = {"ok": True, "where": where}
+        if where == "jot":
+            out["jot"] = jot_id
+            out["url"] = f"/notes#jot-{jot_id}"
+        return out
 
     @app.post("/api/page-chat/clear")
     async def page_chat_clear(request: Request):

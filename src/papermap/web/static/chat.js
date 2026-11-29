@@ -86,7 +86,7 @@ window.pmSquadCost = j => {
     function empty() {
       if (isPage) {
         log.innerHTML = `<div class="chat-empty muted small"><p>${t("问问这个页面：比如这个学科的主要分歧在哪、这些证据能不能支持某个结论、下一步该读什么……")}</p>`
-          + `<p>${t("模型会读当前页面的内容（页面文字少时再加上文献库的学科和论文概况）。讨论完可以总结写进这个页面的「我的笔记」；没有笔记区的页面会存到 knowledge/discussions/。")}</p></div>`;
+          + `<p>${t("模型会读当前页面的内容（页面文字少时再加上文献库的学科和论文概况）。讨论完可以总结写进这个页面的「我的笔记」；没有笔记区的页面会存成一条随笔。")}</p></div>`;
         return;
       }
       log.innerHTML = `<div class="chat-empty muted small"><p>${t("一边读一边问：这篇的设计为什么这样、某个结果怎么理解、和你库里别的论文有什么不同……")}</p>`
@@ -320,6 +320,7 @@ window.pmSquadCost = j => {
       const owner = box.closest(".panel") || panel;
       // the summary is a new card in "My notes": reload the panel's notes (a note being written stays)
       if (owner && owner._pmNotes && window.pmOpenPaper) window.pmOpenPaper(owner.dataset.paper, false);
+      if (isPage && j.where === "jot") { say(t("已存成一条随笔（侧边栏「随笔」里可以看到）")); return; }
       if (isPage && j.where && !rel) { say(t("已保存到") + " knowledge/" + j.where); return; }
       say(t("已写入「我的笔记」"));
       if (isPage && rel) { try { sessionStorage.setItem("pm_ai_open", "1"); } catch (e) { /* */ } location.reload(); }

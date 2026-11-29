@@ -486,6 +486,22 @@ def append_to_section(config: Config, page: Path, summary: str) -> str:
     return new
 
 
+def save_as_jot(config: Config, title: str, key: str, summary: str) -> dict:
+    """Pages without a notes area: the summary becomes a jot (随笔) that links back to the page,
+    so it shows on the jots page, in search, in recaps and to squads."""
+    summary = (summary or "").strip()
+    if not summary:
+        raise ValueError("总结是空的")
+    from . import notecards
+
+    title = re.sub(r"\s+", " ", title or "").strip()[:120] or key
+    en = config.output_language == "en"
+    word = "Source: " if en else "来源："
+    source = f"{word}[{title}]({key})" if key.startswith("/") else ""
+    body = f"{_heading(config)} · {title}\n\n{summary}" + (f"\n\n{source}" if source else "")
+    return notecards.add_jot(config.knowledge_dir, body)
+
+
 def append_to_discussion(config: Config, title: str, key: str, summary: str) -> str:
     """Pages without a notes area: knowledge/discussions/<page>.md, one file per page, newest at the end."""
     summary = (summary or "").strip()

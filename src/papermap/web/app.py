@@ -76,6 +76,14 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
     async def lifespan(app):
         async with hooks.lifespan(app), mcp_api.lifespan(registry, config.knowledge_dir) as transport:
             mobile.resume()  # a share that was on when PaperMap quit reopens with the same pairing
+            try:  # discussion summaries older versions kept in knowledge/discussions/ become jots, once
+                from .. import notecards as _nc
+
+                await run_in_threadpool(_nc.import_discussions, config.knowledge_dir)
+            except Exception:  # noqa: BLE001
+                import logging
+
+                logging.getLogger(__name__).exception("importing discussion files as jots failed")
             try:
                 yield {"papermap_mcp": transport}
             finally:

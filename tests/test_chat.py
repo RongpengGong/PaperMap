@@ -176,8 +176,11 @@ def test_page_chat_drawer_and_notes(config, registry, pdfs):
 
     s = c.post("/api/page-chat/summary", json={"csrf": tok, "key": "/map", "title": "知识地图"}).json()
     w = c.post("/api/page-chat/notes", json={"csrf": tok, "key": "/map", "title": "知识地图", "text": s["text"]}).json()
-    assert w["ok"] and w["where"].startswith("discussions/")
-    assert "## 与 AI 讨论" in (config.knowledge_dir / w["where"]).read_text("utf-8")
+    assert w["ok"] and w["where"] == "jot"  # pages without a notes area: the summary becomes a jot
+    from papermap import notecards
+
+    jot = notecards.get_jot(config.knowledge_dir, w["jot"])
+    assert jot["body"].startswith("## 与 AI 讨论") and "知识地图" in jot["body"] and "(/map)" in jot["body"]
 
     page = config.knowledge_dir / "concepts" / "msigdb.md"
     page.parent.mkdir(parents=True, exist_ok=True)

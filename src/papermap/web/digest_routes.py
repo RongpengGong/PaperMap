@@ -62,6 +62,44 @@ def mount_digest(app, config, registry, pipeline, render, json_body, md_html, tr
                       push_kinds=digest.PUSH_KINDS, actions=digest.ACTIONS,
                       period_label=digest.period_label(kind, period))
 
+    # ------------------------------------------------------------ today's takeaways
+    @app.get("/api/digest/takeaways")
+    def api_takeaways_info():
+        from .. import takeaways
+
+        recs = takeaways.records(config, registry)
+        kinds: dict[str, int] = {}
+        for r in recs:
+            kinds[r["kind"]] = kinds.get(r["kind"], 0) + 1
+        est = takeaways.estimate(config, recs) if config.model_ready() else {"calls": 0, "cost": 0.0}
+        return {"ok": True, "records": len(recs), "kinds": kinds, "estimate": est, "model_ready": config.model_ready()}
+
+    @app.post("/api/digest/takeaways")
+    async def api_takeaways(request: Request):
+        """One model call over today's own records; nothing is saved until the researcher clicks save."""
+        from .. import takeaways
+
+        await json_body(request)
+        if not config.model_ready():
+            return {"ok": False, "message": tr("还没有可用的模型：请先在设置里配置。")}
+        try:
+            recs = await run_in_threadpool(takeaways.records, config, registry)
+            res = await run_in_threadpool(takeaways.generate, config, pipeline.llm, recs)
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "message": tr(str(exc))}
+        return {"ok": True, **res, "html": md_html(res["text"])}
+
+    @app.post("/api/digest/takeaways/save")
+    async def api_takeaways_save(request: Request):
+        from .. import takeaways
+
+        body = await json_body(request)
+        try:
+            jot = await run_in_threadpool(takeaways.save, config, str(body.get("text") or ""))
+        except ValueError as exc:
+            return {"ok": False, "message": tr(str(exc))}
+        return {"ok": True, "jot": jot["id"], "url": f"/notes#jot-{jot['id']}"}
+
     @app.post("/api/digest/generate")
     async def api_generate(request: Request):
         body = await json_body(request)

@@ -1409,3 +1409,8 @@ body.remote-touch .md, body.remote-touch .card-view { font-size:15px; }
 .jot-promote [data-hint] { flex-basis:100%; margin:0; }
 .jot-backlinks ul { margin:4px 0 0; padding-left:18px; }
 .jot-backlinks li { margin:2px 0; }
+.dg-today .row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.dg-today .row button { margin:0; }
+.dg-today-preview { margin:10px 0 6px; padding:10px 12px; border:1px solid var(--line); border-radius:9px; background:var(--bg); }
+.dg-today-preview.pre { white-space:pre-wrap; }
+.dg-today textarea { width:100%; margin-top:6px; }

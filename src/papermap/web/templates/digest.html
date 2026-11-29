@@ -21,6 +21,21 @@
     </select>{% endif %}
   </nav>
 
+  <section class="dg-sec dg-today" id="dg_today">
+    <h3>{{ _("今天") }} <span class="muted small" data-today-count>{{ _("正在统计今天的记录…") }}</span></h3>
+    <div class="row">
+      <button type="button" data-today-go disabled>{{ _("整理今天的笔记") }}</button>
+      <span class="muted small" data-today-hint>{{ _("AI 只读你今天写的笔记卡片、随笔、摘录、批注和收藏，列出今天的所得；每条都链回原记录。确认后才存成一条随笔。") }}</span>
+    </div>
+    <div data-today-result hidden>
+      <div class="md dg-today-preview" data-today-preview></div>
+      <details><summary class="small">{{ _("修改文字") }}</summary><textarea rows="10" data-today-text></textarea></details>
+      <div class="row"><button type="button" data-today-save>{{ _("存成随笔") }}</button>
+        <button type="button" class="secondary" data-today-cancel>{{ _("不要了") }}</button>
+        <span class="muted small" data-today-note></span></div>
+    </div>
+  </section>
+
   <h2 class="dg-title">{{ _("周报") if v.kind == 'week' else _("月报") }} · {{ period_label }}
     <span class="muted small">{% if v.live %}{{ _("进行中：内容随你的记录更新") }}{% endif %}{% if rep %}{% if v.live %} · {% endif %}{{ _("已保存") }} {{ rep.updated_at[:16]|replace('T', ' ') }} UTC · <code>knowledge/{{ rep.kb_path }}</code>{% endif %}</span></h2>
 
@@ -171,6 +186,40 @@
     if (!r.ok) { toast(r.message || t("保存失败")); return null; }
     return r;
   }
+  // today's takeaways: count, one model call on click, preview, save as a jot only on click
+  (function today() {
+    const box = document.getElementById("dg_today"); if (!box) return;
+    const $ = s => box.querySelector(s);
+    const go = $("[data-today-go]"), count = $("[data-today-count]"), result = $("[data-today-result]");
+    const text = $("[data-today-text]"), preview = $("[data-today-preview]"), note = $("[data-today-note]");
+    const names = { note: t("笔记卡片"), jot: t("随笔"), excerpt: t("摘录"), annotation: t("批注"), clip: t("收藏"), read: t("篇在读") };
+    fetch("/api/digest/takeaways").then(r => r.json()).then(j => {
+      const parts = Object.entries(j.kinds || {}).map(([k, n]) => names[k] + " " + n);
+      count.textContent = j.records ? parts.join(" · ") : t("今天还没有笔记、随笔或摘录");
+      if (!j.model_ready) { go.title = t("还没有可用的模型：请先在设置里配置。"); return; }
+      if (!j.records) return;
+      go.disabled = false;
+      const e = j.estimate || {};
+      go.title = e.subscription ? t("用 1 次订阅额度") : t("预计 1 次调用") + (e.cost ? " · ~$" + e.cost.toFixed(4) : "");
+    }).catch(() => { count.textContent = ""; });
+    go.addEventListener("click", async () => {
+      go.disabled = true; const label = go.textContent; go.textContent = t("正在整理…");
+      const r = await post("/api/digest/takeaways", {});
+      go.disabled = false; go.textContent = label;
+      if (!r.ok) { toast(r.message || t("整理失败")); return; }
+      text.value = r.text; preview.innerHTML = r.html; preview.classList.remove("pre"); result.hidden = false;
+      note.textContent = r.dropped ? t("删去了 {n} 条没有指回记录的内容").replace("{n}", r.dropped) : "";
+    });
+    text.addEventListener("input", () => { preview.textContent = text.value; preview.classList.add("pre"); });
+    $("[data-today-cancel]").addEventListener("click", () => { result.hidden = true; });
+    $("[data-today-save]").addEventListener("click", async () => {
+      const r = await post("/api/digest/takeaways/save", { text: text.value });
+      if (!r.ok) { toast(r.message || t("保存失败")); return; }
+      result.hidden = true; note.textContent = "";
+      const a = document.createElement("a"); a.className = "small"; a.href = r.url; a.textContent = " " + t("已存成随笔，打开") + " →";
+      count.after(a);
+    });
+  })();
   const save = document.getElementById("dg_save");
   save.addEventListener("click", async () => { if (await generate(false, save)) location.reload(); });
   const sum = document.getElementById("dg_summary");

@@ -292,6 +292,71 @@ def save_jot(knowledge_dir: Path, jot_id: str | None, body: str, *, finish: bool
         return jot
 
 
+def add_jot(knowledge_dir: Path, body: str, created: str | None = None) -> dict | None:
+    """A finished jot written by PaperMap (an AI summary, today's takeaways, an imported discussion).
+
+    Unlike a new jot the user starts, this leaves the jot they are still writing untouched."""
+    body = (body or "").replace("\r\n", "\n").strip()
+    if not body:
+        return None
+    with _LOCK:
+        created = created or now()
+        jid = new_id()
+        jot = {"id": jid, "created": created, "updated": now(), "draft": False, "body": body}
+        f = jots_dir(knowledge_dir) / f"{created[:10]}-{created[11:13]}{created[14:16]}-{jid}.md"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        _write_jot(f, jot)
+        jot["file"] = f.name
+        return jot
+
+
+_DISCUSSION_HEAD = re.compile(r"^## (?:与 AI 讨论|Discussion with AI) · (\d{4}-\d{2}-\d{2})[^\n]*$", re.M)
+_IMPORTED = ".imported-as-jots.json"
+
+
+def import_discussions(knowledge_dir: Path) -> int:
+    """Discussion summaries that older versions saved in knowledge/discussions/<page>.md become jots,
+    one per summary, dated as written. The files stay; each is imported once (again only if it changes)."""
+    import json
+
+    folder = knowledge_dir / "discussions"
+    if not folder.is_dir():
+        return 0
+    log_path = folder / _IMPORTED
+    try:
+        done = json.loads(log_path.read_text("utf-8"))
+    except (OSError, ValueError):
+        done = {}
+    added = 0
+    for f in sorted(folder.glob("*.md")):
+        try:
+            text = f.read_text("utf-8").replace("\r\n", "\n")
+        except OSError:
+            continue
+        sig = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        prev = done.get(f.name)
+        if prev and prev.get("sig") == sig:
+            continue
+        seen = set(prev.get("sections", [])) if prev else set()
+        title_m = re.match(r"#\s+(.+)", text)
+        title = title_m.group(1).strip() if title_m else f.stem
+        heads = list(_DISCUSSION_HEAD.finditer(text))
+        sections = []
+        for i, m in enumerate(heads):
+            chunk = text[m.start(): heads[i + 1].start() if i + 1 < len(heads) else len(text)].strip()
+            key = hashlib.sha256(chunk.encode("utf-8")).hexdigest()[:16]
+            sections.append(key)
+            if key in seen or not chunk.split("\n", 1)[1:] or not chunk.split("\n", 1)[1].strip():
+                continue
+            head, rest = chunk.split("\n", 1)
+            add_jot(knowledge_dir, f"{head} · {title}\n\n{rest.strip()}\n\n（knowledge/discussions/{f.name}）",
+                    created=f"{m.group(1)}T00:00:00")
+            added += 1
+        done[f.name] = {"sig": sig, "sections": sorted(set(sections) | seen)}
+    atomic_write(log_path, json.dumps(done, ensure_ascii=False, indent=1))
+    return added
+
+
 def delete_jot(knowledge_dir: Path, jot_id: str, trash: Path | None = None) -> bool:
     with _LOCK:
         f = _jot_file(knowledge_dir, jot_id)

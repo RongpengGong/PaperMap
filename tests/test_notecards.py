@@ -211,3 +211,61 @@ def test_jots_link_questions_and_fields_and_become_questions(config, registry, p
     sources, blocks = [], []
     qa.add_jot_sources(sources, blocks, hits, ["SPP1", "invasion"])
     assert sources[0]["kind"] == "jot" and sources[0]["url"] == f"/notes#jot-{j['id']}" and "NOT evidence" in blocks[0]
+
+
+def test_page_discussion_summary_becomes_a_jot_and_keeps_the_draft(config, registry, pdfs):
+    c, tok, pipe, row = _paper(config, registry, pdfs)
+    draft = notecards.save_jot(config.knowledge_dir, None, "an idea I am still writing")
+    r = c.post("/api/page-chat/notes", json={"csrf": tok, "key": "/digest", "title": "回顾", "text": "- 要点一\n- 要点二"}).json()
+    assert r["ok"] and r["where"] == "jot" and r["url"].startswith("/notes#jot-")
+    jots = notecards.list_jots(config.knowledge_dir)
+    saved = next(j for j in jots if j["id"] == r["jot"])
+    assert "要点一" in saved["body"] and "(/digest)" in saved["body"] and not saved["draft"]
+    assert next(j for j in jots if j["id"] == draft["id"])["draft"]  # the jot being written stays open
+    assert not (config.knowledge_dir / "discussions").exists()
+
+
+def test_old_discussion_files_are_imported_once(tmp_path):
+    d = tmp_path / "discussions"
+    d.mkdir()
+    (d / "digest.md").write_text("# 回顾\n\n## 与 AI 讨论 · 2026-11-28\n\n- 第一次\n\n## 与 AI 讨论 · 2026-11-29\n\n- 第二次\n", "utf-8")
+    assert notecards.import_discussions(tmp_path) == 2
+    jots = notecards.list_jots(tmp_path)
+    assert sorted(j["created"][:10] for j in jots) == ["2026-11-28", "2026-11-29"]
+    assert all("回顾" in j["body"] and "discussions/digest.md" in j["body"] for j in jots)
+    assert notecards.import_discussions(tmp_path) == 0  # once
+    with (d / "digest.md").open("a", encoding="utf-8") as f:
+        f.write("\n## 与 AI 讨论 · 2026-11-30\n\n- 第三次\n")
+    assert notecards.import_discussions(tmp_path) == 1  # only the new summary
+    assert (d / "digest.md").exists()  # the file stays
+
+
+def test_todays_takeaways(config, registry, pdfs):
+    from types import SimpleNamespace
+
+    from papermap import takeaways
+
+    c, tok, pipe, row = _paper(config, registry, pdfs)
+    notes = library.notes_path(config.knowledge_dir, row["kb_path"])
+    notecards.save_card(notes, None, "SPP1+ TAM 只在侵袭前沿出现", finish=True, title=row["title"] or "")
+    notecards.save_jot(config.knowledge_dir, None, "也许可以和我们的 CCA 队列比较", finish=True)
+    recs = takeaways.records(config, registry)
+    assert {r["kind"] for r in recs} >= {"note", "jot"}
+    note = next(r for r in recs if r["kind"] == "note")
+    jot = next(r for r in recs if r["kind"] == "jot")
+    reply = (f"- SPP1+ TAM 集中在侵袭前沿 [{note['key']}]\n- 想和 CCA 队列对照 [{jot['key']}][R99]\n"
+             "- 一条没有出处的总结\n\n### 还没解决的问题\n\n- 前沿以外有没有？ [R1]")
+    llm = SimpleNamespace(chat_text=lambda system, user, **kw: SimpleNamespace(raw=reply, model="m", cost_usd=0.001))
+    res = takeaways.generate(config, llm, recs)
+    assert res["dropped"] == 1 and "没有出处" not in res["text"] and "R99" not in res["text"]
+    assert f"]({note['url']})" in res["text"] and f"]({jot['url']})" in res["text"]
+    jot_saved = takeaways.save(config, res["text"])
+    assert jot_saved["body"].startswith("## 今天的所得 · ")
+    # the takeaways jot is not itself a record for the next round
+    assert not any(r["url"] == f"/notes#jot-{jot_saved['id']}" for r in takeaways.records(config, registry))
+    info = c.get("/api/digest/takeaways").json()
+    assert info["records"] >= 2 and info["kinds"]["note"] == 1
+    assert "data-today-go" in c.get("/digest").text
+    r = c.post("/api/digest/takeaways/save", json={"csrf": tok, "text": "- 手写的所得"}).json()
+    assert r["ok"] and notecards.get_jot(config.knowledge_dir, r["jot"])["body"].startswith("## 今天的所得")
+    assert c.post("/api/digest/takeaways/save", json={"csrf": tok, "text": "  "}).json()["ok"] is False
