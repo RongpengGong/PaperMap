@@ -23,6 +23,11 @@ def suggest(registry: Registry, q: str, limit: int = 12) -> list[dict]:
     for f in registry.query("SELECT slug, name_zh, name_en FROM fields WHERE status='active' AND "
                             "(name_zh LIKE ? OR name_en LIKE ? OR slug LIKE ?) LIMIT ?", (like, like, like, 6)):
         out.append({"kind": "field", "label": f"学科 · {f['name_zh']}", "insert": f"[[fields/{f['slug']}|{f['name_zh']}]]"})
+    if registry.one("SELECT 1 FROM sqlite_master WHERE name='research_projects'"):
+        for pr in registry.query("SELECT id, name FROM research_projects WHERE status='active' AND name LIKE ? "
+                                 "ORDER BY updated_at DESC LIMIT ?", (like, 4)):
+            label = pr["name"].replace("]", "").replace("|", "/")[:80]
+            out.append({"kind": "project", "label": f"研究项目 · {pr['name']}", "insert": f"[[projects/{pr['id']}|{label}]]"})
     if registry.one("SELECT 1 FROM sqlite_master WHERE name='evidence_questions'"):
         for qn in registry.query("SELECT id, title FROM evidence_questions WHERE status='active' AND title LIKE ? "
                                  "ORDER BY id DESC LIMIT ?", (like, 6)):

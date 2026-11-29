@@ -911,6 +911,14 @@
       if (j.ok) { toast(tsel ? t("已开始翻译，完成后会出现「译文对照」标签") : t("已开始解读，完成后会出现新标签")); openPaper(pid, false); startPolling(); }
       return;
     }
+    const proj = e.target.closest("[data-add-project]");
+    if (proj && proj.value) {
+      const ppid = proj.closest(".panel").dataset.paper;
+      api(`/api/projects/${proj.value}/link`, { kind: "paper", ref: ppid }).then(j => {
+        if (j.ok) { toast(t("已加入项目")); openPaper(ppid, false); } else toast(j.message || t("没有成功，请再试一次"));
+      });
+      return;
+    }
     const sel = e.target.closest("[data-add-group]"); if (!sel || !sel.value) return;
     const pid = sel.closest(".panel").dataset.paper;
     api(`/api/collections/${sel.value}/add`, { paper_ids: [pid] }).then(j => { if (j.ok) { toast(t("已加入分组")); refreshSidebar(); } });

@@ -67,6 +67,12 @@ def mount_notes(app, config, registry, render, json_body, md_html, background):
                 f = registry.field_by_slug(key)
                 if f is not None:
                     out.append({"kind": "field", "label": f["name_zh"], "title": f["name_en"] or "", "url": f"/field/{key}"})
+            elif kind == "projects" and key.isdigit():
+                pr = registry.one("SELECT name FROM research_projects WHERE id=?", (int(key),)) if registry.one(
+                    "SELECT 1 FROM sqlite_master WHERE name='research_projects'") else None
+                if pr is not None:
+                    out.append({"kind": "project", "label": "◆ " + pr["name"][:40], "title": pr["name"],
+                                "url": f"/project/{key}"})
             elif kind == "questions" and key.isdigit():
                 qn = registry.one("SELECT title FROM evidence_questions WHERE id=?", (int(key),)) if registry.one(
                     "SELECT 1 FROM sqlite_master WHERE name='evidence_questions'") else None

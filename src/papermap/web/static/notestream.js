@@ -297,12 +297,15 @@
     root.querySelector("[data-note-list]").innerHTML = (j.jots || []).map(stream.card).join("");
     root.querySelector("[data-note-empty]").hidden = !!(j.jots || []).length;
   }).catch(() => { loaded = null; });
-  async function open({ paper } = {}) {
+  async function open({ paper, link } = {}) {
     drawer.hidden = false; document.body.classList.add("jot-open");
     stream = stream || window.pmNoteStream(root, opts);
     await load();
     let prefill = "";
-    if (paper) {
+    if (link) {  // e.g. a project page: [[projects/3|name]]
+      const now = stream.composing() || "";
+      if (!now.includes(link.split("|")[0])) prefill = link;
+    } else if (paper) {
       const l = await fetch(`/api/jots/link/${paper}`).then(r => r.json()).catch(() => null);
       const label = l && l.insert ? l.insert.slice(l.insert.indexOf("|") + 1, -2) : "";
       const now = stream.composing() || "";

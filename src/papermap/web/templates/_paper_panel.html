@@ -60,6 +60,14 @@
         </select>
         {% endif %}
       </span>
+      {% if pprojects or all_projects %}<span class="groups">
+        <span class="muted small">{{ _("项目") }}</span>
+        {% for pr in pprojects %}<a class="group-chip" href="/project/{{ pr.id }}">◆ {{ pr.name }}</a>{% endfor %}
+        {% if all_projects %}<select data-add-project title="{{ _("把这篇加入研究项目") }}">
+          <option value="">{{ _("＋ 加入项目…") }}</option>
+          {% for pr in all_projects %}<option value="{{ pr.id }}">{{ pr.name }}</option>{% endfor %}
+        </select>{% endif %}
+      </span>{% endif %}
     </div>
     <div class="purpose-row" data-purposes>
       <span class="muted small" title="{{ _("这篇论文对你有什么用；只用于整理和导出，不影响证据判断") }}">{{ _("用途") }}</span>

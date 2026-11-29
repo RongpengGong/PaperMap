@@ -293,6 +293,10 @@ def valid_scope(registry: Registry, scope: str) -> bool:
         return registry.field_by_slug(scope[2:]) is not None
     if scope.startswith("q:") and scope[2:].isdigit():
         return registry.one("SELECT 1 FROM evidence_questions WHERE id=?", (int(scope[2:]),)) is not None
+    if scope.startswith("p:") and scope[2:].isdigit():
+        from .. import projects
+
+        return projects.get(registry, int(scope[2:])) is not None
     return False
 
 
@@ -314,6 +318,12 @@ def scope_options(registry: Registry, tr=str) -> list[tuple[str, str]]:
     from .. import purposes as _purposes
 
     out = [("", tr("整个文献库")), ("star", "★ " + tr("星标"))]
+    try:
+        from .. import projects
+
+        out += [(f"p:{p['id']}", tr("研究项目") + " · " + p["name"]) for p in projects.all_projects(registry)]
+    except Exception:  # noqa: BLE001
+        pass
     try:
         out += [(f"u:{u['tag']}", "# " + tr(str(u["label"]))) for u in _purposes.counts(registry)]
     except Exception:  # noqa: BLE001 - optional tables

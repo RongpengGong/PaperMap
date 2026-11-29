@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}{{ _("研究项目 - PaperMap") }}{% endblock %}
+{% block content %}
+<div class="projects-page">
+  <div class="tr-head">
+    <h1>{{ _("研究项目") }} <span class="muted small">{{ projects|length }}</span></h1>
+    <span class="grow"></span>
+    <a class="ghost-btn" href="/projects{{ '' if archived else '?archived=1' }}">{{ _("只看进行中的") if archived else _("也显示已归档的") }}</a>
+  </div>
+  <p class="muted small">{{ _("一个项目把你的研究问题、分组、学科和单篇论文汇到一处，看这个课题的判断、缺口、论文和随笔。项目不搬动任何东西：一篇论文可以同时属于几个项目。随笔里写 [[ 可以链接项目；问答和智能体小队都可以只看某个项目的论文。") }}</p>
+
+  <form class="card project-new" id="project_new">
+    <h3>{{ _("新建项目") }}</h3>
+    <input type="text" name="name" maxlength="120" required placeholder="{{ _("项目名称，例如：肝纤维化中的神经-免疫互作") }}" aria-label="{{ _("项目名称") }}">
+    <textarea name="goal" rows="2" maxlength="4000" placeholder="{{ _("目标或假设（可选，以后可以改）") }}" aria-label="{{ _("目标或假设") }}"></textarea>
+    <div class="row"><button type="submit">{{ _("新建") }}</button><span class="err-text small" data-err></span></div>
+  </form>
+
+  <div class="project-grid">
+  {% for p in projects %}
+    <a class="card project-tile {{ 'archived' if p.status == 'archived' }}" href="/project/{{ p.id }}">
+      <strong>{{ p.name }}</strong>
+      {% if p.goal %}<span class="muted small project-goal">{{ p.goal[:160] }}{{ '…' if p.goal|length > 160 }}</span>{% endif %}
+      <span class="small">{{ _("{n} 个研究问题", n=p.questions) }} · {{ _("{n} 篇论文", n=p.papers) }}{% if p.status == 'archived' %} · {{ _("已归档") }}{% endif %}</span>
+    </a>
+  {% else %}
+    <p class="muted">{{ _("还没有项目。在上面写一个名称就能新建。") }}</p>
+  {% endfor %}
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}<script>
+(function () {
+  const form = document.getElementById("project_new"), err = form.querySelector("[data-err]");
+  form.addEventListener("submit", async e => {
+    e.preventDefault();
+    const body = { csrf: document.body.dataset.csrf, name: form.name.value, goal: form.goal.value };
+    const r = await fetch("/api/projects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+      .then(x => x.json()).catch(() => ({ ok: false }));
+    if (!r.ok) { err.textContent = r.message || t("没有成功，请再试一次"); return; }
+    location.href = r.url;
+  });
+})();
+</script>{% endblock %}

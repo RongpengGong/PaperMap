@@ -11,6 +11,7 @@
       <div class="row">
         <select id="qa_scope" style="width:auto">
           <option value="">{{ _("整个文献库") }}</option>
+          {% if projects %}<optgroup label="{{ _("研究项目") }}">{% for p in projects %}<option value="p:{{ p.id }}" {{ 'selected' if want_scope == 'p:' ~ p.id }}>{{ p.name }}</option>{% endfor %}</optgroup>{% endif %}
           {% if groups %}<optgroup label="{{ _("分组") }}">{% for g in groups %}<option value="c:{{ g.id }}">{{ '　' * g.depth }}{{ g.name }}</option>{% endfor %}</optgroup>{% endif %}
           {% if fields %}<optgroup label="{{ _("学科") }}">{% for f in fields %}<option value="f:{{ f.slug }}">{{ fname(f) }}</option>{% endfor %}</optgroup>{% endif %}
         </select>

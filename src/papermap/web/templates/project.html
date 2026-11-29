@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+{% block title %}{{ p.name }} - PaperMap{% endblock %}
+{% block content %}
+<div class="project-page" id="project" data-id="{{ p.id }}" data-link="{{ ov.link_text }}">
+  <div class="tr-head">
+    <h1 data-project-name>{{ p.name }}</h1>
+    {% if p.status == 'archived' %}<span class="badge soft">{{ _("已归档") }}</span>{% endif %}
+    <span class="grow"></span>
+    <button type="button" class="ghost-btn" data-jot>✎ {{ _("记一条随笔") }}</button>
+    <a class="ghost-btn" href="/qa?scope=p:{{ p.id }}">{{ _("在这个项目里提问") }}</a>
+    <details class="project-more"><summary class="ghost-btn">⋯</summary>
+      <div class="menu-pop">
+        <button type="button" data-rename>{{ _("改名") }}</button>
+        <button type="button" data-status="{{ 'active' if p.status == 'archived' else 'archived' }}">{{ _("恢复为进行中") if p.status == 'archived' else _("归档") }}</button>
+        <button type="button" class="danger" data-delete>{{ _("删除项目") }}</button>
+      </div></details>
+  </div>
+  <p class="muted small"><a href="/projects">← {{ _("全部项目") }}</a> · {{ _("{n} 个研究问题", n=ov.questions|length) }} · {{ _("{n} 篇论文", n=ov.papers|length) }} · {{ _("{n} 条随笔", n=ov.jots|length) }}</p>
+
+  <section class="card project-goal-box">
+    <h3>{{ _("目标或假设") }} <button type="button" class="note-act" data-edit-goal>{{ _("编辑") }}</button></h3>
+    <div class="md" data-goal-view>{% if p.goal %}{{ goal_html|safe }}{% else %}<p class="muted">{{ _("还没写。写下这个课题想回答什么、目前的假设是什么。") }}</p>{% endif %}</div>
+    <div data-goal-edit hidden><textarea rows="5" maxlength="4000">{{ p.goal|keep }}</textarea>
+      <div class="row"><button type="button" data-goal-save>{{ _("保存") }}</button><button type="button" class="secondary" data-goal-cancel>{{ _("取消") }}</button></div></div>
+  </section>
+
+  <section class="card">
+    <h3>{{ _("研究问题") }}</h3>
+    {% for q in ov.questions %}<div class="project-q">
+      <div class="row"><a href="/evidence?question={{ q.id }}"><strong>{{ q.title }}</strong></a><span class="grow"></span>
+        <span class="muted small">{{ _("支持") }} {{ q.supports }} · {{ _("相反") }} {{ q.opposes }}{% if q.pending %} · {{ _("待核对") }} {{ q.pending }}{% endif %}</span>
+        <button type="button" class="note-act danger" data-unlink="question" data-ref="{{ q.id }}" title="{{ _("从项目里移除（问题本身保留）") }}">×</button></div>
+      {% if q.judgment %}<p class="small project-judgment">{{ _("当前判断：") }}{{ q.judgment[:400] }}</p>{% else %}<p class="muted small">{{ _("还没有当前判断。") }}</p>{% endif %}
+      {% if q.gaps %}<ul class="small project-gaps">{% for g in q.gaps[:4] %}<li>{{ _("缺口：") }}<a href="/evidence?question={{ q.id }}#gaps">{{ g.text }}</a></li>{% endfor %}</ul>{% endif %}
+    </div>{% else %}<p class="muted small">{{ _("还没有挂研究问题。研究问题下的摘录、判断和缺口会出现在这里，摘录所在的论文也算进项目。") }}</p>{% endfor %}
+    <div class="row project-add">
+      {% if all_questions %}<select data-add="question" aria-label="{{ _("挂上研究问题") }}"><option value="">{{ _("＋ 挂上研究问题…") }}</option>{% for q in all_questions %}<option value="{{ q.id }}">{{ q.title[:80] }}</option>{% endfor %}</select>{% endif %}
+      <input type="text" data-new-question maxlength="300" placeholder="{{ _("或者写一个新的研究问题，回车创建并挂上") }}" aria-label="{{ _("新的研究问题") }}">
+    </div>
+  </section>
+
+  <section class="card">
+    <h3>{{ _("论文范围") }} <span class="muted small">{{ _("分组、学科里的论文，加上单独加入的论文和研究问题下有摘录的论文") }}</span></h3>
+    <div class="row project-chips">
+      {% for g in ov.groups %}<span class="group-chip">{{ _("分组") }} · {{ g.name }}<button type="button" data-unlink="collection" data-ref="{{ g.id }}" title="{{ _("移除") }}">×</button></span>{% endfor %}
+      {% for f in ov.fields %}<span class="group-chip">{{ _("学科") }} · {{ fname(f) }}<button type="button" data-unlink="field" data-ref="{{ f.slug }}" title="{{ _("移除") }}">×</button></span>{% endfor %}
+      {% for pp in ov.own_papers %}<span class="group-chip"><a href="/?id={{ pp.id }}" title="{{ pp.title }}">{{ pp.first_author or '?' }} {{ pp.year or '' }}</a><button type="button" data-unlink="paper" data-ref="{{ pp.id }}" title="{{ _("移除") }}">×</button></span>{% endfor %}
+    </div>
+    <div class="row project-add">
+      {% if all_groups %}<select data-add="collection" aria-label="{{ _("加入分组") }}"><option value="">{{ _("＋ 分组…") }}</option>{% for g in all_groups %}<option value="{{ g.id }}">{{ '　' * g.depth }}{{ g.name }}</option>{% endfor %}</select>{% endif %}
+      {% if all_fields %}<select data-add="field" aria-label="{{ _("加入学科") }}"><option value="">{{ _("＋ 学科…") }}</option>{% for f in all_fields %}<option value="{{ f.slug }}">{{ fname(f) }}</option>{% endfor %}</select>{% endif %}
+      <span class="project-paper-search"><input type="search" data-paper-q placeholder="{{ _("＋ 搜索论文加入") }}" aria-label="{{ _("搜索论文加入") }}"><span class="link-pop" data-paper-pop hidden></span></span>
+    </div>
+    {% if ov.papers %}<ol class="project-papers">{% for pp in ov.papers[:60] %}<li><a href="/?id={{ pp.id }}">{{ pp.title }}</a> <span class="muted small">{{ pp.first_author or '' }} {{ pp.year or '' }}{% if pp.journal %} · {{ pp.journal }}{% endif %}{% if pp.starred %} · ★{% endif %}{% if pp.read_status == 'read' %} · {{ _("已读") }}{% endif %}</span></li>{% endfor %}</ol>
+    {% if ov.papers|length > 60 %}<p class="muted small">{{ _("还有") }} {{ ov.papers|length - 60 }} {{ _("篇…") }}</p>{% endif %}
+    {% else %}<p class="muted small">{{ _("还没有论文。加入分组、学科或单篇论文，或者挂上有摘录的研究问题。") }}</p>{% endif %}
+  </section>
+
+  {% if ov.recent %}<section class="card">
+    <h3>{{ _("最近的摘录") }}</h3>
+    <ul class="small project-recent">{% for e in ov.recent %}<li><a href="{{ e.url }}">{{ (e.quote or e.region_label or '')[:160] }}</a> <span class="muted">{{ e.first_author or '?' }} {{ e.year or '' }} p.{{ e.page + 1 }} · {{ e.question }} · {{ _("支持") if e.stance == 'supports' else (_("相反") if e.stance == 'opposes' else _("待核对")) }}</span></li>{% endfor %}</ul>
+  </section>{% endif %}
+
+  <section class="card">
+    <h3>{{ _("随笔") }} <span class="muted small">{{ _("链接到这个项目或它的研究问题的随笔") }}</span></h3>
+    {% if ov.jots %}<ul class="project-jots">{% for j in ov.jots[:30] %}<li><a href="{{ j.url }}">{{ j.title or _("随笔") }}</a> <span class="muted small">{{ j.when }}</span></li>{% endfor %}</ul>
+    {% else %}<p class="muted small">{{ _("还没有。点上面的「记一条随笔」，会自动带上这个项目的链接。") }}</p>{% endif %}
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}<script>
+(function () {
+  const root = document.getElementById("project"), id = root.dataset.id, csrf = document.body.dataset.csrf;
+  const say = m => window.pmToast ? window.pmToast(m) : alert(m);
+  const post = (u, b) => fetch(u, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ csrf, ...b }) })
+    .then(r => r.json()).catch(() => ({ ok: false }));
+  const done = r => { if (r.ok) location.reload(); else say(r.message || t("没有成功，请再试一次")); };
+  const link = (kind, ref, on = true) => post(`/api/projects/${id}/link`, { kind, ref, on }).then(done);
+
+  root.querySelector("[data-jot]").addEventListener("click", () => window.pmJot && window.pmJot({ link: root.dataset.link }));
+  root.querySelectorAll("[data-add]").forEach(sel => sel.addEventListener("change", () => { if (sel.value) link(sel.dataset.add, sel.value); }));
+  root.addEventListener("click", e => {
+    const b = e.target.closest("[data-unlink]"); if (b) link(b.dataset.unlink, b.dataset.ref, false);
+  });
+  const nq = root.querySelector("[data-new-question]");
+  nq.addEventListener("keydown", async e => {
+    if (e.key !== "Enter" || !nq.value.trim()) return;
+    e.preventDefault();
+    post(`/api/projects/${id}/question`, { title: nq.value }).then(done);
+  });
+  // goal
+  const view = root.querySelector("[data-goal-view]"), edit = root.querySelector("[data-goal-edit]");
+  root.querySelector("[data-edit-goal]").addEventListener("click", () => { view.hidden = true; edit.hidden = false; edit.querySelector("textarea").focus(); });
+  root.querySelector("[data-goal-cancel]").addEventListener("click", () => { view.hidden = false; edit.hidden = true; });
+  root.querySelector("[data-goal-save]").addEventListener("click", () => post(`/api/projects/${id}`, { goal: edit.querySelector("textarea").value }).then(done));
+  // name, status, delete
+  root.querySelector("[data-rename]").addEventListener("click", async () => {
+    const name = await window.pmDialog(t("项目名称"), { input: true, value: root.querySelector("[data-project-name]").textContent });
+    if (name && name.trim()) post(`/api/projects/${id}`, { name }).then(done);
+  });
+  root.querySelector("[data-status]").addEventListener("click", e => post(`/api/projects/${id}`, { status: e.currentTarget.dataset.status }).then(done));
+  root.querySelector("[data-delete]").addEventListener("click", async () => {
+    const msg = t("删除这个项目？") + "\n\n" + t("只删除项目本身；研究问题、论文、随笔都保留。");
+    const ok = window.pmDialog ? await window.pmDialog(msg, { okText: t("删除"), danger: true }) : confirm(msg);
+    if (!ok) return;
+    const r = await post(`/api/projects/${id}/delete`, {});
+    if (r.ok) location.href = "/projects"; else say(t("没有成功，请再试一次"));
+  });
+  // add one paper by searching
+  const q = root.querySelector("[data-paper-q]"), pop = root.querySelector("[data-paper-pop]");
+  let timer = 0;
+  q.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      if (!q.value.trim()) { pop.hidden = true; return; }
+      const j = await fetch("/api/projects/paper-search?q=" + encodeURIComponent(q.value)).then(r => r.json()).catch(() => ({ papers: [] }));
+      pop.innerHTML = (j.papers || []).map(p => `<div class="lp-item" data-pid="${p.id}"></div>`).join("") || `<div class="lp-empty">${t("没有匹配的论文")}</div>`;
+      pop.querySelectorAll("[data-pid]").forEach((d, i) => { d.textContent = j.papers[i].label; });
+      pop.hidden = false;
+    }, 200);
+  });
+  pop.addEventListener("mousedown", e => { const d = e.target.closest("[data-pid]"); if (d) { e.preventDefault(); link("paper", d.dataset.pid); } });
+  q.addEventListener("blur", () => setTimeout(() => { pop.hidden = true; }, 150));
+})();
+</script>{% endblock %}

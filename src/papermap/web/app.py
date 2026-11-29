@@ -294,6 +294,16 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
 
         return {**c, "html": md_html(c["body"]), "when": notecards.when(c["created"])}
 
+    def _paper_projects(paper_id: int) -> dict:
+        from .. import projects as _projects
+
+        everyone = _projects.all_projects(registry)
+        if not everyone:
+            return {"pprojects": [], "all_projects": []}
+        mine = [p for p in everyone if paper_id in _projects.paper_ids(registry, p["id"])]
+        ids = {p["id"] for p in mine}
+        return {"pprojects": mine, "all_projects": [p for p in everyone if p["id"] not in ids]}
+
     def paper_panel_ctx(paper_id: int) -> dict | None:
         row = registry.get_paper(paper_id)
         if row is None:
@@ -394,6 +404,7 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
                 "pcollections": [{"id": r["id"], "path": registry.collection_path(r["id"])}
                                  for r in registry.paper_collections(paper_id)],
                 "all_collections": _flat_tree(registry.collection_tree()),
+                **_paper_projects(paper_id),
                 "dois": registry.paper_dois(paper_id),
                 "events": registry.query("SELECT * FROM events WHERE paper_id=? ORDER BY id DESC LIMIT 20", (paper_id,))}
 
@@ -1147,7 +1158,8 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
         return _clean_markdown_html(re.sub(r"\[(S\d+)\]", link, html))
 
     @app.get("/qa", response_class=HTMLResponse)
-    def qa_page(request: Request, id: int | None = None):
+    def qa_page(request: Request, id: int | None = None, scope: str = ""):
+        from .. import projects as _projects
         from .. import qa as qamod
 
         qamod.ensure_schema(registry)
@@ -1161,7 +1173,8 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
         pipeline.taxonomy()
         return render(request, "qa.html", history=history, current=current,
                       groups=_flat_tree(registry.collection_tree()),
-                      fields=[f for f in registry.active_fields() if registry.field_paper_rows(f["id"])])
+                      fields=[f for f in registry.active_fields() if registry.field_paper_rows(f["id"])],
+                      projects=_projects.all_projects(registry), want_scope=scope)
 
     @app.post("/api/qa/delete")
     async def api_qa_delete(request: Request):
@@ -2790,6 +2803,9 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
     from .writing_routes import mount_writing
 
     mount_notes(app, config, registry, render, json_body, md_html, background)
+    from .projects_routes import mount_projects
+
+    mount_projects(app, config, registry, render, json_body, md_html)
 
     mount_writing(app, config, registry, pipeline, render, json_body, md_html, _gettext, _check_csrf, csrf_token, _flat_tree)
     from .digest_routes import mount_digest
@@ -2939,6 +2955,8 @@ def _wikilinks(text: str, registry: Registry) -> str:
             return f"[{label}](/field/{target.split('/', 1)[1]})"
         if target.startswith("concepts/"):
             return f"[{label}](/concept/{target.split('/', 1)[1]})"
+        if target.startswith("projects/") and target.split("/", 1)[1].isdigit():
+            return f"[{label}](/project/{target.split('/', 1)[1]})"
         if target.startswith("questions/") and target.split("/", 1)[1].isdigit():
             return f"[{label}](/evidence?question={target.split('/', 1)[1]})"
         if target.startswith("handbooks/"):

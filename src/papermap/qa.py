@@ -57,7 +57,11 @@ def keywords(llm: LLMClient, question: str) -> list[str]:
 
 def scope_paper_ids(registry: Registry, scope: str) -> list[int] | None:
     """'' = whole library; 'c:<id>' a group (with subgroups); 'f:<slug>' a field;
-    'star' starred papers; 'u:<tag>' a purpose tag."""
+    'star' starred papers; 'u:<tag>' a purpose tag; 'p:<id>' a research project."""
+    if scope.startswith("p:") and scope[2:].isdigit():
+        from . import projects
+
+        return projects.paper_ids(registry, int(scope[2:])) or [-1]
     if scope == "star":
         return [r["id"] for r in registry.query("SELECT id FROM papers WHERE starred=1")] or [-1]
     if scope.startswith("u:"):
