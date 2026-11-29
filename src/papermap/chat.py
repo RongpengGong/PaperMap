@@ -254,6 +254,43 @@ def set_squad_result(store: Path, run_id: int, text: str) -> None:
             save(store, data)
 
 
+# Turns the reader stopped while the model was still answering: the answer is dropped when it arrives.
+_STOPPED: dict[str, set[str]] = {}
+_TURN = re.compile(r"[\w-]{6,64}")
+
+
+def stop(store: Path, turn: str) -> str:
+    """Stop a turn: "removed" if its answer was already saved (the exchange is taken out again),
+    "stopped" if it is still waiting (its answer will not be saved)."""
+    if not _TURN.fullmatch(turn or ""):
+        raise ValueError("无效的请求")
+    with _LOCK:
+        data = load(store)
+        at = next((i for i, m in enumerate(data["messages"]) if m.get("role") == "user" and m.get("turn") == turn), None)
+        if at is not None:
+            data["messages"] = data["messages"][:at] + [m for m in data["messages"][at + 2:]]
+            save(store, data)
+            return "removed"
+        _STOPPED.setdefault(str(store), set()).add(turn)
+        return "stopped"
+
+
+def retract(store: Path, at: str, turn: str = "") -> dict:
+    """Edit a question already sent: it and everything after it leave the conversation, and its text
+    comes back to the input. Returns the question and how many messages went."""
+    with _LOCK:
+        data = load(store)
+        idx = next((i for i, m in enumerate(data["messages"]) if m.get("role") == "user"
+                    and ((turn and m.get("turn") == turn) or (not turn and at and m.get("at") == at))), None)
+        if idx is None:
+            raise ValueError("这条消息已经不在对话里了")
+        msg = data["messages"][idx]
+        removed = len(data["messages"]) - idx
+        data["messages"] = data["messages"][:idx]
+        save(store, data)
+    return {"text": msg.get("content") or "", "quote": msg.get("quote") or "", "page": msg.get("page"), "removed": removed}
+
+
 def clear(store: Path) -> None:
     """New chat: same as ending without a summary; the old conversation stays in the archive."""
     archive(store)
@@ -332,8 +369,10 @@ def _now() -> str:
 # ------------------------------------------------------------------ actions
 def converse(config: Config, llm: LLMClient, store: Path, system: str, text: str, key: str = "main",
              quote: str = "", page: int | None = None, paper_id: int | None = None, effort: str = "",
-             *, attachment: tuple[dict, bytes] | None = None) -> dict:
-    """One turn: earlier turns from ``store`` go with the new message; both are saved after the answer."""
+             *, attachment: tuple[dict, bytes] | None = None, turn: str = "") -> dict:
+    """One turn: earlier turns from ``store`` go with the new message; both are saved after the answer.
+
+    ``turn`` names the turn so the reader can stop it; a stopped turn's answer is not saved."""
     text = (text or "").strip()[:MAX_MESSAGE_CHARS]
     quote = (quote or "").strip()[:MAX_QUOTE_CHARS]
     if not text and quote:
@@ -348,6 +387,9 @@ def converse(config: Config, llm: LLMClient, store: Path, system: str, text: str
                 "content": _user_content(m) if m["role"] == "user" else m["content"]}
                for m in data["messages"][-MAX_HISTORY:] if m["role"] != "squad" or m.get("content")]
     msg = {"role": "user", "content": text, "at": _now()}
+    turn = turn if _TURN.fullmatch(turn or "") else ""
+    if turn:
+        msg["turn"] = turn
     if quote:
         msg["quote"] = quote
         if page:
@@ -376,6 +418,10 @@ def converse(config: Config, llm: LLMClient, store: Path, system: str, text: str
     reply = {"role": "assistant", "content": res.raw.strip(), "at": _now(),
              "model": res.model + (f" · {effort}" if effort else "")}
     with _LOCK:
+        stopped = _STOPPED.get(str(store), set())
+        if turn and turn in stopped:  # the reader stopped this turn while the model was answering
+            stopped.discard(turn)
+            return {"user": msg, "reply": reply, "stopped": True}
         data = load(store)
         data["messages"] += [msg, reply]
         data["model"] = key
@@ -386,7 +432,7 @@ def converse(config: Config, llm: LLMClient, store: Path, system: str, text: str
 
 def send(config: Config, registry: Registry, llm: LLMClient, paper_id: int, card: Path, pdf: Path | None,
          notes: str, card_text: str, text: str, key: str = "main", quote: str = "", page: int | None = None,
-         effort: str = "", *, figure_id: int | None = None, figure_revision: str | None = None) -> dict:
+         effort: str = "", *, figure_id: int | None = None, figure_revision: str | None = None, turn: str = "") -> dict:
     attachment = None
     if figure_id is not None or figure_revision is not None:
         if (type(figure_id) is not int or not 0 < figure_id < 2**63
@@ -400,7 +446,7 @@ def send(config: Config, registry: Registry, llm: LLMClient, paper_id: int, card
         raise ValueError(figures.STALE_FIGURE)
     system = _system(config, row, card_text, notes, paper, with_figure=attachment is not None)
     return converse(config, llm, chat_path(card), system, text, key, quote, page, paper_id, effort,
-                    attachment=attachment)
+                    attachment=attachment, turn=turn)
 
 
 def library_overview(registry: Registry, limit_chars: int = 30000) -> str:

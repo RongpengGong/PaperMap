@@ -1,6 +1,8 @@
 """Per-paper AI discussion next to the PDF: chat, end-of-discussion summary, write to notes."""
 from __future__ import annotations
 
+from functools import partial
+
 from fastapi import HTTPException, Request
 from starlette.concurrency import run_in_threadpool
 
@@ -25,7 +27,7 @@ def mount_chat(app, config, registry, pipeline, md_html, json_body, pdf_file, ba
         return row, card
 
     def render(m: dict) -> dict:
-        out = {k: m.get(k) for k in ("role", "content", "model", "at", "quote", "page", "run_id", "squad_to")}
+        out = {k: m.get(k) for k in ("role", "content", "model", "at", "quote", "page", "run_id", "squad_to", "turn")}
         if m.get("figure"):
             out["figure"] = m["figure"]
         out["html"] = chat.page_links(md_html(m["content"])) if m["role"] == "assistant" else ""
@@ -66,10 +68,39 @@ def mount_chat(app, config, registry, pipeline, md_html, json_body, pdf_file, ba
                 chat.send, config, registry, pipeline.llm, paper_id, card, pdf_file(row), notes, card_text,
                 str(body.get("text", "")), str(body.get("model") or "main"), str(body.get("quote") or ""),
                 int(page) if str(page or "").isdigit() else None, str(body.get("effort") or ""),
-                figure_id=body.get("figure_id"), figure_revision=body.get("figure_revision"))
+                figure_id=body.get("figure_id"), figure_revision=body.get("figure_revision"),
+                turn=str(body.get("turn") or ""))
         except Exception as exc:  # noqa: BLE001 - shown in the chat, never crashes the app
             return error(exc)
+        if r.get("stopped"):
+            return {"ok": False, "stopped": True}
         return {"ok": True, "user": render(r["user"]), "reply": render(r["reply"])}
+
+    def stop_turn(store, body: dict) -> dict:
+        try:
+            return {"ok": True, "state": chat.stop(store, str(body.get("turn") or ""))}
+        except ValueError as exc:
+            return {"ok": False, "message": tr(str(exc))}
+
+    def retract_turn(store, body: dict) -> dict:
+        try:
+            return {"ok": True, **chat.retract(store, str(body.get("at") or ""), str(body.get("turn") or ""))}
+        except ValueError as exc:
+            return {"ok": False, "message": tr(str(exc))}
+
+    @app.post("/api/paper/{paper_id}/chat/stop")
+    async def chat_stop(paper_id: int, request: Request):
+        """The reader stopped a question that is still being answered (or just was)."""
+        body = await json_body(request)
+        _, card = paper(paper_id)
+        return stop_turn(chat.chat_path(card), body)
+
+    @app.post("/api/paper/{paper_id}/chat/retract")
+    async def chat_retract(paper_id: int, request: Request):
+        """Edit a sent question: it and what follows leave the conversation; the text goes back to the input."""
+        body = await json_body(request)
+        _, card = paper(paper_id)
+        return retract_turn(chat.chat_path(card), body)
 
     @app.post("/api/paper/{paper_id}/chat/summary")
     async def chat_summary(paper_id: int, request: Request):
@@ -124,12 +155,25 @@ def mount_chat(app, config, registry, pipeline, md_html, json_body, pdf_file, ba
         key = page_key(body.get("key"))
         system = chat.page_system(config, registry, str(body.get("title") or "")[:200], key, str(body.get("page_text") or ""))
         try:
-            r = await run_in_threadpool(chat.converse, config, pipeline.llm, chat.page_store(config.data_dir, key),
+            r = await run_in_threadpool(partial(chat.converse, turn=str(body.get("turn") or "")), config, pipeline.llm,
+                                        chat.page_store(config.data_dir, key),
                                         system, str(body.get("text", "")), str(body.get("model") or "main"),
                                         str(body.get("quote") or ""), None, None, str(body.get("effort") or ""))
         except Exception as exc:  # noqa: BLE001
             return error(exc)
+        if r.get("stopped"):
+            return {"ok": False, "stopped": True}
         return {"ok": True, "user": render(r["user"]), "reply": render(r["reply"])}
+
+    @app.post("/api/page-chat/stop")
+    async def page_chat_stop(request: Request):
+        body = await json_body(request)
+        return stop_turn(chat.page_store(config.data_dir, page_key(body.get("key"))), body)
+
+    @app.post("/api/page-chat/retract")
+    async def page_chat_retract(request: Request):
+        body = await json_body(request)
+        return retract_turn(chat.page_store(config.data_dir, page_key(body.get("key"))), body)
 
     @app.post("/api/page-chat/summary")
     async def page_chat_summary(request: Request):

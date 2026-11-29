@@ -220,3 +220,32 @@ def test_model_picker_follows_interface_language(config, registry, pdfs):
     assert got["models"][0]["label"] == "Main model · DeepSeek (official) · deepseek-flash"
     r = c.post("/api/page-chat", json={"csrf": _token(c), "key": "/map", "text": "x", "model": "nope|x"}).json()
     assert r["message"] == "This model is not set up in Settings yet"
+
+
+def test_stop_and_edit_a_question(config, registry, pdfs):
+    c, pipe, completions = reader_client(config, registry, pdfs)
+    pid = registry.paper_by_doi(OWN_DOI)["id"]
+    tok = _token(c)
+    store = chat.chat_path(config.knowledge_dir / registry.get_paper(pid)["kb_path"])
+    # stopped while waiting: the answer that arrives later is not saved
+    assert c.post(f"/api/paper/{pid}/chat/stop", json={"csrf": tok, "turn": "turn-aaaaaa"}).json()["state"] == "stopped"
+    r = c.post(f"/api/paper/{pid}/chat", json={"csrf": tok, "text": "打错字的问提", "turn": "turn-aaaaaa"}).json()
+    assert r == {"ok": False, "stopped": True} and chat.load(store)["messages"] == []
+    # stopped just after the answer was saved: the exchange is taken out again
+    assert c.post(f"/api/paper/{pid}/chat", json={"csrf": tok, "text": "第一问", "turn": "turn-bbbbbb"}).json()["ok"]
+    r = c.post(f"/api/paper/{pid}/chat", json={"csrf": tok, "text": "第二问", "turn": "turn-cccccc"}).json()
+    assert r["ok"] and r["user"]["turn"] == "turn-cccccc"
+    assert c.post(f"/api/paper/{pid}/chat/stop", json={"csrf": tok, "turn": "turn-cccccc"}).json()["state"] == "removed"
+    assert [m["content"] for m in chat.load(store)["messages"] if m["role"] == "user"] == ["第一问"]
+    assert c.post(f"/api/paper/{pid}/chat/stop", json={"csrf": tok, "turn": "../x"}).json()["ok"] is False
+    # edit: the question and everything after it leave; its text comes back
+    c.post(f"/api/paper/{pid}/chat", json={"csrf": tok, "text": "第三问", "turn": "turn-dddddd"})
+    first = chat.load(store)["messages"][0]
+    e = c.post(f"/api/paper/{pid}/chat/retract", json={"csrf": tok, "at": first["at"], "turn": first["turn"]}).json()
+    assert e["ok"] and e["text"] == "第一问" and e["removed"] == 4 and chat.load(store)["messages"] == []
+    assert c.post(f"/api/paper/{pid}/chat/retract", json={"csrf": tok, "turn": "turn-zzzzzz"}).json()["ok"] is False
+    # the page drawer works the same way
+    c.post("/api/page-chat", json={"csrf": tok, "key": "/map", "title": "地图", "page_text": "", "text": "问", "turn": "turn-eeeeee"})
+    p = c.post("/api/page-chat/retract", json={"csrf": tok, "key": "/map", "turn": "turn-eeeeee"}).json()
+    assert p["ok"] and p["text"] == "问"
+    assert c.post("/api/page-chat/stop", json={"csrf": tok, "key": "/map", "turn": "turn-ffffff"}).json()["state"] == "stopped"

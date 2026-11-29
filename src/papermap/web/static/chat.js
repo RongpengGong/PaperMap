@@ -60,6 +60,35 @@ window.pmSquadCost = j => {
     }
 
     const busy = on => { box.classList.toggle("chat-busy", on); sendBtn.disabled = on; };
+    // A question waiting for its answer: the send button stops it, the input stays free to type in.
+    let pending = null;
+    const sendLabel = sendBtn.querySelector("span");
+    const setPending = p => {
+      pending = p;
+      box.classList.toggle("chat-pending", !!p);
+      sendBtn.classList.toggle("stop", !!p);
+      if (sendLabel) sendLabel.textContent = p ? t("停止") : t("发送");
+      sendBtn.title = p ? t("停止这次回答，问题回到输入框里，可以改了再发") : t("发送");
+    };
+    const keyOnly = () => (isPage ? { key } : {});
+    const newTurn = () => (window.crypto && crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 10));
+    const putBack = (text, q) => {
+      if (!input.value.trim()) { input.value = text; setQuote(q && q.text ? q : null); }
+      input.focus(); input.setSelectionRange(input.value.length, input.value.length);
+    };
+    const refreshCount = () => {
+      count = log.querySelectorAll(".chat-msg.assistant").length;
+      if (!log.querySelector(".chat-msg")) empty();
+    };
+    function stopPending() {
+      const p = pending; if (!p) return;
+      setPending(null);
+      p.ctl.abort();
+      post(`${base}/stop`, { turn: p.turn, ...keyOnly() });  // drops the answer when it arrives (or takes it out again)
+      p.wait.remove(); p.u.remove();
+      refreshCount();
+      putBack(p.text, p.quote);
+    }
     const scroll = () => { box.scrollTop = box.scrollHeight; };
 
     function bubble(m) {
@@ -73,7 +102,10 @@ window.pmSquadCost = j => {
         return el;
       }
       if (m.role === "user") {
-        el.innerHTML = figureTag(m.figure) + (m.squad_to ? `<div class="chat-squad-tag small">${esc(t("交给小队"))}</div>` : "") + (m.quote ?`<blockquote class="chat-q">${m.page ? `<a href="#" class="chat-page" data-page="${+m.page}">p.${+m.page}</a> ` : ""}${esc(m.quote)}</blockquote>` : "")
+        if (m.at) el.dataset.at = m.at;
+        if (m.turn) el.dataset.turn = m.turn;
+        el.innerHTML = (m.squad_to ? "" : `<button type="button" class="chat-edit" data-chat-edit title="${esc(t("修改这条问题再发：它和之后的对话会撤回"))}">${esc(t("编辑"))}</button>`)
+          + figureTag(m.figure) + (m.squad_to ? `<div class="chat-squad-tag small">${esc(t("交给小队"))}</div>` : "") + (m.quote ?`<blockquote class="chat-q">${m.page ? `<a href="#" class="chat-page" data-page="${+m.page}">p.${+m.page}</a> ` : ""}${esc(m.quote)}</blockquote>` : "")
           + `<div>${esc(m.content).replace(/\n/g, "<br>")}</div>`;
       } else if (m.role === "assistant") {
         el.innerHTML = `<div class="md">${m.html}</div><div class="chat-meta muted small">${esc(m.model || "")}</div>`;
@@ -120,18 +152,24 @@ window.pmSquadCost = j => {
       const attachment = figure, text = input.value.trim();
       if (!text && !quote && !attachment) return;
       if (!loaded && !(await load())) return;
-      if (attachment !== figure || text !== input.value.trim() || box.classList.contains("chat-busy")) return;
+      if (attachment !== figure || text !== input.value.trim() || box.classList.contains("chat-busy") || pending) return;
       if (squadOn()) { squadAsk(text); return; }
       if (!count && log.querySelector(".chat-empty")) log.innerHTML = "";
       const question = text || (attachment ? t("请解释这张图。") : t("请解释这段。"));
       const u = bubble({ role: "user", content: question, figure: attachment, quote: quote && quote.text, page: quote && quote.page });
       const wait = document.createElement("div"); wait.className = "chat-msg assistant pending"; wait.innerHTML = `<span class="chat-dots"><i></i><i></i><i></i></span>`;
       log.appendChild(wait); scroll();
-      const body = { text: attachment ? question : text, model: sel.value, quote: quote ? quote.text : "", page: quote ? quote.page : null, effort: effort(), ...extra() };
+      const turn = newTurn();
+      const body = { text: attachment ? question : text, model: sel.value, quote: quote ? quote.text : "", page: quote ? quote.page : null, effort: effort(), turn, ...extra() };
       if (attachment) { body.figure_id = attachment.id; body.figure_revision = attachment.revision; }
-      input.value = ""; setQuote(null); busy(true);
-      const j = await post(base, body);
-      busy(false); wait.remove();
+      const me = { turn, ctl: new AbortController(), u, wait, text, quote: body.quote ? { text: body.quote, page: body.page } : null };
+      input.value = ""; setQuote(null); setPending(me);
+      const j = await fetch(base, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ csrf, ...body }),
+                                    signal: me.ctl.signal })
+        .then(r => r.json()).catch(e => (e && e.name === "AbortError" ? { ok: false, stopped: true } : { ok: false, message: t("网络错误") }));
+      if (pending !== me) return;  // stopped by the reader: the text is already back in the input
+      setPending(null); wait.remove();
+      if (j.stopped) return;
       if (!j.ok) {
         u.remove();
         const savedQuote = body.quote ? { text: body.quote, page: body.page } : null;
@@ -139,6 +177,7 @@ window.pmSquadCost = j => {
         else if (!drafts.get(draftKey(attachment))?.text) drafts.set(draftKey(attachment), { text, quote: savedQuote });
         bubble({ role: "error", content: j.message || t("发送失败") }); scroll(); return;
       }
+      if (j.user) { if (j.user.at) u.dataset.at = j.user.at; if (j.user.turn) u.dataset.turn = j.user.turn; }
       const r = bubble(j.reply);
       if (squadBtn && !squadBtn.hidden && (BIG.test(text) || (!isPage && DEEP.test(text)))) {
         const tip = document.createElement("div");
@@ -219,7 +258,26 @@ window.pmSquadCost = j => {
       el.innerHTML = html + "</div>";
       if (active) setTimeout(() => watchSquad(el), 2500);
     }
-    sendBtn.addEventListener("click", send);
+    sendBtn.addEventListener("click", () => (pending ? stopPending() : send()));
+    // edit a question already sent: it (and what follows) is taken back, its text returns to the input
+    log.addEventListener("click", async e => {
+      const b = e.target.closest("[data-chat-edit]"); if (!b) return;
+      const el = b.closest(".chat-msg.user"); if (!el || box.classList.contains("chat-busy")) return;
+      if (pending && pending.u === el) { stopPending(); return; }
+      if (pending) return;
+      const after = []; for (let n = el.nextElementSibling; n; n = n.nextElementSibling) if (n.classList.contains("chat-msg")) after.push(n);
+      if (after.length > 1) {
+        const msg = t("修改这条问题？") + "\n\n" + t("它之后的 {n} 条消息也会撤回。").replace("{n}", after.length);
+        if (!(window.pmDialog ? await window.pmDialog(msg, { okText: t("撤回并编辑") }) : confirm(msg))) return;
+      }
+      const j = await post(`${base}/retract`, { at: el.dataset.at || "", turn: el.dataset.turn || "", ...keyOnly() });
+      if (!j.ok) { say(j.message || t("没有成功，请再试一次")); return; }
+      after.forEach(n => n.remove()); el.remove();
+      // anything else in the log after it (hints, errors) goes too
+      refreshCount();
+      input.value = "";
+      putBack(j.text, j.quote ? { text: j.quote, page: j.page } : null);
+    });
     // Enter to send (Shift+Enter = new line) or ⌘/Ctrl+Enter to send; never while an input method is composing
     const enterSel = box.querySelector("[data-chat-enter]");
     const enterMode = () => { try { return localStorage.getItem("pm_chat_enter") || "enter"; } catch (e) { return "enter"; } };
@@ -269,7 +327,11 @@ window.pmSquadCost = j => {
     input.addEventListener("keydown", e => {
       if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return;
       const cmd = e.metaKey || e.ctrlKey;
-      if (enterMode() === "cmd" ? cmd : (!e.shiftKey && !e.altKey && !cmd) || cmd) { e.preventDefault(); send(); }
+      if (enterMode() === "cmd" ? cmd : (!e.shiftKey && !e.altKey && !cmd) || cmd) {
+        e.preventDefault();
+        if (pending) { say(t("上一个问题还在回答；可以先点「停止」再发，也可以接着写，等它答完再发")); return; }
+        send();
+      }
     });
 
     function setQuote(q) {

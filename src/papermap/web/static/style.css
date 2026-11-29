@@ -1438,3 +1438,10 @@ body.remote-touch .md, body.remote-touch .card-view { font-size:15px; }
 .project-more .menu-pop { position:absolute; right:0; top:100%; z-index:20; display:flex; flex-direction:column; gap:4px; padding:6px; background:var(--card); border:1px solid var(--line); border-radius:9px; min-width:150px; }
 .project-more .menu-pop button { margin:0; text-align:left; }
 .project-add select { width:auto; max-width:320px; }
+.chat-msg.user { position:relative; }
+.chat-edit { position:absolute; top:-9px; right:6px; display:none; margin:0; padding:1px 8px; border:1px solid var(--line); border-radius:999px; background:var(--card); color:var(--muted); font-size:11px; font-weight:500; cursor:pointer; }
+.chat-msg.user:hover .chat-edit, .chat-edit:focus-visible { display:inline-block; }
+.chat-edit:hover { color:var(--fg); }
+.chat-pending .chat-msg.user:last-of-type .chat-edit { display:none; }
+.chat-send.stop { background:var(--fg); color:var(--card); }
+.chat-send.stop svg { display:none; }
