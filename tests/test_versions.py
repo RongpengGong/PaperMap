@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from papermap import evidence, versions
 from papermap.web.app import create_app
 
-from .conftest import BODY, OWN_DOI, OWN_TITLE, FakeMetadata, make_pdf
+from .conftest import BODY, OWN_DOI, OWN_TITLE, REF_DOIS, FakeMetadata, make_pdf
 from .test_pipeline import make_pipeline
 from .test_web import _token
 
@@ -86,3 +86,64 @@ def test_preprint_then_published_keeps_excerpts_and_flags_changes(config, regist
     for x in versions.checks(registry, pid, open_only=True):
         assert c.post(f"/api/version-checks/{x['id']}", json={"csrf": tok}).json()["ok"]
     assert versions.open_count(registry) == 0 and "处要核对" not in c.get(f"/paper/{pid}/panel").text
+
+
+def test_published_pdf_matched_by_openalex_becomes_the_shown_version(config, registry, pdfs):
+    """OpenAlex often gives a preprint and its journal version one work ID; the published PDF must still
+    become a version (shown by default), not just an extra file of the preprint."""
+    meta = FakeMetadata()
+    meta.works[PRE] = {"doi": PRE, "title": OWN_TITLE, "authors": [], "year": 2026, "journal": "bioRxiv",
+                       "type": "posted-content", "relations": {}, "openalex_id": "W77", "abstract": ""}
+    meta.works[OWN_DOI] = {**meta.works[OWN_DOI], "openalex_id": "W77", "relations": {}}
+    pipe, comp = make_pipeline(config, registry, meta=meta)
+    inbox = pdfs["paper"].parent
+    pre_pdf = make_pdf(inbox / "preprint.pdf", [f"#{OWN_TITLE}\ndoi: https://doi.org/{PRE}\n{BODY}", f"Results\n{KEEP}"])
+    assert pipe.handle_path(pre_pdf) == "processed"
+    pid = registry.paper_by_doi(PRE)["id"]
+    pub_pdf = make_pdf(inbox / "published.pdf", [f"#{OWN_TITLE}\nhttps://doi.org/{OWN_DOI}\n{BODY}", f"Results\n{BODY}\n{KEEP}"])
+    assert pipe.handle_path(pub_pdf) == "same_work" and comp.calls == 1
+    assert registry.get_paper(pid)["doi"] == OWN_DOI
+    vs = versions.versions(config.knowledge_dir, registry, pid)
+    assert [v["kind"] for v in vs] == ["published", "preprint"] and pipe.pdf_for(pid) == vs[0]["path"]
+
+
+def test_replace_pdf_from_the_reader_keeps_the_old_one_and_reveals_the_shown_file(config, registry, pdfs, monkeypatch):
+    from papermap.web import app as webapp
+
+    pipe, comp = make_pipeline(config, registry)
+    c = TestClient(create_app(config, registry, pipe), base_url="http://127.0.0.1:8765")
+    assert pipe.handle_path(pdfs["paper"]) == "processed"
+    pid = registry.paper_by_doi(OWN_DOI)["id"]
+    old = pipe.pdf_for(pid)
+    old_rev = evidence.document_revision(old)
+    qid = evidence.create_question(registry, "成纤维细胞在哪里？")
+    evidence.add_entry(registry, qid, None, pid, 0, old_rev, [[50, 50, 300, 70]], OWN_TITLE, "native", "supports", "")
+    tok = _token(c)
+
+    # the user's own copy (no DOI inside, e.g. a cleaner publisher PDF)
+    mine = make_pdf(pdfs["paper"].parent.parent / "mine.pdf", [f"{OWN_TITLE}\n{BODY}", f"More\n{BODY}"])
+    r = c.post(f"/paper/{pid}/replace-pdf", data={"csrf": tok},
+               files={"file": ("mine.pdf", mine.read_bytes(), "application/pdf")}).json()
+    assert r["ok"], r
+    shown = pipe.pdf_for(pid)
+    assert shown != old and old.exists() and evidence.document_revision(old) == old_rev
+    assert shown.parent == old.parent and evidence.document_revision(shown) == evidence.document_revision(mine)
+    assert len(versions.versions(config.knowledge_dir, registry, pid)) == 2 and comp.calls == 1
+    assert 'id="pdf_version"' in c.get(f"/reader/{pid}").text
+    assert versions.checks(registry, pid)  # the excerpt was looked up in the new file
+    # the same file again, or another paper's PDF, is refused
+    again = c.post(f"/paper/{pid}/replace-pdf", data={"csrf": tok},
+                   files={"file": ("mine.pdf", mine.read_bytes(), "application/pdf")}).json()
+    assert not again["ok"]
+    other = make_pdf(pdfs["paper"].parent.parent / "other.pdf", [f"#Some cited work {REF_DOIS[0]}\ndoi: {REF_DOIS[0]}\n{BODY}"])
+    assert not c.post(f"/paper/{pid}/replace-pdf", data={"csrf": tok},
+                      files={"file": ("other.pdf", other.read_bytes(), "application/pdf")}).json()["ok"]
+    assert pipe.pdf_for(pid) == shown
+
+    # "show in Finder" opens the version the reader shows
+    revealed = []
+    monkeypatch.setattr(webapp, "_reveal", revealed.append)
+    old_fid = versions.versions(config.knowledge_dir, registry, pid)[1]["file_id"]
+    assert c.post(f"/paper/{pid}/reveal", json={"csrf": tok, "pv": old_fid}).json()["ok"]
+    assert c.post(f"/paper/{pid}/reveal", json={"csrf": tok, "pv": None}).json()["ok"]
+    assert evidence.document_revision(revealed[0]) == old_rev and revealed[1] == shown

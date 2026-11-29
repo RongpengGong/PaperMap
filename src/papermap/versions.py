@@ -70,7 +70,7 @@ def versions(knowledge_dir: Path, registry: Registry, paper_id: int) -> list[dic
     """Known versions, newest kind first (published before preprint)."""
     ensure_schema(registry)
     out = []
-    for r in registry.query("SELECT * FROM pdf_versions WHERE paper_id=? ORDER BY kind='preprint', added_at DESC", (paper_id,)):
+    for r in registry.query("SELECT * FROM pdf_versions WHERE paper_id=? ORDER BY kind='preprint', added_at DESC, file_id DESC", (paper_id,)):
         p = file_path(knowledge_dir, registry, paper_id, r["file_id"])
         if p is not None:
             out.append({"file_id": r["file_id"], "kind": r["kind"], "doi": r["doi"], "path": p, "added_at": r["added_at"]})

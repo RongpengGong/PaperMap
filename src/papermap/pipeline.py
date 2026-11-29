@@ -189,6 +189,9 @@ class Pipeline:
         if existing is not None:
             if register_only:
                 return "existing"
+            if self._is_other_version(existing, verified):
+                # e.g. the published DOI was already known from the preprint's "is-preprint-of" link
+                return self._attach_version(existing, verified, meta, p, sha, st)
             kind = "preprint" if meta.get("type") == "posted-content" else "published"
             self.registry.add_doi(existing["id"], verified, kind)
             self.registry.upsert_file(sha, str(p), st.st_size, st.st_mtime, existing["id"])
@@ -272,6 +275,106 @@ class Pipeline:
         self._new_version(pid, old_meta, meta, sha, kind, new_doi)
         self._refresh_card(pid)
         return self._resume_if_pending(pid) or "same_work"
+
+    def _is_other_version(self, paper, doi: str) -> bool:
+        """A PDF under another DOI of this work (preprint vs published) that is not a version yet."""
+        from . import versions
+
+        if not paper["doi"] or doimod.normalize(paper["doi"]) == doimod.normalize(doi):
+            return False
+        versions.ensure_schema(self.registry)
+        if self.registry.one("SELECT 1 FROM pdf_versions WHERE paper_id=? AND lower(doi)=lower(?)", (paper["id"], doi)):
+            return False
+        return self.registry.one("SELECT 1 FROM files WHERE paper_id=?", (paper["id"],)) is not None
+
+    def replace_pdf(self, paper_id: int, src: Path) -> dict:
+        """The user's own PDF becomes the version shown for this paper (CLAUDE.md §16.3).
+
+        The old PDF stays in the folder as another version, so excerpts and highlights keep opening
+        on the page they were taken from; passages are looked up in the new file and changes are
+        put to the user, as when a published version arrives by import."""
+        from . import versions
+
+        with self._lock:
+            row = self.registry.get_paper(paper_id)
+            if row is None or not row["kb_path"] or row["kb_path"].count("/") < 2:
+                raise ValueError("请先完成这篇论文的导入。")
+            sha = document_revision(src)
+            known = self.registry.file_by_sha(sha)
+            if known is not None and known["paper_id"] not in (None, paper_id):
+                other = self.registry.get_paper(known["paper_id"])
+                raise ValueError(f"这个 PDF 已是另一篇论文的文件：{(other['title'] if other else '')[:80]}")
+            versions.ensure_schema(self.registry)
+            pref = versions.preferred(self.config.knowledge_dir, self.registry, paper_id)
+            first = self.registry.one("SELECT id FROM files WHERE paper_id=? ORDER BY id LIMIT 1", (paper_id,))
+            old_fid = pref[1] if pref else (int(first["id"]) if first else None)
+            if known is not None and known["id"] == old_fid:
+                raise ValueError("这就是现在显示的 PDF。")
+            info = read_info(src, cache=ocr.cache_for(src, self.config.data_dir))
+            if info.error:
+                raise ValueError("无法读取这个 PDF，请检查文件是否损坏或加密。")
+            candidates = doimod.rank_candidates(doimod.from_pdf_metadata(info.info, info.xmp),
+                                                doimod.from_pages(info.first_pages), doimod.from_filename(src))
+            try:
+                verified, meta, _src = self._verify(candidates[:5], info.title_guess, info.first_pages_text)
+            except MetadataUnavailable:
+                verified, meta = None, None
+            own = {doimod.normalize(r["doi"]) for r in self.registry.query(
+                "SELECT doi FROM paper_dois WHERE paper_id=?", (paper_id,))} | ({doimod.normalize(row["doi"])} if row["doi"] else set())
+            if verified and doimod.normalize(verified) not in own:
+                related = self._find_related_work(meta or {})
+                if related is None or related["id"] != paper_id:
+                    raise ValueError(f"这个 PDF 的 DOI 是 {verified}，不是这篇论文。要作为新论文收录，请用「导入 PDF」。")
+            old_meta = json.loads(row["meta_json"] or "{}")
+            old_kind_row = self.registry.one("SELECT kind, doi FROM pdf_versions WHERE file_id=?", (old_fid,)) if old_fid else None
+            old_kind = old_kind_row["kind"] if old_kind_row else ("preprint" if old_meta.get("type") == "posted-content" else "published")
+            kind = ("preprint" if meta.get("type") == "posted-content" else "published") if meta else "published"
+            if kind == "preprint" and old_kind == "published":
+                raise ValueError("这个 PDF 是预印本，而现在显示的是正式发表版；预印本不能替换正式版。")
+            new_doi = verified or (row["doi"] if kind == old_kind or old_meta.get("type") != "posted-content" else None)
+
+            # file the PDF: a managed copy in the imported folder, moved into the paper's folder below
+            have_copy = known is not None and any(Path(r["path"]).exists() for r in self.registry.query(
+                "SELECT path FROM file_paths WHERE file_id=?", (known["id"],)))
+            if not have_copy:
+                from .library import clone_copy
+
+                self.config.imported_dir.mkdir(parents=True, exist_ok=True)
+                dest = self.config.imported_dir / f"{sha[:16]}.pdf"
+                if not dest.exists():
+                    clone_copy(src, dest)
+                st = dest.stat()
+                fid = self.registry.upsert_file(sha, str(dest), st.st_size, st.st_mtime, paper_id)
+            else:
+                fid = int(known["id"])
+                self.registry.execute("UPDATE files SET paper_id=? WHERE id=?", (paper_id, fid))
+            if verified:
+                self.registry.add_doi(paper_id, verified, kind)
+            if old_fid is not None:
+                versions.register(self.registry, paper_id, old_fid, old_kind,
+                                  old_kind_row["doi"] if old_kind_row else row["doi"])
+            # newest of its kind is shown by default
+            self.registry.execute("DELETE FROM pdf_versions WHERE file_id=?", (fid,))
+            versions.register(self.registry, paper_id, fid, kind, new_doi)
+            if meta and kind == "published" and old_meta.get("type") == "posted-content":
+                self.registry.update_paper(
+                    paper_id, doi=verified, title=meta.get("title"), year=meta.get("year"),
+                    journal=meta.get("journal"), meta_json=meta,
+                    openalex_id=meta.get("openalex_id") or row["openalex_id"])
+            self.place_pdfs(paper_id)
+            stats: dict = {}
+            if old_fid is not None:
+                try:
+                    stats = versions.compare(self.config.knowledge_dir, self.registry, paper_id, old_fid, fid,
+                                             old_meta.get("abstract") or "",
+                                             (meta or old_meta).get("abstract") or "")
+                except Exception as exc:  # noqa: BLE001 - replacing must not fail over the comparison
+                    self.registry.log("warning", f"Could not compare the PDFs of paper #{paper_id}: {exc}", paper_id)
+            self.registry.log("info", f"PDF replaced by the user ({kind}{', ' + verified if verified else ''}): {src.name}", paper_id)
+            self._refresh_card(paper_id)
+        self.reindex(paper_id)
+        return {"file_id": fid, "kind": kind, "doi": new_doi,
+                "to_check": stats.get("changed", 0) + stats.get("missing", 0)}
 
     def _new_version(self, pid: int, old_meta: dict, meta: dict, sha: str, kind: str, doi: str) -> None:
         """Keep the other version's PDF next to the first one and check the user's excerpts against it."""

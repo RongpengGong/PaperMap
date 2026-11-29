@@ -518,5 +518,37 @@
     ]);
   });
 
+  // Right-click where nothing is selected: swap in the user's own PDF, or show this PDF in Finder.
+  root.addEventListener("contextmenu", e => {
+    if (!window.getSelection().isCollapsed || e.target.closest("input, textarea, select, #sel_toolbar")) return;
+    e.preventDefault();
+    const pv = new URLSearchParams(location.search).get("pv");
+    const mac = /Mac/i.test(navigator.platform || navigator.userAgent);
+    const items = [{ text: mac ? t("在访达中显示这个 PDF") : t("在资源管理器中显示这个 PDF"), run: () =>
+      post(`/paper/${pid}/reveal`, { pv: pv ? +pv : null }) }];
+    if (!root.dataset.supplement) items.unshift({ text: t("用另一个 PDF 替换…"), run: pickReplacement });
+    window.pmMenu(e.clientX, e.clientY, items);
+  });
+  function pickReplacement() {
+    const input = document.createElement("input");
+    input.type = "file"; input.accept = "application/pdf,.pdf"; input.hidden = true;
+    document.body.appendChild(input);
+    input.addEventListener("change", async () => {
+      const file = input.files && input.files[0]; input.remove();
+      if (!file) return;
+      const form = new FormData();
+      form.append("csrf", csrf); form.append("file", file, file.name);
+      toast(t("正在换成新的 PDF…"));
+      let j;
+      try { j = await (await fetch(`/paper/${pid}/replace-pdf`, { method: "POST", body: form })).json(); }
+      catch (_) { j = { ok: false, message: t("网络错误") }; }
+      if (!j.ok) { toast(j.message || t("操作失败")); return; }
+      toast(j.message);
+      const url = new URL(location.href); url.searchParams.delete("pv"); url.searchParams.delete("page");
+      setTimeout(() => location.replace(url.href), 900);
+    }, { once: true });
+    input.click();
+  }
+
   init();
 })();
