@@ -126,10 +126,19 @@ def test_notes_do_not_trigger_a_full_reindex(config, registry, pdfs):
     c, tok, pipe, row = _paper(config, registry, pdfs)
     pid = row["id"]
     pipe.reindex(pid, force=True)
-    sig = registry.one("SELECT signature FROM search_state WHERE paper_id=?", (pid,))["signature"]
+
+    def signature():
+        return search._signature(config.knowledge_dir, registry, registry.get_paper(pid), pipe.pdf_for(pid))  # noqa: SLF001
+
+    sig = signature()
+    for _ in range(50):  # background work after the import (card refresh, PDF filing) may still touch files
+        time.sleep(0.1)
+        if signature() == sig:
+            break
+        sig = signature()
     notecards.save_card(library.notes_path(config.knowledge_dir, row["kb_path"]), None, "typing…")
     # the notes file is not part of the signature: maintenance does not re-read the whole PDF for it
-    assert search._signature(config.knowledge_dir, registry, registry.get_paper(pid), pipe.pdf_for(pid)) == sig  # noqa: SLF001
+    assert signature() == sig
 
 
 def test_jots_page_drawer_and_backlinks(config, registry, pdfs):

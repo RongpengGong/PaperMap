@@ -614,9 +614,7 @@ class Squad:
         path = folder / f"{datetime.now().strftime('%Y-%m-%d')}-squad-{self.run_id}-{self.t.key}.md"
         path.write_text(head + body + "\n", encoding="utf-8")
         rel = path.relative_to(self.config.knowledge_dir).as_posix()
-        store.set_run(reg, self.run_id, status="done", result_md=body, result_path=rel, dropped=dropped,
-                      finished_at=now_iso(), message="")
-        store.log(reg, self.run_id, "system", "done", M.DONE, data={"path": rel, "pending": n_prop})
+        # the report reaches the conversation before the run reads as done (pollers then show it at once)
         store_path = None
         if self.params.get("chat_key"):
             from .. import chat
@@ -634,6 +632,9 @@ class Squad:
                 chat.set_squad_result(store_path, self.run_id, text + (f"\n\n（{n_prop} 条提议待确认）" if n_prop else ""))
             except OSError:
                 pass
+        store.set_run(reg, self.run_id, status="done", result_md=body, result_path=rel, dropped=dropped,
+                      finished_at=now_iso(), message="")
+        store.log(reg, self.run_id, "system", "done", M.DONE, data={"path": rel, "pending": n_prop})
         try:
             self.pipeline.kb_commit(f"Squad run #{self.run_id}")
         except Exception:  # noqa: BLE001 - optional

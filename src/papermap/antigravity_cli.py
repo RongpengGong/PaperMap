@@ -153,14 +153,19 @@ def _connection(executable, timeout):
             )
         except OSError:
             raise LLMNotConfigured("无法启动 Antigravity CLI，请检查官方 CLI 安装。") from None
-        deadline = time.monotonic() + timeout
-        timer = threading.Timer(timeout, _kill, args=(proc,))
+        timed_out = threading.Event()
+
+        def expire():
+            timed_out.set()  # before the kill: the reader then sees EOF only after the flag is up
+            _kill(proc)
+
+        timer = threading.Timer(timeout, expire)
         timer.daemon = True
         timer.start()
         try:
             yield _Connection(proc, cwd)
         except (OSError, LLMError) as exc:
-            if time.monotonic() >= deadline:
+            if timed_out.is_set():
                 raise LLMError("Antigravity 请求超时，本次 CLI 进程已停止。") from None
             if isinstance(exc, OSError):
                 raise LLMError("Antigravity CLI 通信中断，请检查 CLI 后重试。") from None

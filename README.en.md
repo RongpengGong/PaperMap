@@ -133,7 +133,9 @@ In detail:
 
 ### Install
 
-**macOS app**: download `PaperMap-macOS-AppleSilicon.zip` (Apple silicon Macs) from [Releases](https://github.com/RongpengGong/PaperMap/releases), unzip and drag `PaperMap.app` into Applications. The app is not notarised yet: if macOS says it cannot verify the developer, allow it under System Settings → Privacy & Security. On Intel Macs and Windows, install with Python for now (below).
+**macOS app**: download `PaperMap-macOS-AppleSilicon.zip` (Apple silicon) or `PaperMap-macOS-Intel.zip` (Intel Macs) from [Releases](https://github.com/RongpengGong/PaperMap/releases), unzip and drag `PaperMap.app` into Applications. The app is not notarised yet: if macOS says it cannot verify the developer, allow it under System Settings → Privacy & Security.
+
+**Windows app**: download `PaperMap-Windows.zip`, unzip it anywhere and double-click `PaperMap.exe`. It is not code-signed yet, so Windows may say it protected your PC: choose More info → Run anyway. It needs Microsoft Edge WebView2 (included in Windows 10/11).
 
 **With Python** (3.10+):
 
@@ -142,7 +144,7 @@ pip install "papermap[desktop] @ git+https://github.com/RongpengGong/PaperMap"
 papermap            # creates a configuration on first run and opens the window
 ```
 
-> The Windows build compiles but has not been fully tested on Windows yet – feedback welcome.
+> The Windows app is provided from 0.2.2 on; the automated tests pass on Windows, but it has not yet been tried in full on a real Windows PC – feedback welcome.
 
 ### First use (3 minutes)
 

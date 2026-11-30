@@ -146,8 +146,8 @@ def test_import_upload_panel_pdf_notes(config, registry, pdfs):
     assert r.json() == {"ok": True, "count": 1, "skipped": 1}
     for _ in range(100):
         rows = registry.list_papers()
-        if rows and rows[0]["status"] == "done" and rows[0]["kb_path"]:
-            break
+        if rows and rows[0]["status"] == "done" and rows[0]["kb_path"] and not list(config.imported_dir.glob("*.pdf")):
+            break  # the PDF is moved into the paper's folder right after processing
         time.sleep(0.05)
     row = registry.list_papers()[0]
     assert row["status"] == "done"

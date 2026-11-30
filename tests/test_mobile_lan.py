@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import ipaddress
+import os
 import socket
 import ssl
 import uuid
@@ -114,7 +115,12 @@ def test_the_library_crosses_the_tls_session_except_deleted_papers(lan, pdfs, re
         assert web.post(base+'/changes', json=changes).json() == result.json()
         assert web.post(base+'/changes', content=b'{}', headers={'Content-Type':'text/plain'}).status_code == 415
         assert web.post(base+'/changes', json=['invalid']).status_code == 400
-        assert web.post(base+'/changes', json={'x':'a'*mobile_lan._MAX_BODY}).status_code == 413
+        try:
+            assert web.post(base+'/changes', json={'x':'a'*mobile_lan._MAX_BODY}).status_code == 413
+        except httpx.RemoteProtocolError:
+            # Windows resets the connection when the server refuses a body it did not read, so the
+            # 413 can be lost; the oversized body is still refused
+            assert os.name == 'nt'
         with pdfs['paper'].open('ab') as doc:
             doc.write(b'\n% revised\n')
         next_revision = hashlib.sha256(pdfs['paper'].read_bytes()).hexdigest()
@@ -148,7 +154,8 @@ def test_a_share_on_at_quit_reopens_with_the_same_pairing(lan, config, registry,
     monkeypatch.setattr(mobile_lan, '_RESUME_EVERY', 0.05)
     pair = lan.start('127.0.0.1', inbox=True)
     saved = config.data_dir / 'mobile_pairing.json'
-    assert saved.stat().st_mode & 0o077 == 0  # the token and keys are readable by this user only
+    if os.name != 'nt':  # Windows has no POSIX modes; the file lives in the user's own profile
+        assert saved.stat().st_mode & 0o077 == 0  # the token and keys are readable by this user only
     lan.close()  # PaperMap quits
     assert lan.remembered()['active'] is True
     registry.execute("UPDATE papers SET status='ignored' WHERE id=2")  # gone since; resumes without it

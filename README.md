@@ -133,7 +133,9 @@ PaperMap 在你自己的电脑上运行。它把每篇论文读成一张结构�
 
 ### 安装
 
-**macOS 应用**：从 [Releases](https://github.com/RongpengGong/PaperMap/releases) 下载 `PaperMap-macOS-AppleSilicon.zip`（Apple 芯片的 Mac），解压后把 `PaperMap.app` 拖进「应用程序」。应用还没有经过 Apple 公证：第一次打开如果提示无法验证开发者，请到「系统设置 → 隐私与安全性」点「仍要打开」。Intel Mac 和 Windows 目前请用下面的 Python 方式安装。
+**macOS 应用**：从 [Releases](https://github.com/RongpengGong/PaperMap/releases) 下载 `PaperMap-macOS-AppleSilicon.zip`（Apple 芯片的 Mac）或 `PaperMap-macOS-Intel.zip`（Intel Mac），解压后把 `PaperMap.app` 拖进「应用程序」。应用还没有经过 Apple 公证：第一次打开如果提示无法验证开发者，请到「系统设置 → 隐私与安全性」点「仍要打开」。
+
+**Windows 应用**：下载 `PaperMap-Windows.zip`，解压到任意文件夹，双击里面的 `PaperMap.exe`。程序还没有代码签名，Windows 可能提示「已保护你的电脑」，点「更多信息 → 仍要运行」。需要 Microsoft Edge WebView2（Windows 10/11 一般已自带）。
 
 **用 Python 安装**（Python 3.10+）：
 
@@ -142,7 +144,7 @@ pip install "papermap[desktop] @ git+https://github.com/RongpengGong/PaperMap"
 papermap            # 首次运行会创建配置并打开窗口
 ```
 
-> Windows 版可以构建，但还没有在 Windows 上完整实测，欢迎反馈问题。
+> Windows 版从 0.2.2 起提供安装包，自动测试在 Windows 上通过，但还没有在真实 Windows 电脑上完整试用过，欢迎反馈问题。
 
 ### 第一次使用（3 分钟）
 

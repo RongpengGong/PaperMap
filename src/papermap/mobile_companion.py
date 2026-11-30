@@ -67,7 +67,7 @@ def _read(path, limit):
         data = stream.read(limit + 1)
     if len(data) > limit or stamp != _stamp(path) or path.resolve() != path:
         raise ValueError("Reading material changed")
-    return data.decode("utf-8-sig")
+    return data.decode("utf-8-sig").replace("\r\n", "\n")  # cards saved on Windows or edited in Notepad
 
 
 def _anchors(paras, data_revision, pdf, config, page_count):

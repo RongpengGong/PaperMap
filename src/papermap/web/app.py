@@ -1017,7 +1017,7 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
             except Exception:  # noqa: BLE001 - showing the folder is a convenience
                 pass
         return {"ok": True, "path": str(folder), "count": len(items),
-                "relative": str(folder.relative_to(config.knowledge_dir))}
+                "relative": folder.relative_to(config.knowledge_dir).as_posix()}
 
     @app.get("/figures", response_class=HTMLResponse)
     def figures_page(request: Request, paper: int | None = None, scope: str = "", kind: str = "", q: str = "",

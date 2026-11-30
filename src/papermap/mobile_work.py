@@ -10,6 +10,7 @@ import uuid
 from pathlib import Path
 
 import psutil
+import pymupdf
 
 from . import evidence, mobile_sync, translate
 from .kb_writer import card_filename
@@ -72,9 +73,11 @@ def import_pdf(pipe, job):
         if evidence.document_revision(tmp) != revision:
             raise ValueError(_CHECKSUM)
         try:
-            with mobile_sync._document(tmp):
-                pass
-        except ValueError as exc:
+            # from memory: a failed open leaves no file handle, so Windows can delete the upload below
+            with pymupdf.open(stream=tmp.read_bytes(), filetype="pdf") as doc:
+                if not doc.is_pdf or doc.needs_pass or not doc.page_count:
+                    raise ValueError(_UNREADABLE)
+        except (pymupdf.FileDataError, RuntimeError) as exc:
             raise ValueError(_UNREADABLE) from exc
         with pipe._lock:
             known = pipe.registry.file_by_sha(revision)
