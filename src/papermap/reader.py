@@ -74,6 +74,68 @@ def info(path: Path) -> dict:
     return {"pages": pages, "toc": toc}
 
 
+_POOL = None
+_POOL_LOCK = threading.Lock()
+
+
+def _render_pool():
+    """Worker processes for page images: PyMuPDF holds the GIL while it renders (~70 ms a page),
+    and in the desktop app the window's own events need the GIL, so rendering in-process made
+    every scroll stutter while new pages were drawn."""
+    global _POOL
+    with _POOL_LOCK:
+        if _POOL is None:
+            import multiprocessing
+            from concurrent.futures import ProcessPoolExecutor
+
+            import os
+
+            _POOL = ProcessPoolExecutor(max_workers=2, mp_context=multiprocessing.get_context("spawn"),
+                                        initializer=_watch_parent, initargs=(os.getpid(),))
+            import atexit
+
+            atexit.register(_reset_pool)
+        return _POOL
+
+
+def _watch_parent(parent: int) -> None:
+    """In a render worker: exit when the app is gone (crash or force quit leaves no one to stop us)."""
+    import os
+    import time
+
+    def watch():
+        while os.getppid() == parent:
+            time.sleep(2)
+        os._exit(0)
+
+    threading.Thread(target=watch, daemon=True, name="parent-watch").start()
+
+
+def _reset_pool() -> None:
+    global _POOL
+    with _POOL_LOCK:
+        pool, _POOL = _POOL, None
+    if pool is not None:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
+def render_page_file(path: str, page: int, scale: float, out: str) -> None:
+    """Render one page to ``out`` (runs in a worker process; also the in-process fallback)."""
+    target = Path(out)
+    with pymupdf.open(path) as doc:
+        if not 0 <= page < doc.page_count:
+            raise IndexError(page)
+        data = doc[page].get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False).tobytes("png")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = NamedTemporaryFile(dir=target.parent, delete=False)
+    try:
+        with tmp:
+            tmp.write(data)
+        Path(tmp.name).replace(target)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
+
+
 def render(path: Path, page: int, scale: float, cache_dir: Path) -> Path:
     """PNG of one page, cached on disk by file content + page + scale."""
     scale = min(ALLOWED_SCALES, key=lambda s: abs(s - scale))
@@ -81,20 +143,18 @@ def render(path: Path, page: int, scale: float, cache_dir: Path) -> Path:
     out = cache_dir / digest / f"{page}-{scale}.png"
     if out.exists():
         return out
+    try:
+        _render_pool().submit(render_page_file, str(path), page, scale, str(out)).result(timeout=120)
+        return out
+    except IndexError:
+        raise
+    except Exception:  # noqa: BLE001 - a broken or unavailable worker: draw the page here instead
+        _reset_pool()
     doc, lock = DOCS.get(path)
     with lock:
         if not 0 <= page < doc.page_count:
             raise IndexError(page)
-        pix = doc[page].get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
-        data = pix.tobytes("png")
-        out.parent.mkdir(parents=True, exist_ok=True)
-        tmp = NamedTemporaryFile(dir=out.parent, delete=False)
-        try:
-            with tmp:
-                tmp.write(data)
-            Path(tmp.name).replace(out)
-        finally:
-            Path(tmp.name).unlink(missing_ok=True)
+    render_page_file(str(path), page, scale, str(out))
     return out
 
 

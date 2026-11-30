@@ -717,3 +717,4 @@ mobile_lan.py 负责网络身份及勾选范围，mobile_sync.py 负责将页码
 - **修复**：预印本处理时，OpenAlex 常把预印本和正式版合成同一个作品编号，于是之后导入的正式版 PDF 被当成「已在库」，只多记了一个文件，阅读器仍显示预印本。现在 DOI 与论文主 DOI 不同、且还不是一个版本时，按新版本处理（`Pipeline._is_other_version` → `_attach_version`）：正式版成为主记录并默认显示，摘录在新版本里核对。
 - **阅读器右键空白处**（没选中文字时）：「用另一个 PDF 替换…」和「在访达中显示这个 PDF」（Windows 为资源管理器；显示的是当前阅读器里的版本或补充材料）。替换走 `POST /paper/<id>/replace-pdf` → `Pipeline.replace_pdf`：新 PDF 放进论文文件夹并成为默认显示的版本，原 PDF 保留为另一个版本（摘录和标注仍指向原页，并在新文件里逐条核对）。DOI 属于另一篇论文的、已经在显示的、用预印本换正式版的会被拒绝。补充材料不显示「替换」。手机远程页面对该接口一律拒绝。
 - 测试：`tests/test_versions.py` 后两项。
+- **滚动卡顿**（2026-11-30）：PyMuPDF 画页面时持有 GIL（每页约 70 ms），而桌面窗口的事件也要在同一个 Python 进程里拿 GIL，所以首次显示的页面（新 PDF、新缩放比例）会让整个界面滑动卡顿。页面图片改由 `reader._render_pool()`（spawn 的进程池，最多 2 个）在独立进程里画，结果照旧缓存在 `cache/render/`；工作进程出错时退回本进程绘制。打包版的 `packaging/launcher.py` 需要 `multiprocessing.freeze_support()`；工作进程每 2 秒检查父进程，应用崩溃或被强制退出后自行结束。实测主进程最长停顿从 67 ms 降到 6 ms。
