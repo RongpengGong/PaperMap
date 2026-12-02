@@ -21,6 +21,7 @@
       <label class="small">{{ _("引擎") }}<select name="engine">
         {% for e in engines %}<option value="{{ e.id }}" {{ 'disabled' if not e.ready }}>{{ _("自定义 ACP 命令") if e.id == 'custom' else e.label }}{{ '' if e.ready else ' · ' ~ _("未安装") }}</option>{% endfor %}
       </select></label>
+      <div class="wb-engine-options" data-engine-options></div>
       <label class="small wb-check"><input type="checkbox" name="auto_approve" checked> {{ _("在这些文件夹里自动执行，不逐条确认") }}</label>
       <p class="small muted">{{ _("文件夹里的文件内容会发给所选引擎的模型服务商。每次提问前 PaperMap 会给文件夹拍快照，可以撤销 AI 的改动。文献库只能查询，不会被修改。") }}</p>
       <div class="wb-row"><button type="submit">{{ _("新建") }}</button><button type="button" class="secondary" data-cancel>{{ _("取消") }}</button><span class="err-text small" data-err></span></div>
@@ -33,6 +34,7 @@
         <label class="small">{{ _("引擎") }}<select data-engine>
           {% for e in engines %}<option value="{{ e.id }}" {{ 'disabled' if not e.ready }}>{{ _("自定义 ACP 命令") if e.id == 'custom' else e.label }}{{ '' if e.ready else ' · ' ~ _("未安装") }}</option>{% endfor %}
         </select></label>
+        <div class="wb-engine-options" data-engine-options></div>
         <label class="small wb-check"><input type="checkbox" data-auto> {{ _("在这些文件夹里自动执行，不逐条确认") }}</label>
         <label class="small">{{ _("自定义 ACP 命令（选「自定义」引擎时使用）") }}<input type="text" data-custom value="{{ (engines|selectattr('id','equalto','custom')|first).command }}" placeholder="npx @zed-industries/claude-code-acp"></label>
         <div class="wb-row"><button type="button" data-save>{{ _("保存") }}</button><button type="button" class="secondary danger" data-delete>{{ _("删除项目") }}</button><span class="err-text small" data-err></span></div>

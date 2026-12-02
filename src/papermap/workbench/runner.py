@@ -97,6 +97,10 @@ def _text_of(content) -> str:
     return ""
 
 
+def _current(config: list, cid: str):
+    return next((o.get("currentValue") for o in config or [] if o.get("id") == cid), None)
+
+
 class Live:
     """One running agent process bound to one workbench session."""
 
@@ -121,6 +125,7 @@ class Workbench:
         self.registry = registry
         self.live: dict[int, Live] = {}
         self._lock = threading.Lock()
+        self._probe_cache: dict[str, tuple[float, dict]] = {}
         store.ensure_schema(registry)
         registry.execute("UPDATE wb_turns SET status='interrupted', ended_at=COALESCE(ended_at, started_at) "
                          "WHERE status='running'")
@@ -171,7 +176,8 @@ class Workbench:
         argv = engines.argv(self.config, sess["engine"])
         if argv is None:
             raise AcpError(f"engine {sess['engine']} is not installed or not set up")
-        client = AcpClient(argv, folders[0], engines.environment(self.config, sess["engine"]),
+        env = engines.environment(self.config, sess["engine"])
+        client = AcpClient(argv, folders[0], env,
                            on_update=lambda p, s=live.sid: self._on_update(s, p),
                            on_permission=lambda p, s=live.sid: self._on_permission(s, p))
         try:
@@ -184,13 +190,41 @@ class Workbench:
         options = sess["options"]
         options["config"] = opened.get("configOptions") or []
         options["agent"] = (init.get("agentInfo") or {}).get("name", "")
-        for cid, value in (options.get("choices") or {}).items():
+        # The project's model / reasoning first; what was picked in this conversation wins.
+        wanted = {**engines.defaults(sess["engine"], options["config"], env),
+                  **(project["choices"] if project["engine"] == sess["engine"] else {}),
+                  **(options.get("choices") or {})}
+        for cid, value in wanted.items():
+            if _current(options["config"], cid) == value:
+                continue
             try:
                 res = client.set_option(live.acp_id, cid, value)
                 options["config"] = res.get("configOptions") or options["config"]
             except AcpError:
-                options["choices"].pop(cid, None)  # that model or level is gone
+                options.setdefault("choices", {}).pop(cid, None)  # that model or level is gone
         store.set_session(self.registry, live.sid, options=options)
+
+    def engine_options(self, engine: str, cwd: str | None = None) -> dict:
+        """The engine's selectable options (models, reasoning effort …), from a short-lived session.
+        Cached for 10 minutes per engine; opening a session costs no model call."""
+        hit = self._probe_cache.get(engine)
+        if hit and time.monotonic() - hit[0] < 600:
+            return hit[1]
+        argv = engines.argv(self.config, engine)
+        if argv is None:
+            raise AcpError(f"engine {engine} is not installed or not set up")
+        where = Path(cwd) if cwd and Path(cwd).is_dir() else self.config.data_dir / "workbench" / "probe"
+        where.mkdir(parents=True, exist_ok=True)
+        env = engines.environment(self.config, engine)
+        client = AcpClient(argv, str(where), env)
+        try:
+            client.initialize()
+            config = client.new_session(str(where)).get("configOptions") or []
+        finally:
+            client.close()
+        result = {"config": config, "defaults": engines.defaults(engine, config, env)}
+        self._probe_cache[engine] = (time.monotonic(), result)
+        return result
 
     def set_option(self, sid: int, config_id: str, value: str) -> dict:
         live = self._get_live(sid)

@@ -66,3 +66,4 @@ body.wb-standalone .sidebar, body.wb-standalone .ai-fab, body.wb-standalone .jot
 .wb-hint { margin:auto; text-align:center; max-width:420px; }
 @media (max-width: 1100px) { .wb { grid-template-columns: 240px minmax(0,1fr); } .wb-right { grid-column: 1 / -1; border-left:0; border-top:1px solid var(--line); } }
 .content.wb-content { padding:0 !important; overflow:hidden; height:100%; max-width:none; }
+.wb-engine-options label { display:block; margin:6px 0; } .wb-engine-options select { width:100%; }

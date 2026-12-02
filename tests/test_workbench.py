@@ -234,3 +234,30 @@ def test_web_routes_and_phone_is_kept_out(config, registry, folders):
         assert Path(folders[0], "draft.md").exists()  # deleting a project never touches the folders
     for path in ("/workbench", "/api/workbench/projects", "/api/workbench/sessions/1/send"):
         assert remote_web.denied(path)
+
+
+DSH_MODELS = [{"id": "model", "type": "select", "currentValue": '["deepseek-official","deepseek-v4-flash"]', "options": [
+    {"group": "deepseek-official", "name": "DeepSeek", "options": [{"value": '["deepseek-official","deepseek-v4-flash"]', "name": "flash"}]},
+    {"group": "deepseek-account", "name": "DeepSeek Account", "options": [{"value": '["deepseek-account","deepseek-flash"]', "name": "Flash"}]}]}]
+
+
+def test_engine_defaults_avoid_the_keyless_official_route():
+    assert engines.defaults("dsh", DSH_MODELS, {}) == {"model": '["deepseek-account","deepseek-flash"]'}
+    assert engines.defaults("dsh", DSH_MODELS, {"DEEPSEEK_API_KEY": "sk"}) == {}
+    assert engines.defaults("agy", DSH_MODELS, {}) == {}
+
+
+def test_project_model_choice_is_listed_saved_and_applied(config, registry, bench, folders):
+    listed = bench.engine_options("custom", folders[0])
+    assert [o["id"] for o in listed["config"]] == ["model"] and listed["defaults"] == {}
+    assert bench.engine_options("custom") is listed  # cached
+    pid = store.create_project(registry, "p", folders, engine="custom", choices={"model": "big", "": "x"})
+    assert store.project(registry, pid)["choices"] == {"model": "big"}
+    sid = store.create_session(registry, pid, "custom")
+    assert bench.connect(sid)["config"][0]["currentValue"] == "big"
+    store.update_project(registry, pid, choices={"model": "small"})
+    sid2 = store.create_session(registry, pid, "custom")
+    assert bench.connect(sid2)["config"][0]["currentValue"] == "small"
+    bench.set_option(sid2, "model", "big")  # this conversation's own pick wins after a restart
+    bench.close(sid2)
+    assert bench.connect(sid2)["config"][0]["currentValue"] == "big"

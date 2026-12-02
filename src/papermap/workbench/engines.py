@@ -91,3 +91,30 @@ def environment(config, engine: str) -> dict[str, str]:
         if eff.get("provider") == "deepseek" and eff.get("api_key"):
             env["DEEPSEEK_API_KEY"] = eff["api_key"]  # reuse the key the user gave PaperMap
     return env
+
+
+def _values(option: dict) -> list[tuple[str, str]]:
+    """(group, value) for every choice of a select option, flattening ACP option groups."""
+    out = []
+    for item in option.get("options") or []:
+        if isinstance(item, dict) and "options" in item:
+            out += [(str(item.get("group") or item.get("name") or ""), str(x.get("value"))) for x in item["options"]]
+        elif isinstance(item, dict):
+            out.append(("", str(item.get("value"))))
+    return out
+
+
+def defaults(engine: str, config_options: list, env: dict[str, str]) -> dict[str, str]:
+    """Choices that make an engine work out of the box. DeepSeek Harness defaults to its official API
+    route, which needs DEEPSEEK_API_KEY; without one, prefer a route the user signed in to."""
+    if engine != "dsh" or env.get("DEEPSEEK_API_KEY"):
+        return {}
+    model = next((o for o in config_options or [] if o.get("id") == "model"), None)
+    if not model:
+        return {}
+    current = str(model.get("currentValue") or "")
+    vals = _values(model)
+    if not any(v == current and g == "deepseek-official" for g, v in vals):
+        return {}
+    other = next((v for g, v in vals if g and g != "deepseek-official"), None)
+    return {"model": other} if other else {}

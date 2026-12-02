@@ -61,7 +61,7 @@ def mount_workbench(app, config, registry, render, json_body, reveal):
         engine = body.get("engine") if body.get("engine") in engines.ENGINES else "dsh"
         try:
             pid = store.create_project(registry, body.get("name") or "", body.get("folders") or [], engine,
-                                       bool(body.get("auto_approve", True)))
+                                       bool(body.get("auto_approve", True)), body.get("choices") or {})
         except ValueError as exc:
             return fail(exc)
         return {"ok": True, "id": pid}
@@ -80,7 +80,8 @@ def mount_workbench(app, config, registry, render, json_body, reveal):
             return fail("未知的引擎。")
         try:
             store.update_project(registry, pid, name=body.get("name"), folders=body.get("folders"),
-                                 engine=body.get("engine"), auto_approve=body.get("auto_approve"))
+                                 engine=body.get("engine"), auto_approve=body.get("auto_approve"),
+                                 choices=body.get("choices"))
         except ValueError as exc:
             return fail(exc)
         return {"ok": True}
@@ -126,6 +127,17 @@ def mount_workbench(app, config, registry, render, json_body, reveal):
             raise HTTPException(404)
         reveal(target)
         return {"ok": True}
+
+    @app.post("/api/workbench/engines/{engine}/options")
+    async def wb_engine_options(engine: str, request: Request):
+        body = await json_body(request)
+        if engine not in engines.ENGINES:
+            raise HTTPException(404)
+        try:
+            data = await _run(bench.engine_options, engine, (body.get("folders") or [None])[0])
+        except AcpError as exc:
+            return fail(exc)
+        return {"ok": True, **data}
 
     @app.post("/api/workbench/settings")
     async def wb_settings(request: Request):

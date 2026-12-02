@@ -50,7 +50,16 @@ CREATE INDEX IF NOT EXISTS wb_events_session ON wb_events(session_id, rev);
 def ensure_schema(registry: Registry) -> None:
     with registry._lock:  # noqa: SLF001
         registry.conn.executescript(SCHEMA)
+        have = {r[1] for r in registry.conn.execute("PRAGMA table_info(wb_projects)")}
+        if "choices" not in have:  # the engine's model / reasoning picked for the whole project
+            registry.conn.execute("ALTER TABLE wb_projects ADD COLUMN choices TEXT NOT NULL DEFAULT '{}'")
         registry.conn.commit()
+
+
+def _choices(value) -> dict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(k)[:80]: str(v)[:400] for k, v in list(value.items())[:8] if k and v not in (None, "")}
 
 
 def _folders(value) -> list[str]:
@@ -73,10 +82,12 @@ def _project(row) -> dict:
     d = dict(row)
     d["folders"] = json.loads(d["folders"] or "[]")
     d["auto_approve"] = bool(d["auto_approve"])
+    d["choices"] = json.loads(d.get("choices") or "{}")
     return d
 
 
-def create_project(registry: Registry, name: str, folders, engine: str = "dsh", auto_approve: bool = True) -> int:
+def create_project(registry: Registry, name: str, folders, engine: str = "dsh", auto_approve: bool = True,
+                   choices: dict | None = None) -> int:
     name = (name or "").strip()[:120]
     folders = _folders(folders)
     if not folders:
@@ -84,8 +95,9 @@ def create_project(registry: Registry, name: str, folders, engine: str = "dsh", 
     if not name:
         name = Path(folders[0]).name
     ts = now_iso()
-    cur = registry.execute("INSERT INTO wb_projects(name, folders, engine, auto_approve, created_at, updated_at) "
-                           "VALUES (?,?,?,?,?,?)", (name, json.dumps(folders), engine, int(auto_approve), ts, ts))
+    cur = registry.execute("INSERT INTO wb_projects(name, folders, engine, auto_approve, choices, created_at, updated_at) "
+                           "VALUES (?,?,?,?,?,?,?)", (name, json.dumps(folders), engine, int(auto_approve),
+                                                      json.dumps(_choices(choices or {})), ts, ts))
     return cur.lastrowid
 
 
@@ -103,6 +115,9 @@ def update_project(registry: Registry, pid: int, **changes) -> None:
     if "engine" in changes and changes["engine"]:
         cols.append("engine=?")
         params.append(changes["engine"])
+    if "choices" in changes and changes["choices"] is not None:
+        cols.append("choices=?")
+        params.append(json.dumps(_choices(changes["choices"])))
     if "auto_approve" in changes and changes["auto_approve"] is not None:
         cols.append("auto_approve=?")
         params.append(int(bool(changes["auto_approve"])))

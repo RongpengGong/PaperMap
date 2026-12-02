@@ -40,12 +40,44 @@
     draw();
     return { get: () => folders, set: v => { folders = [...v]; draw(); } };
   }
+  /* ---------------------------------------------------------------- engine model / reasoning */
+  function optionSelect(o, value) {
+    const opt = x => `<option value="${esc(x.value)}" ${String(x.value) === String(value) ? "selected" : ""}>${esc(x.name)}</option>`;
+    const items = (o.options || []).map(x => x.options
+      ? `<optgroup label="${esc(x.name || x.group || "")}">${x.options.map(opt).join("")}</optgroup>` : opt(x)).join("");
+    return `<select data-option="${esc(o.id)}">${items}</select>`;
+  }
+  function engineOptions(container, engineSel, foldersOf) {
+    const box = $("[data-engine-options]", container);
+    let chosen = {}, seq = 0;
+    async function load(keep) {
+      const mine = ++seq;
+      box.innerHTML = `<span class="muted small">${esc(t("正在读取模型列表…"))}</span>`;
+      const r = await api(`/api/workbench/engines/${engineSel.value}/options`, { folders: foldersOf() });
+      if (mine !== seq) return;
+      if (!r.ok) { box.innerHTML = `<span class="err-text small">${esc(t("读不到这个引擎的模型列表："))}${esc(r.message || "")}</span>`; return; }
+      const selects = (r.config || []).filter(o => o.type === "select");
+      const pick = o => (keep && keep[o.id]) || (r.defaults || {})[o.id] || o.currentValue;
+      box.innerHTML = selects.map(o => `<label class="small">${esc(o.name)}${optionSelect(o, pick(o))}</label>`).join("") +
+        (Object.keys(r.defaults || {}).length && !(keep && keep.model)
+          ? `<p class="small muted">${esc(t("DeepSeek 官方线路需要 API Key，已改选你在 DeepSeek Harness 里登录的账号线路。"))}</p>` : "") ||
+        `<span class="muted small">${esc(t("这个引擎没有可选的模型。"))}</span>`;
+      chosen = {};
+      box.querySelectorAll("[data-option]").forEach(s => { chosen[s.dataset.option] = s.value; });
+    }
+    box.addEventListener("change", e => { const s = e.target.closest("[data-option]"); if (s) chosen[s.dataset.option] = s.value; });
+    engineSel.addEventListener("change", () => load(null));
+    return { load, get: () => ({ ...chosen }) };
+  }
+
   const newFolders = folderEditor(newForm, []);
   const editFolders = folderEditor($("[data-settings]", panel), []);
+  const newModels = engineOptions(newForm, newForm.engine, () => newFolders.get());
+  const editModels = engineOptions($("[data-settings]", panel), $("[data-engine]", panel), () => editFolders.get());
 
   /* ---------------------------------------------------------------- projects */
   pick.addEventListener("change", () => {
-    if (pick.value === "new") { newForm.hidden = false; panel.hidden = true; return; }
+    if (pick.value === "new") { newForm.hidden = false; panel.hidden = true; newModels.load(null); return; }
     openProject(+pick.value);
   });
   $("[data-cancel]", newForm).addEventListener("click", () => {
@@ -55,7 +87,7 @@
   newForm.addEventListener("submit", async e => {
     e.preventDefault();
     const r = await api("/api/workbench/projects", { name: newForm.name.value, folders: newFolders.get(),
-      engine: newForm.engine.value, auto_approve: newForm.auto_approve.checked });
+      engine: newForm.engine.value, auto_approve: newForm.auto_approve.checked, choices: newModels.get() });
     if (!r.ok) { $("[data-err]", newForm).textContent = r.message || t("没有成功，请再试一次"); return; }
     location.href = "/workbench?project=" + r.id + (document.body.classList.contains("wb-standalone") ? "&win=1" : "");
   });
@@ -77,13 +109,17 @@
     if (wanted) openSession(wanted); else clearSession();
   }
 
-  $("[data-edit]", panel).addEventListener("click", () => { const s = $("[data-settings]", panel); s.hidden = !s.hidden; });
+  $("[data-edit]", panel).addEventListener("click", () => {
+    const s = $("[data-settings]", panel);
+    s.hidden = !s.hidden;
+    if (!s.hidden) editModels.load(state.project.choices);
+  });
   $("[data-save]", panel).addEventListener("click", async () => {
     const err = $("[data-settings] [data-err]", panel);
     const custom = $("[data-custom]", panel).value;
     await api("/api/workbench/settings", { custom_command: custom });
     const r = await api("/api/workbench/projects/" + state.project.id, { folders: editFolders.get(),
-      engine: $("[data-engine]", panel).value, auto_approve: $("[data-auto]", panel).checked });
+      engine: $("[data-engine]", panel).value, auto_approve: $("[data-auto]", panel).checked, choices: editModels.get() });
     if (!r.ok) { err.textContent = r.message || t("没有成功，请再试一次"); return; }
     err.textContent = "";
     $("[data-settings]", panel).hidden = true;
@@ -348,5 +384,5 @@
   /* ---------------------------------------------------------------- start */
   const first = +root.dataset.project || (pick.options[0] && +pick.options[0].value);
   if (first) openProject(first);
-  else { pick.value = "new"; newForm.hidden = false; clearSession(); }
+  else { pick.value = "new"; newForm.hidden = false; clearSession(); newModels.load(null); }
 })();

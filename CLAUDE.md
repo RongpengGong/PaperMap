@@ -743,4 +743,5 @@ mobile_lan.py 负责网络身份及勾选范围，mobile_sync.py 负责将页码
 - 撤销：单个文件恢复到某一轮之前，或整个项目恢复到某一轮之前（之后各轮也一并撤销）；那一轮新建的文件移到快照旁的 `undone/`，不直接删除。删除项目或对话不动用户文件夹。
 - 数据：`wb_projects`、`wb_sessions`、`wb_turns`、`wb_events`（`rev` 递增，页面按 rev 轮询增量）。手机远程页面一律拒绝 `/workbench`、`/api/workbench`。
 - 测试：`tests/test_workbench.py` + `tests/fixtures/fake_acp_agent.py`（模拟引擎：写文件、申请权限、慢速可停止、调用 `papermap query`）。浏览器里用模拟引擎验收过新建项目、对话、改动差异、整轮撤销；另用真实 DeepSeek Harness 在临时库跑通一轮（沙箱内调用 `papermap query`、改文件、撤销复原）。全量 614 项通过。
+- **模型选择**（2026-12-02）：新建项目和项目设置里选引擎后，PaperMap 起一个短会话读该引擎的 ACP 选项（模型、推理强度等，`Workbench.engine_options`，缓存 10 分钟，`POST /api/workbench/engines/<engine>/options`），存进 `wb_projects.choices`。开对话时按「引擎默认 → 项目选择（同一引擎时）→ 这段对话里改的」依次应用。DeepSeek Harness 默认的「DeepSeek 官方」线路要 `DEEPSEEK_API_KEY`，PaperMap 的主模型不是 DeepSeek 时传不了 Key，`engines.defaults` 就改选 Harness 里已登录的账号线路（`deepseek-account`）并在界面说明。
 - 尚未做：右栏 Word / Excel 预览（第 ③ 步）、科研任务模板（第 ④ 步）；Antigravity 和自定义引擎只用模拟引擎测过协议，未实机跑。
