@@ -1016,19 +1016,9 @@ class Pipeline:
 
     # --------------------------------------------------------- full-text search
     def pdf_for(self, paper_id: int) -> Path | None:
-        from . import versions
+        from .query import pdf_for
 
-        row = self.registry.get_paper(paper_id)
-        if row is None:
-            return None
-        pref = versions.preferred(self.config.knowledge_dir, self.registry, paper_id)
-        if pref:
-            return pref[0]
-        if row["kb_path"] and row["kb_path"].count("/") >= 2:
-            p = library.pdf_path(self.config.knowledge_dir, row["kb_path"])
-            if p.exists():
-                return p
-        return next((Path(f) for f in self.registry.paper_file_paths(paper_id) if Path(f).exists()), None)
+        return pdf_for(self.config.knowledge_dir, self.registry, paper_id)
 
     def reindex(self, paper_id: int, force: bool = False) -> bool:
         """Full-text index + data-resource extraction (both skip unchanged papers)."""

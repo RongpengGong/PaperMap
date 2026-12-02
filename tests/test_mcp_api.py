@@ -12,6 +12,7 @@ from papermap.web import mcp_api, plugin_api
 from papermap.web.app import create_app
 
 from .test_pipeline import make_pipeline
+from .test_query import library  # noqa: F401 - fixture
 
 BASE = "http://127.0.0.1:9876"
 
@@ -66,7 +67,9 @@ def test_mcp_read_tools(config, registry):
         async with connected(config, registry) as (session, _):
             tools = (await session.list_tools()).tools
             assert {t.name for t in tools} == {"search_library", "get_paper_card", "list_research_questions",
-                                               "get_question_evidence"}
+                                               "get_question_evidence", "list_scopes", "list_papers",
+                                               "search_in_scope", "read_pages", "compare_papers",
+                                               "data_resources", "export_citations"}
             assert all(t.annotations.readOnlyHint for t in tools)
             assert all(str(registry.db_path) not in str(t) for t in tools)
 
@@ -188,5 +191,30 @@ def test_concurrent_tools_keep_papermap_responsive(config, registry, monkeypatch
                 responses = await results
             assert responses[0]["items"] == [] and responses[1]["title"] == "Concurrent reads"
             assert all(r["items"][0]["id"] == qid for r in responses[2:])
+
+    asyncio.run(check())
+
+
+def test_mcp_workbench_tools(config, registry, library):  # noqa: F811 - fixture
+    """The lookups an outside agent needs to write with sources (CLAUDE.md §20)."""
+    async def check():
+        async with connected(config, registry) as (session, _):
+            scopes = await call(session, "list_scopes")
+            assert library["field"] in [f["scope"] for f in scopes["fields"]]
+            listed = await call(session, "list_papers", scope=library["field"])
+            assert [p["id"] for p in listed["items"]] == [library["a"]]
+            hit = await call(session, "search_in_scope", query_text="CYP2E1", scope=library["field"])
+            assert hit["items"][0]["page"] == 2
+            pages = await call(session, "read_pages", paper_id=library["a"], start=2, end=2)
+            assert pages["pages"][0]["url"] == f"{BASE}/reader/{library['a']}?page=2"
+            table = await call(session, "compare_papers", paper_ids=[library["a"], library["b"]])
+            assert {row["paper_id"] for row in table["items"]} == {library["a"], library["b"]}
+            res = await call(session, "data_resources", contains="GSE")
+            assert res["items"][0]["accession"] == "GSE123"
+            bib = await call(session, "export_citations", paper_ids=[library["a"]], format="ris")
+            assert bib["text"].startswith("TY  -")
+            assert (await session.call_tool("read_pages", {"paper_id": library["b"]})).isError  # no PDF
+            assert (await session.call_tool("list_papers", {"scope": "bogus"})).isError
+            assert (await session.call_tool("compare_papers", {})).isError
 
     asyncio.run(check())

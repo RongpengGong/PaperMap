@@ -86,6 +86,32 @@ claude
 | `get_paper_card` | 指定论文的卡片信息 |
 | `list_research_questions` | 可查询的研究问题及其编号 |
 | `get_question_evidence` | 问题下的证据，包括原句、立场和 PDF 定位链接，可筛选反证 |
+| `list_scopes` | 学科、分组、用途标签、研究项目，以及限定范围用的 `scope` 写法 |
+| `list_papers` | 论文列表（新的在前）和一句话结论，可按范围、题目 / 作者 / 期刊筛选 |
+| `search_in_scope` | 只在一个范围（项目、分组、学科、用途、星标）里检索 |
+| `read_pages` | PDF 逐页原文，页码从 1 开始，每页带回到阅读器的链接，用来逐字引用 |
+| `compare_papers` | 由卡片生成的对比表（样本、平台、方法、发现、局限、数据）；卡片内容需对照原文核实 |
+| `data_resources` | 全文里的数据登录号（GEO、SRA、EGA 等）和代码仓库，带原句和页码 |
+| `export_citations` | 指定论文或范围的 BibTeX / RIS |
+
+### 不用 MCP：`papermap query` 命令
+
+能运行命令行的 AI 助手（DeepSeek Harness、Codex、Claude Code 等）也可以直接调用只读命令，不需要令牌，PaperMap 不必运行（链接要在 PaperMap 运行时才能打开）。命令以只读方式打开数据库，不会改动文献库。
+
+```bash
+papermap query scopes
+papermap query papers --scope p:3
+papermap query search "tumor microenvironment" --scope f:spatial-transcriptomics
+papermap query card 25
+papermap query pages 25 --start 3 --end 5
+papermap query questions
+papermap query evidence 4 --stance opposes
+papermap query compare --scope c:2
+papermap query resources --kind geo
+papermap query cite 25 61 --format ris
+```
+
+加 `--json` 输出 JSON。范围写法：`star`、`f:<学科>`、`c:<分组编号>`、`u:<用途标签>`、`p:<项目编号>`。
 
 MCP 授权与上面的本地 API 授权分别创建、分别撤销。在设置页更换只读令牌后，用新值更新环境变量并重新启动客户端。[Claude Code 的 MCP 配置说明](https://code.claude.com/docs/en/mcp)
 

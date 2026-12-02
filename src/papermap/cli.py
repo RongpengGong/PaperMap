@@ -450,6 +450,149 @@ def cmd_status(args: argparse.Namespace) -> int:
     return 0
 
 
+def _print_query(name: str, data, as_json: bool) -> None:
+    import json
+
+    if as_json or not isinstance(data, dict):
+        print(data if isinstance(data, str) else json.dumps(data, ensure_ascii=False, indent=1))
+        return
+    if name == "card":
+        p = data["paper"]
+        print(f"[paper {p['id']}] {p['first_author'] or '?'} {p['year'] or ''} — {p['title']} — "
+              f"{p['journal'] or ''} — DOI {p['doi'] or 'none'}\n{p['url']}\n")
+        print(data["card"])
+    elif name == "pages":
+        p = data["paper"]
+        print(f"[paper {p['id']}] {p['title']} — {data['page_count']} pages")
+        for pg in data["pages"]:
+            print(f"\n[p.{pg['page']}] {pg['url']}\n{pg['text']}")
+        if data["next_start"]:
+            print(f"\n…stopped; continue with --start {data['next_start']}")
+    elif name == "compare":
+        print(data["markdown"] or "No papers with cards.")
+    elif name in ("papers", "search"):
+        for it in data["items"]:
+            if name == "papers":
+                print(f"[paper {it['id']}] {it['first_author'] or '?'} {it['year'] or ''} — {it['title']} — "
+                      f"{it['journal'] or ''}" + (f"\n    {it['one_sentence']}" if it["one_sentence"] else ""))
+            else:
+                where = f"p.{it['page']}" if it["page"] else it["kind"]
+                print(f"[paper {it['paper_id']}] {it['who']} — {it['title']} ({where}, {it['kind']})\n"
+                      f"    {it['snippet']}\n    {it['url']}")
+        for j in data.get("jots", []):
+            print(f"[jot {j['id']}] (the user's own note, not evidence) {j['snippet']}")
+        if not data["items"]:
+            print("No results.")
+        if data.get("next_offset"):
+            print(f"…more with --offset {data['next_offset']}")
+    elif name == "questions":
+        for q in data["items"]:
+            print(f"[question {q['id']}] {q['title']} — {q['excerpts']} excerpts\n    judgment: "
+                  f"{q['judgment'] or '(none yet)'}")
+        if not data["items"]:
+            print("No research questions.")
+    elif name == "evidence":
+        print(f"[question {data['id']}] {data['title']}\nCurrent judgment: {data['judgment'] or '(none yet)'}")
+        for g in data["gaps"] or []:
+            print(f"Gap ({g['status']}): {g['text']}")
+        for paper in data["papers"]:
+            print(f"\n[paper {paper['paper_id']}] {paper['first_author'] or '?'} {paper['year'] or ''} — "
+                  f"{paper['title']} — DOI {paper['doi'] or 'none'}")
+            for e in paper["evidence"]:
+                quote = f"“{e['quote']}”" if e["source"] != "region" else f"[figure region {e['region_label'] or ''}]"
+                print(f"  - [{e['stance']}] p.{e['page']} {quote}" + (f"\n    note: {e['note']}" if e.get("note") else "")
+                      + f"\n    {e['url']}")
+    elif name == "resources":
+        for r in data["items"]:
+            print(f"{r['accession']} ({r['label']}, {r['role'] or 'role not stated'}) — paper {r['paper_id']} "
+                  f"{r['first_author'] or '?'} {r['year'] or ''}, p.{r['page']}\n    {r['context'] or ''}")
+        if not data["items"]:
+            print("No data resources.")
+    else:  # scopes
+        print(json.dumps(data, ensure_ascii=False, indent=1))
+
+
+def cmd_query(args: argparse.Namespace) -> int:
+    """Read-only lookups for people and AI agents; never writes to the library."""
+    from . import query
+
+    cfg = cfgmod.load(args.config)
+    base = _web_url(cfg, "").rstrip("/")
+    kd = cfg.knowledge_dir
+    what = args.what
+    try:
+        with query.open_library(cfg.db_path) as reg:
+            if what == "scopes":
+                data = query.scopes(reg)
+            elif what == "papers":
+                data = query.papers(reg, base, args.scope, args.contains, args.limit, args.offset)
+            elif what == "search":
+                data = query.search(reg, base, kd, " ".join(args.terms), args.scope, args.limit, args.offset)
+            elif what == "card":
+                data = query.card(reg, base, kd, args.paper_id)
+            elif what == "pages":
+                data = query.pages(reg, base, kd, args.paper_id, args.start, args.end, args.max_chars)
+            elif what == "questions":
+                data = query.questions(reg, base, args.contains)
+            elif what == "evidence":
+                data = query.evidence(reg, base, args.question_id, args.stance)
+            elif what == "compare":
+                data = query.compare(reg, base, args.paper_id, args.scope)
+            elif what == "resources":
+                data = query.resources(reg, base, args.scope, args.kind, args.contains)
+            else:  # cite
+                data = query.cite(reg, args.paper_id, args.scope, args.format)
+    except (query.NotFound, ValueError, FileNotFoundError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    _print_query(what, data, args.json)
+    return 0
+
+
+def _add_query_parser(sub) -> None:
+    p = sub.add_parser("query", aliases=["q"], help="read-only lookups in the library (for you and AI agents)",
+                       description="Read-only: nothing here changes the library. Links open in the running app. "
+                                   "Scopes: star, f:<field slug>, c:<group id>, u:<purpose tag>, p:<project id> "
+                                   "(list them with `papermap query scopes`).")
+    p.add_argument("--json", action="store_true", help="print JSON instead of text")
+    qs = p.add_subparsers(dest="what", required=True)
+    qs.add_parser("scopes", help="fields, groups, purpose tags and projects usable as --scope")
+    q = qs.add_parser("papers", help="list library papers (newest first)")
+    q.add_argument("--scope", default="")
+    q.add_argument("--contains", default="", help="words in title / first author / journal / DOI")
+    q.add_argument("--limit", type=int, default=40)
+    q.add_argument("--offset", type=int, default=0)
+    q = qs.add_parser("search", help="full-text search over PDF pages, cards, notes and translations")
+    q.add_argument("terms", nargs="+", help='terms are ANDed; quote a phrase as \'"tumor microenvironment"\'')
+    q.add_argument("--scope", default="")
+    q.add_argument("--limit", type=int, default=15)
+    q.add_argument("--offset", type=int, default=0)
+    q = qs.add_parser("card", help="a paper's card (design, methods, findings, limitations)")
+    q.add_argument("paper_id", type=int)
+    q = qs.add_parser("pages", help="a paper's PDF text with page numbers, for quoting")
+    q.add_argument("paper_id", type=int)
+    q.add_argument("--start", type=int, default=1)
+    q.add_argument("--end", type=int)
+    q.add_argument("--max-chars", type=int, default=24000)
+    q = qs.add_parser("questions", help="the user's research questions and current judgments")
+    q.add_argument("--contains", default="")
+    q = qs.add_parser("evidence", help="saved excerpts for a research question (with page and link)")
+    q.add_argument("question_id", type=int)
+    q.add_argument("--stance", choices=["all", "supports", "opposes", "pending"], default="all")
+    q = qs.add_parser("compare", help="comparison table built from cards (Markdown; --json for rows)")
+    q.add_argument("paper_id", type=int, nargs="*")
+    q.add_argument("--scope", default="")
+    q = qs.add_parser("resources", help="data accessions (GEO, SRA, EGA …) and code repositories")
+    q.add_argument("--scope", default="")
+    q.add_argument("--kind", default="", help="e.g. geo, sra, github")
+    q.add_argument("--contains", default="")
+    q = qs.add_parser("cite", help="BibTeX or RIS for papers")
+    q.add_argument("paper_id", type=int, nargs="*")
+    q.add_argument("--scope", default="")
+    q.add_argument("--format", choices=["bibtex", "ris"], default="bibtex")
+    p.set_defaults(func=cmd_query)
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="papermap", description="Local literature knowledge map")
     ap.add_argument("--config", help=f"config.yaml path (default: ${cfgmod.CONFIG_ENV} or ~/PaperMap/config.yaml)")
@@ -504,6 +647,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("status", help="show library summary")
     p.add_argument("--limit", type=int, default=30)
     p.set_defaults(func=cmd_status)
+    _add_query_parser(sub)
     return ap
 
 

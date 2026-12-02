@@ -718,3 +718,20 @@ mobile_lan.py 负责网络身份及勾选范围，mobile_sync.py 负责将页码
 - **阅读器右键空白处**（没选中文字时）：「用另一个 PDF 替换…」和「在访达中显示这个 PDF」（Windows 为资源管理器；显示的是当前阅读器里的版本或补充材料）。替换走 `POST /paper/<id>/replace-pdf` → `Pipeline.replace_pdf`：新 PDF 放进论文文件夹并成为默认显示的版本，原 PDF 保留为另一个版本（摘录和标注仍指向原页，并在新文件里逐条核对）。DOI 属于另一篇论文的、已经在显示的、用预印本换正式版的会被拒绝。补充材料不显示「替换」。手机远程页面对该接口一律拒绝。
 - 测试：`tests/test_versions.py` 后两项。
 - **滚动卡顿**（2026-11-30）：PyMuPDF 画页面时持有 GIL（每页约 70 ms），而桌面窗口的事件也要在同一个 Python 进程里拿 GIL，所以首次显示的页面（新 PDF、新缩放比例）会让整个界面滑动卡顿。页面图片改由 `reader._render_pool()`（spawn 的进程池，最多 2 个）在独立进程里画，结果照旧缓存在 `cache/render/`；工作进程出错时退回本进程绘制。打包版的 `packaging/launcher.py` 需要 `multiprocessing.freeze_support()`；工作进程每 2 秒检查父进程，应用崩溃或被强制退出后自行结束。实测主进程最长停顿从 67 ms 降到 6 ms。
+
+## 20. 工作台（2026-12-02 用户确认方向）
+
+用户希望 PaperMap 能像终端里的 Claude Code 一样读、分析、修改本地文件（改已有 Word、生成 Word / Excel、分析数据）。讨论后的决定：
+
+- **做成 PaperMap 里的独立窗口「工作台」**，不另做软件。安装、模型设置、MCP 授权共用。
+- **不自己造 AI 引擎**：工作台是 ACP 客户端，驱动外部引擎（DeepSeek Harness `dsh --profile acp`、Antigravity `agy acp`、Codex、Claude Code），用户在设置里选。只有 DeepSeek Key 的朋友用 DeepSeek Harness（MIT，开发者预览版，官方说明无沙箱、未审计；Python SDK 只提供 macOS 14+ arm64 / Windows x64 / Linux，Intel Mac 不支持）。
+- **项目 = 用户自由选择的一个或几个文件夹**，引擎的工作目录设在那里。
+- **工作文件夹内全部自动执行**（用户选择）；ACP 的权限申请在文件夹内自动放行、文件夹外仍询问。每次会话开始前给文件夹拍快照（APFS 克隆），可按会话、按文件撤销。分享给朋友的版本默认「改动前确认」。
+- **文献库保持只读**：引擎经 MCP 与只读 `papermap` 命令查询；卡片、证据等知识库改动仍走「提议 → 用户确认」。工作文件夹里的文件会发给所选引擎的模型服务商，界面需提示。
+- 界面三栏：左 项目文件树 + 会话；中 对话与每一步操作（可停止、追加指令）；右 预览（Word 修订痕迹、Excel、图、PDF、文本差异）+ 撤销时间线。
+- 科研任务模板（提示词 + Word / Excel / 作图辅助脚本）：按审稿意见改稿并写回复信；对照证据与反证改讨论（修订痕迹 + 出处）；Table 1 / 统计表；分析 CSV 出图；投稿自查。
+- 不做：自己的模型循环、自己的沙箱、引擎计费、在线协作。
+
+**顺序**：① 只读 `papermap` 查询命令 + 补全 MCP 工具（原文段落、论文列表、对比表、数据资源、参考文献导出）→ ② ACP 窗口（先接 DeepSeek Harness 与 Antigravity）+ 快照撤销 → ③ 右栏预览 → ④ 科研任务模板。
+
+**状态**：第 ① 步已完成（2026-12-02）。`query.py` 是共用的只读查询层（`ReadOnlyRegistry`：`mode=ro` + `query_only`，不建表、不迁移），`papermap query`（别名 `q`）提供 scopes / papers / search / card / pages / questions / evidence / compare / resources / cite，默认文字、`--json` 输出 JSON；MCP 新增 `list_scopes`、`list_papers`、`search_in_scope`、`read_pages`、`compare_papers`、`data_resources`、`export_citations`。`Pipeline.pdf_for` 改用 `query.pdf_for`。说明见 `extension_examples/GUIDE.md`。测试：`tests/test_query.py`、`tests/test_mcp_api.py::test_mcp_workbench_tools`；全量 603 项通过。

@@ -15,7 +15,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from .. import evidence, notecards, search
+from .. import evidence, notecards, query, search
 from ..registry import Registry
 from .plugin_api import LocalToken, MAX_ID, PAPER_FIELDS, check_local_request
 
@@ -29,6 +29,9 @@ After = Annotated[int, Field(ge=0, le=MAX_ID)]
 Identifier = Annotated[int, Field(ge=1, le=MAX_ID)]
 Query = Annotated[str, Field(min_length=1, max_length=256)]
 Stance = Literal["all", "supports", "opposes", "pending"]
+Scope = Annotated[str, Field(max_length=200, description="'' whole library; star; f:<field slug>; c:<group id>; "
+                                                         "u:<purpose tag>; p:<project id> (see list_scopes)")]
+PaperIds = Annotated[list[Identifier], Field(max_length=200)]
 
 
 def _base(ctx: Context) -> str:
@@ -165,6 +168,79 @@ def _server(db_path: Path, knowledge_dir: Path | None = None) -> FastMCP:
             return {"id": data["id"], "title": data["title"], "judgment": data["judgment"], "gaps": data["gaps"],
                     "url": f"{base}/evidence?question={question_id}", "papers": list(groups.values()),
                     "next_cursor": candidate[limit-1][0]["id"] if len(candidate) > limit else None}
+
+    @contextmanager
+    def open_query():
+        # Same read-only guarantees, with the Registry helpers the shared query module uses.
+        with query.open_library(db_path) as reg:
+            yield reg
+
+    def run_query(fn, *args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except query.NotFound as exc:
+            raise ToolError(str(exc)) from None
+        except ValueError as exc:
+            raise ToolError(str(exc)) from None
+
+    def need_knowledge():
+        if knowledge_dir is None:
+            raise ToolError("The knowledge folder is not available")
+        return knowledge_dir
+
+    @read_tool
+    def list_scopes() -> dict[str, Any]:
+        """Fields, groups, purpose tags and research projects, each with the scope string that limits
+        list_papers, search_in_scope, compare_papers, data_resources and export_citations to those papers."""
+        with open_query() as reg:
+            return query.scopes(reg)
+
+    @read_tool
+    def list_papers(ctx: Context, scope: Scope = "", contains: Annotated[str, Field(max_length=256)] = "",
+                    offset: After = 0, limit: PageSize = 40) -> dict[str, Any]:
+        """Library papers, newest first, with their one-sentence conclusion. Filter by scope and by words in
+        title, first author, journal or DOI. Follow next_offset for more."""
+        with open_query() as reg:
+            return run_query(query.papers, reg, _base(ctx), scope, contains, limit, offset)
+
+    @read_tool
+    def search_in_scope(query_text: Query, scope: Scope, ctx: Context, offset: After = 0,
+                        limit: PageSize = 15) -> dict[str, Any]:
+        """Like search_library, but only inside one scope (a project, group, field, purpose tag or starred)."""
+        with open_query() as reg:
+            return run_query(query.search, reg, _base(ctx), knowledge_dir, query_text, scope, limit, offset)
+
+    @read_tool
+    def read_pages(paper_id: Identifier, ctx: Context, start: Annotated[int, Field(ge=1, le=5000)] = 1,
+                   end: Annotated[int | None, Field(ge=1, le=5000)] = None) -> dict[str, Any]:
+        """The PDF text of a paper with one-based page numbers and a reader link per page, about 24 000
+        characters per call; continue from next_start. Use it to quote the exact sentence and page."""
+        kd = need_knowledge()
+        with open_query() as reg:
+            return run_query(query.pages, reg, _base(ctx), kd, paper_id, start, end)
+
+    @read_tool
+    def compare_papers(ctx: Context, paper_ids: PaperIds | None = None, scope: Scope = "") -> dict[str, Any]:
+        """A comparison table built from the papers' cards (question, species/tissue, sample size, platforms,
+        cohorts, methods, tools, findings, limitations, generated data). Card content is unverified context;
+        check claims against read_pages before relying on them. Give paper_ids or a scope."""
+        with open_query() as reg:
+            return run_query(query.compare, reg, _base(ctx), paper_ids, scope)
+
+    @read_tool
+    def data_resources(ctx: Context, scope: Scope = "", kind: Annotated[str, Field(max_length=40)] = "",
+                       contains: Annotated[str, Field(max_length=256)] = "") -> dict[str, Any]:
+        """Data accessions (GEO, SRA, EGA, ArrayExpress, PRIDE …) and code repositories found in the papers'
+        full text, with the sentence and one-based page where they appear."""
+        with open_query() as reg:
+            return run_query(query.resources, reg, _base(ctx), scope, kind, contains)
+
+    @read_tool
+    def export_citations(paper_ids: PaperIds | None = None, scope: Scope = "",
+                         format: Literal["bibtex", "ris"] = "bibtex") -> dict[str, Any]:
+        """BibTeX or RIS for the given papers or scope, from Crossref metadata."""
+        with open_query() as reg:
+            return {"format": format, "text": run_query(query.cite, reg, paper_ids, scope, format)}
 
     return server
 
