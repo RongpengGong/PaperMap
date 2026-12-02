@@ -20,7 +20,7 @@ from typing import Callable
 
 log = logging.getLogger(__name__)
 
-_state = {"quitting": False, "window": None, "on_files": None, "shutdown": None}
+_state = {"quitting": False, "window": None, "on_files": None, "shutdown": None, "base": "", "workbench": None}
 
 
 def exit_now(cleanup: Callable[[], None] | None = None, code: int = 0) -> None:
@@ -93,11 +93,35 @@ class JsApi:
     def pick_folder(self) -> str | None:
         import webview
 
-        w = _state["window"]
+        w = webview.active_window() or _state["window"]
         if w is None:
             return None
         res = w.create_file_dialog(webview.FileDialog.FOLDER)
         return res[0] if res else None
+
+
+    def open_workbench(self, path: str = "/workbench") -> bool:
+        """The workbench gets its own window (CLAUDE.md §20); a second call brings it back."""
+        import webview
+
+        if not path.startswith("/workbench"):
+            path = "/workbench"
+        w = _state["workbench"]
+        if w is not None:
+            w.load_url(_state["base"] + path)
+            w.show()
+            w.restore()
+            return True
+        w = webview.create_window("PaperMap · 工作台", _state["base"] + path, width=1440, height=900,
+                                  min_size=(960, 600), js_api=JsApi(), text_select=True,
+                                  background_color="#FFFFFF")
+
+        def closed():
+            _state["workbench"] = None
+
+        w.events.closed += closed
+        _state["workbench"] = w
+        return True
 
 
 def show_window() -> None:
@@ -201,6 +225,7 @@ def run(cfg, reg, pipe, background: bool, start_page: str = "/") -> int:
     _wait_for(base + "/static/style.css")
 
     _state["on_files"] = lambda paths: import_files(paths, cfg.imported_dir, pipe.handle_path)
+    _state["base"] = base
     if sys.platform == "darwin":
         _install_mac_delegate()
 

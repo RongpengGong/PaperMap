@@ -88,6 +88,9 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
                 yield {"papermap_mcp": transport}
             finally:
                 await run_in_threadpool(mobile.close)
+                bench = getattr(app.state, "workbench", None)
+                if bench is not None:
+                    await run_in_threadpool(bench.shutdown)
 
     app = FastAPI(title="PaperMap", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.add_route("/mcp", mcp_api.ReadOnlyEndpoint(registry), methods=["POST", "GET", "DELETE"])
@@ -2834,6 +2837,9 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
     from .projects_routes import mount_projects
 
     mount_projects(app, config, registry, render, json_body, md_html)
+    from .workbench_routes import mount_workbench
+
+    mount_workbench(app, config, registry, render, json_body, _reveal)
 
     mount_writing(app, config, registry, pipeline, render, json_body, md_html, _gettext, _check_csrf, csrf_token, _flat_tree)
     from .digest_routes import mount_digest

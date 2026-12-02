@@ -735,3 +735,12 @@ mobile_lan.py 负责网络身份及勾选范围，mobile_sync.py 负责将页码
 **顺序**：① 只读 `papermap` 查询命令 + 补全 MCP 工具（原文段落、论文列表、对比表、数据资源、参考文献导出）→ ② ACP 窗口（先接 DeepSeek Harness 与 Antigravity）+ 快照撤销 → ③ 右栏预览 → ④ 科研任务模板。
 
 **状态**：第 ① 步已完成（2026-12-02）。`query.py` 是共用的只读查询层（`ReadOnlyRegistry`：`mode=ro` + `query_only`，不建表、不迁移），`papermap query`（别名 `q`）提供 scopes / papers / search / card / pages / questions / evidence / compare / resources / cite，默认文字、`--json` 输出 JSON；MCP 新增 `list_scopes`、`list_papers`、`search_in_scope`、`read_pages`、`compare_papers`、`data_resources`、`export_citations`。`Pipeline.pdf_for` 改用 `query.pdf_for`。说明见 `extension_examples/GUIDE.md`。测试：`tests/test_query.py`、`tests/test_mcp_api.py::test_mcp_workbench_tools`；全量 603 项通过。
+
+**第 ② 步已完成（2026-12-02）**：侧边栏「工作台」（`/workbench`；桌面版点它会打开独立窗口 `JsApi.open_workbench`，`?win=1` 隐藏侧栏）。
+- `workbench/acp.py` 是通用 ACP 客户端（stdio，不声明 fs / terminal 能力，引擎用自己的工具和沙箱）；`engines.py` 列出 DeepSeek Harness（`dsh --profile acp`）、Antigravity（`agy acp --sandbox`）和自定义命令（`config.workbench.custom_command`，沙箱未知）。启动引擎时 PATH 前加 `<data>/workbench/bin/papermap`（指向本程序的只读查询），DeepSeek Harness 没有自己的 Key 时沿用 PaperMap 配置的 DeepSeek Key。
+- 实测：DeepSeek Harness 的 ACP 配置自带 workspace-write 沙箱（写文件和 shell 都只能写工作目录，越界会转成权限申请），**不要再套 macOS sandbox-exec**（嵌套后它的 shell 全部失败）。它不会为工作目录内的操作申请权限。
+- `runner.py`：每个打开的会话一个引擎进程（空闲 20 分钟关闭）；每次提问前用 clonefile 给项目全部文件夹拍快照（`<data>/workbench/snapshots/<会话>/<轮>/`，跳过 .git / node_modules 等，超过 2 万个文件或需复制超过 2 GB 时不拍并提示）；第一轮附工作规则（只改项目文件夹、用 `papermap query` 查文献、引用要逐字原句加页码、查不到写 [source needed]、回复语言随输出语言）；引擎重启后附最近 6 轮的回顾。权限申请：开启「自动执行」且涉及的路径都在项目文件夹内 → 自动允许；否则在对话里等用户选（15 分钟超时视为拒绝）。停止 = `session/cancel`。
+- 撤销：单个文件恢复到某一轮之前，或整个项目恢复到某一轮之前（之后各轮也一并撤销）；那一轮新建的文件移到快照旁的 `undone/`，不直接删除。删除项目或对话不动用户文件夹。
+- 数据：`wb_projects`、`wb_sessions`、`wb_turns`、`wb_events`（`rev` 递增，页面按 rev 轮询增量）。手机远程页面一律拒绝 `/workbench`、`/api/workbench`。
+- 测试：`tests/test_workbench.py` + `tests/fixtures/fake_acp_agent.py`（模拟引擎：写文件、申请权限、慢速可停止、调用 `papermap query`）。浏览器里用模拟引擎验收过新建项目、对话、改动差异、整轮撤销；另用真实 DeepSeek Harness 在临时库跑通一轮（沙箱内调用 `papermap query`、改文件、撤销复原）。全量 614 项通过。
+- 尚未做：右栏 Word / Excel 预览（第 ③ 步）、科研任务模板（第 ④ 步）；Antigravity 和自定义引擎只用模拟引擎测过协议，未实机跑。

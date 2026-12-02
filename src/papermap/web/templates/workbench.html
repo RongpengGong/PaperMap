@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}{{ _("工作台 - PaperMap") }}{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/workbench.css?v={{ static_v }}">{% endblock %}
+{% block content_class %}wb-content{% endblock %}
+{% block content %}
+<script>if (new URLSearchParams(location.search).get("win")) document.body.classList.add("wb-standalone");</script>
+<div class="wb" id="wb" data-project="{{ project_id }}" data-session="{{ session_id }}">
+  <aside class="wb-left" aria-label="{{ _("项目与文件") }}">
+    <div class="wb-row">
+      <select id="wb_project" aria-label="{{ _("项目") }}">
+        {% for p in projects %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}
+        <option value="new">{{ _("＋ 新建项目…") }}</option>
+      </select>
+    </div>
+    <form id="wb_new" class="wb-card" hidden>
+      <h3>{{ _("新建工作台项目") }}</h3>
+      <label class="small">{{ _("名称") }}<input type="text" name="name" maxlength="120" placeholder="{{ _("可留空，用第一个文件夹的名字") }}"></label>
+      <div class="small">{{ _("文件夹（AI 只在这些文件夹里自动改文件；第一个是它的工作目录）") }}</div>
+      <ul class="wb-folders" data-folders></ul>
+      <div class="wb-row"><input type="text" data-folder-input placeholder="{{ _("粘贴文件夹路径，或点「选择」") }}"><button type="button" class="ghost-btn" data-pick>{{ _("选择") }}</button><button type="button" class="ghost-btn" data-add>{{ _("添加") }}</button></div>
+      <label class="small">{{ _("引擎") }}<select name="engine">
+        {% for e in engines %}<option value="{{ e.id }}" {{ 'disabled' if not e.ready }}>{{ _("自定义 ACP 命令") if e.id == 'custom' else e.label }}{{ '' if e.ready else ' · ' ~ _("未安装") }}</option>{% endfor %}
+      </select></label>
+      <label class="small wb-check"><input type="checkbox" name="auto_approve" checked> {{ _("在这些文件夹里自动执行，不逐条确认") }}</label>
+      <p class="small muted">{{ _("文件夹里的文件内容会发给所选引擎的模型服务商。每次提问前 PaperMap 会给文件夹拍快照，可以撤销 AI 的改动。文献库只能查询，不会被修改。") }}</p>
+      <div class="wb-row"><button type="submit">{{ _("新建") }}</button><button type="button" class="secondary" data-cancel>{{ _("取消") }}</button><span class="err-text small" data-err></span></div>
+    </form>
+    <section id="wb_project_panel" hidden>
+      <div class="wb-head-row"><h3 data-name></h3><button type="button" class="ghost-btn small" data-edit title="{{ _("文件夹、引擎和自动执行") }}">{{ _("设置") }}</button></div>
+      <div class="wb-settings wb-card" data-settings hidden>
+        <ul class="wb-folders" data-folders></ul>
+        <div class="wb-row"><input type="text" data-folder-input placeholder="{{ _("粘贴文件夹路径，或点「选择」") }}"><button type="button" class="ghost-btn" data-pick>{{ _("选择") }}</button><button type="button" class="ghost-btn" data-add>{{ _("添加") }}</button></div>
+        <label class="small">{{ _("引擎") }}<select data-engine>
+          {% for e in engines %}<option value="{{ e.id }}" {{ 'disabled' if not e.ready }}>{{ _("自定义 ACP 命令") if e.id == 'custom' else e.label }}{{ '' if e.ready else ' · ' ~ _("未安装") }}</option>{% endfor %}
+        </select></label>
+        <label class="small wb-check"><input type="checkbox" data-auto> {{ _("在这些文件夹里自动执行，不逐条确认") }}</label>
+        <label class="small">{{ _("自定义 ACP 命令（选「自定义」引擎时使用）") }}<input type="text" data-custom value="{{ (engines|selectattr('id','equalto','custom')|first).command }}" placeholder="npx @zed-industries/claude-code-acp"></label>
+        <div class="wb-row"><button type="button" data-save>{{ _("保存") }}</button><button type="button" class="secondary danger" data-delete>{{ _("删除项目") }}</button><span class="err-text small" data-err></span></div>
+        <p class="small muted">{{ _("删除项目只删除对话和快照，不会动你的文件夹。") }}</p>
+      </div>
+      <div class="wb-files" data-files aria-label="{{ _("文件") }}"></div>
+      <div class="wb-head-row"><h4>{{ _("对话") }}</h4><button type="button" class="ghost-btn small" data-new-session>{{ _("＋ 新对话") }}</button></div>
+      <ul class="wb-sessions" data-sessions></ul>
+    </section>
+    <p class="muted small" id="wb_empty" {{ 'hidden' if projects }}>{{ _("先新建一个项目：选你的稿件、数据所在的文件夹，然后像在终端里用 AI 一样让它读、改、分析这些文件。") }}</p>
+  </aside>
+
+  <section class="wb-mid" aria-label="{{ _("对话") }}">
+    <header class="wb-mid-head">
+      <strong data-title>{{ _("工作台") }}</strong>
+      <span class="muted small" data-engine-state></span>
+      <span class="grow"></span>
+      <span data-options class="wb-options"></span>
+    </header>
+    <div class="wb-log" id="wb_log" aria-live="polite"></div>
+    <form class="wb-composer" id="wb_composer">
+      <textarea rows="3" name="text" placeholder="{{ _("例如：按 reviewer.docx 里的意见逐条修改 manuscript.docx，改动写进新文件，并写一份回复信") }}" aria-label="{{ _("要做的事") }}" disabled></textarea>
+      <div class="wb-row"><span class="muted small" data-hint>{{ _("⌘↩ 发送") }}</span><span class="grow"></span>
+        <button type="button" class="secondary" data-stop hidden>{{ _("停止") }}</button>
+        <button type="submit" data-send disabled>{{ _("发送") }}</button></div>
+    </form>
+  </section>
+
+  <aside class="wb-right" aria-label="{{ _("改动") }}">
+    <div class="wb-head-row"><h3>{{ _("改动") }}</h3></div>
+    <p class="muted small">{{ _("每次提问前拍一次快照。可以撤销单个文件，或把文件夹恢复到某一轮之前。") }}</p>
+    <div data-turns></div>
+    <div class="wb-diff" data-diff hidden><div class="wb-head-row"><strong data-diff-name></strong><span class="grow"></span><button type="button" class="ghost-btn small" data-diff-close>×</button></div><pre data-diff-body></pre></div>
+  </aside>
+</div>
+{% endblock %}
+{% block scripts %}<script src="/static/workbench.js?v={{ static_v }}"></script>{% endblock %}
