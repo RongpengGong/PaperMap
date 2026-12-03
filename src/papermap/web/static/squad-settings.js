@@ -74,7 +74,9 @@
       card.querySelectorAll("[data-enable]").forEach(cb => { if (!cb.checked) (disabled[cb.dataset.enable] = disabled[cb.dataset.enable] || []).push(role); });
     });
     return { budget: $("sqs_budget").value, parallel: +$("sqs_parallel").value, default_cap_usd: +$("sqs_cap").value,
-             max_calls: +$("sqs_calls").value, external: $("sqs_external").checked, handoff_quotes: $("sqs_handoff").checked, roles, disabled };
+             max_calls: +$("sqs_calls").value, external: $("sqs_external").checked,
+             external_sources: [...document.querySelectorAll("input[name=sqs_src]:checked")].map(x => x.value), handoff_quotes: $("sqs_handoff").checked,
+             plan_effort: $("sqs_plan_effort") ? $("sqs_plan_effort").value : "medium", roles, disabled };
   }
   document.querySelectorAll("[data-estimate]").forEach(td => { td.textContent = window.pmSquadCost(JSON.parse(td.dataset.estimate)); });
   if (remote) return;

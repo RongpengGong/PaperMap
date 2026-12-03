@@ -31,8 +31,8 @@ DENIED = re.compile(r"""^/(
   | api/backup | api/update | api/updates | shutdown
   | api/extensions | extensions | plugins | api/plugins | mcp
   | api/import | import | bulk | api/demo | zotero | api/zotero | events/stream
-  | paper/[0-9]+/reveal | paper/[0-9]+/replace-pdf | api/skills/install | api/knowledge
-  | workbench | api/workbench
+  | paper/[0-9]+/reveal | paper/[0-9]+/replace-pdf | paper/[0-9]+/attach-pdf | api/skills/install | api/knowledge
+  | workbench | api/workbench | api/tracking/lenses | api/tracking/screen
 )(/|$|\?|\.)""", re.X)
 
 _HOP = {"connection", "keep-alive", "proxy-connection", "transfer-encoding", "te", "trailer", "upgrade",

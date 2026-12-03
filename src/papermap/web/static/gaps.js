@@ -10,7 +10,7 @@
   function refresh(el) {
     const panel = el && el.closest(".panel");
     if (panel && window.pmOpenPaper) window.pmOpenPaper(panel.dataset.paper, false);
-    else location.reload();
+    else window.pmSoftReload();
   }
   const foundMsg = n => n ? `${t("在库里找到")} ${n} ${t("篇可能相关的论文")}` : t("库里暂时没有匹配的论文；以后导入新论文时会自动对照");
 
@@ -56,12 +56,12 @@
     refresh(card);
   });
 
-  // gaps on the evidence notebook
-  const box = document.getElementById("gaps"); if (!box) return;
-  const qid = box.dataset.question;
-  const newForm = box.querySelector("[data-gap-form]");
-  box.querySelector("[data-gap-new]").addEventListener("click", () => { newForm.hidden = false; newForm.text.focus(); });
-  box.addEventListener("click", async e => {
+  // gaps on the evidence notebook (delegated: a soft refresh may swap the section)
+  if (!document.getElementById("gaps")) return;
+  const inGaps = el => el && el.closest && el.closest("#gaps");
+  document.addEventListener("click", async e => {
+    const box = inGaps(e.target); if (!box) return;
+    if (e.target.closest("[data-gap-new]")) { const f = box.querySelector("[data-gap-form]"); f.hidden = false; f.text.focus(); return; }
     if (e.target.closest("[data-gap-cancel]")) { e.target.closest("form").hidden = true; return; }
     const b = e.target.closest("[data-gap-act]"); if (!b) return;
     const gap = b.closest("[data-gap]"), gid = gap.dataset.gap, act = b.dataset.gapAct;
@@ -74,22 +74,24 @@
     b.disabled = false;
     if (!j.ok) { say(j.message || t("操作失败")); return; }
     if (act === "regen" || act === "reopen") say(foundMsg(j.found));
-    location.reload();
+    window.pmSoftReload();
   });
-  box.addEventListener("submit", async e => {
+  document.addEventListener("submit", async e => {
+    const box = inGaps(e.target); if (!box) return;
     e.preventDefault();
     const f = e.target, btn = f.querySelector("[type=submit]");
     btn.disabled = true;
     let j;
     if (f.matches("[data-gap-form]")) {
       if (!f.terms.value.trim()) say(t("正在生成检索词…"));
-      j = await post(`/api/evidence/questions/${qid}/gaps`, { text: f.text.value, terms: f.terms.value });
+      j = await post(`/api/evidence/questions/${box.dataset.question}/gaps`, { text: f.text.value, terms: f.terms.value });
     } else {
       j = await post(`/api/gaps/${f.closest("[data-gap]").dataset.gap}`, { action: "edit", terms: f.terms.value });
     }
     btn.disabled = false;
     if (!j.ok) { say(j.message || t("保存失败")); return; }
     say(foundMsg(j.found));
-    setTimeout(() => location.reload(), 600);
+    if (f.matches("[data-gap-form]")) { f.reset(); f.hidden = true; }
+    window.pmSoftReload();
   });
 })();

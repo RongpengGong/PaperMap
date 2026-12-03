@@ -16,6 +16,10 @@ from ..squad import tools as squad_tools
 
 STATUS = {"queued": "排队中", "running": "进行中", "stopping": "正在停止", "stopped": "已停止", "done": "已完成",
           "error": "出错", "cancelled": "已取消"}
+# what the live progress view needs: who waits on a model since when, and what each member is thinking
+LIVE_RUN = ("started_at", "lead_since", "lead_busy", "lead_model", "lead_turns")
+LIVE_TASK = ("busy_since", "busy", "thought", "steps", "max_steps", "model")
+MAIN = runtime.M.MAIN_MODEL  # stored in Chinese (an i18n key); shown in the UI language
 PROPOSAL_KINDS = {"evidence": "证据摘录", "judgment": "判断草稿", "gap": "证据缺口", "question": "新研究问题",
                   "take_in": "收进文献库", "skip": "跳过候选", "collect": "收录库外论文"}
 
@@ -51,7 +55,7 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
         if len(goal) > 2000:
             raise ValueError("目标太长了（最多 2000 字）。")
         defaults = models.settings(config)
-        params: dict = {"parallel": max(1, min(4, int(body.get("parallel") or defaults["parallel"])))}
+        params: dict = {"parallel": max(1, min(runtime.MAX_PARALLEL, int(body.get("parallel") or defaults["parallel"])))}
         if key == "review":
             if not goal:
                 raise ValueError("请写下综述的题目。")
@@ -167,11 +171,16 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
                       stances={k: tr(str(v)) for k, v in evidence.STANCES.items()},
                       dimensions={k: tr(str(v)) for k, v in evidence.DIMENSIONS.items()})
 
+    def model_label(v: str) -> str:
+        return tr(MAIN) + v[len(MAIN):] if v.startswith(MAIN) else v
+
     @app.get("/api/squads/{rid}/state")
     def squad_state(rid: int, after: int = 0):
         run = get_run(rid)
+        run["lead_model"] = model_label(run["lead_model"])
         tasks = store.tasks(registry, rid)
         for t in tasks:
+            t["model"] = model_label(t["model"])
             t["summary_html"] = md_html(t["result"]["summary"]) if t["result"] and t["result"].get("summary") else ""
             t.pop("result_json", None)
         events = store.events(registry, rid, after)
@@ -185,7 +194,7 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
                 reply = (t["result"] or {}).get("reply")
                 t["reply_html"] = chat.page_links(md_html(reply)) if reply else ""
         return {"run": {k: run[k] for k in ("id", "status", "message", "cap_usd", "spent_usd", "estimate_usd", "calls",
-                                            "title", "goal", "result_path", "dropped")},
+                                            "title", "goal", "result_path", "dropped", *LIVE_RUN)}, "now": now_iso(),
                 "result_html": md_html(run["result_md"]) if run["result_md"] else "",
                 "tasks": tasks, "events": events, "proposals": store.proposals(registry, rid)}
 
@@ -368,15 +377,17 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
     def squad_brief(rid: int):
         """A compact view for the chat drawer's progress card."""
         run = get_run(rid)
+        run["lead_model"] = model_label(run["lead_model"])
         names = member_labels_of(run)
         label = (lambda k: names.get(k, k))
-        tasks = [{"key": x["key"], "member": label(x["member"]), "title": x["title"], "status": x["status"]}
-                 for x in store.tasks(registry, rid)]
+        tasks = [{"key": x["key"], "member": label(x["member"]), "title": x["title"], "status": x["status"],
+                  **{k: x[k] for k in LIVE_TASK}, "model": model_label(x["model"])} for x in store.tasks(registry, rid)]
         pending = len(store.proposals(registry, rid, "pending"))
         return {"ok": True, "id": rid, "status": run["status"], "status_label": tr(STATUS.get(run["status"], run["status"])),
                 "template_label": run_label(run["template"], run["params"]), "title": run["title"],
                 "spent_usd": run["spent_usd"], "cap_usd": run["cap_usd"], "message": tr(run["message"]) if run["message"] else "",
-                "tasks": tasks, "pending": pending,
+                "tasks": tasks, "pending": pending, "now": now_iso(), "lead_label": label("lead"),
+                **{k: run[k] for k in LIVE_RUN},
                 "result_html": chat.page_links(md_html(run["result_md"])) if run["result_md"] else ""}
 
     # ---------------------------------------------------------------- squad settings: who uses which model
@@ -419,10 +430,12 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
             c["role_label"] = names.get(c["role"], c["role"])
         review = evaluate.latest(registry)
         return render(request, "squad_settings.html", roster=roster, s=s, role_order=models.ROLE_ORDER,
+                      external_sources=models.EXTERNAL_SOURCES,
                       review=review, es=evaluate.eval_settings(config), review_due=evaluate.due(registry),
                       period=evaluate.PERIOD_DAYS,
                       role_labels=labels, role_uses=role_uses(), tiers={k: tr(str(v)) for k, v in models.TIERS.items()},
                       role_tiers=models.ROLE_TIERS, budgets={k: tr(str(v)) for k, v in models.BUDGETS.items()},
+                      plan_efforts={k: tr(str(v)) for k, v in models.PLAN_EFFORTS.items()},
                       optional=sorted(models.OPTIONAL), templates=[{"key": t.key, "label": tr(str(t.label)),
                                                                      "members": list(t.members)} for t in roles.TEMPLATES.values()],
                       warning=warning, estimates=estimates, scorecards=cards)
@@ -562,7 +575,7 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
             raise ValueError("目标太长了（最多 2000 字）。")
         defaults = models.settings(config)
         params = {"team": team_snapshot(team, team_id),
-                  "parallel": max(1, min(4, int(body.get("parallel") or defaults["parallel"])))}
+                  "parallel": max(1, min(runtime.MAX_PARALLEL, int(body.get("parallel") or defaults["parallel"])))}
         return params, goal, team["name"] + "：" + goal.splitlines()[0][:60]
 
     def cap_from(body: dict) -> float:

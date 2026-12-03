@@ -10,7 +10,7 @@
   function refresh(card) {
     const panel = card && card.closest(".panel");
     if (panel && window.pmOpenPaper) window.pmOpenPaper(panel.dataset.paper, false);
-    else location.reload();
+    else window.pmSoftReload();
   }
 
   document.addEventListener("change", async e => {

@@ -189,6 +189,9 @@ class Pipeline:
         if existing is not None:
             if register_only:
                 return "existing"
+            if existing["status"] == "awaiting_pdf":  # the PDF a taken-in paper was waiting for
+                self._fill_awaiting(existing["id"], p, sha, st, verified, meta)
+                return self.process_paper(existing["id"])
             if self._is_other_version(existing, verified):
                 # e.g. the published DOI was already known from the preprint's "is-preprint-of" link
                 return self._attach_version(existing, verified, meta, p, sha, st)
@@ -375,6 +378,80 @@ class Pipeline:
         self.reindex(paper_id)
         return {"file_id": fid, "kind": kind, "doi": new_doi,
                 "to_check": stats.get("changed", 0) + stats.get("missing", 0)}
+
+    def _fill_awaiting(self, paper_id: int, p: Path, sha: str, st, doi: str | None, meta: dict | None) -> None:
+        """A paper waiting for its PDF gets one: record the file and queue it like a new paper.
+        What was known without the PDF (translations of title and abstract, PMID) is kept."""
+        row = self.registry.get_paper(paper_id)
+        old = json.loads(row["meta_json"] or "{}")
+        fields: dict = {"status": "new", "status_detail": None}
+        if meta:
+            merged = {**old, **{k: v for k, v in meta.items() if v not in (None, "", [])}}
+            fields.update(meta_json=merged, title=meta.get("title") or row["title"], year=meta.get("year") or row["year"],
+                          journal=meta.get("journal") or row["journal"],
+                          first_author=_first_author(meta) or row["first_author"],
+                          abstract=meta.get("abstract") or row["abstract"],
+                          openalex_id=meta.get("openalex_id") or row["openalex_id"])
+            if meta.get("authors"):
+                fields["authors_json"] = meta["authors"]
+        if doi and not row["doi"]:
+            fields["doi"] = doi
+        if doi:
+            self.registry.add_doi(paper_id, doi, "preprint" if (meta or {}).get("type") == "posted-content" else "published")
+        self.registry.upsert_file(sha, str(p), st.st_size, st.st_mtime, paper_id)
+        self.registry.update_paper(paper_id, **fields)
+        self.registry.log("info", f"PDF added for a paper that was waiting for it: {p.name}", paper_id)
+
+    def attach_pdf(self, paper_id: int, src: Path) -> None:
+        """The user picks the PDF for a paper that is waiting for one (no free copy was found).
+        Checks it is this paper (a DOI on the PDF must be one of the paper's) and files a managed copy;
+        ``process_attached`` then writes the card. Raises ValueError with a message for the user."""
+        from .library import clone_copy
+
+        with self._lock:
+            row = self.registry.get_paper(paper_id)
+            if row is None:
+                raise ValueError("找不到这篇论文")
+            if row["status"] != "awaiting_pdf":
+                raise ValueError("这篇论文已经有 PDF 了；要换成别的 PDF，请在阅读器里右键「用另一个 PDF 替换」。")
+            sha = document_revision(src)
+            known = self.registry.file_by_sha(sha)
+            if known is not None and known["paper_id"] not in (None, paper_id):
+                other = self.registry.get_paper(known["paper_id"])
+                raise ValueError(f"这个 PDF 已是另一篇论文的文件：{(other['title'] if other else '')[:80]}")
+            info = read_info(src, cache=ocr.cache_for(src, self.config.data_dir))
+            if info.error:
+                raise ValueError("无法读取这个 PDF，请检查文件是否损坏或加密。")
+            if info.is_supplement:
+                raise ValueError("这个 PDF 看起来是补充材料，不是论文正文。")
+            candidates = doimod.rank_candidates(doimod.from_pdf_metadata(info.info, info.xmp),
+                                                doimod.from_pages(info.first_pages), doimod.from_filename(src))
+            try:
+                verified, meta, _src = self._verify(candidates[:5], info.title_guess, info.first_pages_text)
+            except MetadataUnavailable:
+                verified, meta = None, None
+            own = {doimod.normalize(r["doi"]) for r in self.registry.query(
+                "SELECT doi FROM paper_dois WHERE paper_id=?", (paper_id,))} | ({doimod.normalize(row["doi"])} if row["doi"] else set())
+            if verified and own and doimod.normalize(verified) not in own:
+                related = self._find_related_work(meta or {})
+                if related is None or related["id"] != paper_id:
+                    raise ValueError(f"这个 PDF 的 DOI 是 {verified}，不是这篇论文。")
+            if verified and not own:  # a paper known only by PMID or title: the PDF's DOI must not be another paper's
+                other = self.registry.paper_by_doi(verified)
+                if other is not None and other["id"] != paper_id:
+                    raise ValueError(f"这个 PDF 是库里另一篇论文：{(other['title'] or '')[:80]}")
+            if not verified and row["title"] and info.title_guess and \
+                    title_similarity(row["title"], info.title_guess, info.first_pages_text) < 60:
+                raise ValueError("这个 PDF 的题目和这篇论文对不上，请检查是否选错了文件。")
+            self.config.imported_dir.mkdir(parents=True, exist_ok=True)
+            dest = self.config.imported_dir / f"{sha[:16]}.pdf"
+            if not dest.exists():
+                clone_copy(src, dest)
+            self._fill_awaiting(paper_id, dest, sha, dest.stat(), verified, meta)
+
+    def process_attached(self, paper_id: int) -> str:
+        with self._lock:
+            return self._resume_if_pending(paper_id) or "known"
 
     def _new_version(self, pid: int, old_meta: dict, meta: dict, sha: str, kind: str, doi: str) -> None:
         """Keep the other version's PDF next to the first one and check the user's excerpts against it."""

@@ -12,7 +12,7 @@
     <div class="ev-actions"><button type="button" class="secondary" id="cancel-question">{{ _("取消") }}</button><button type="submit">{{ _("保存问题") }}</button></div>
   </form>
   {% if selected %}
-  <div class="ev-filters"><label for="question-filter">{{ _("研究问题") }}</label>
+  <div class="ev-filters" data-soft="ev-filters"><label for="question-filter">{{ _("研究问题") }}</label>
     <select id="question-filter">{% for question in questions %}<option value="{{ question.id }}"{% if selected.id == question.id %} selected{% endif %}>{{ question.title }}（{{ question.total }}）</option>{% endfor %}</select>
     <a class="ghost-btn" id="evidence-export" href="/evidence/{{ selected.id }}.md" download="{{ _("PaperMap-证据-") }}{{ selected.id }}.md">{{ _("导出 Markdown") }}</a>
   </div>
@@ -21,7 +21,7 @@
     <a href="/evidence?question={{ selected.id }}" {% if not comparison %}aria-current="page"{% endif %}>{{ _("摘录与笔记") }}</a>
     <a href="/evidence?question={{ selected.id }}&amp;view=compare" {% if comparison %}aria-current="page"{% endif %}>{{ _("证据对照") }}</a>
   </nav>
-  <div class="ev-fields" data-question="{{ selected.id }}">
+  <div class="ev-fields" data-soft="ev-fields" data-question="{{ selected.id }}">
     <span class="muted small">{{ _("挂在学科") }}</span>
     {% for f in linked_fields %}<span class="group-chip"><a href="/field/{{ f.slug }}">{{ fname(f) }}</a><button type="button" data-unlink-field="{{ f.id }}" title="{{ _("从这个学科移除") }}">×</button></span>{% endfor %}
     {% set mine = linked_fields|map(attribute='id')|list %}
@@ -30,17 +30,17 @@
   </div>
   {% if comparison %}{% include "_evidence_comparison.html" %}{% include "_dataset_overlap.html" %}{% endif %}
   {% from "_jot_links.html" import jot_backlinks %}{{ jot_backlinks(jot_links) }}
-  <section class="gaps" id="gaps" data-question="{{ selected.id }}">
+  <section class="gaps" id="gaps" data-soft="gaps" data-question="{{ selected.id }}">
     <div class="gaps-head"><h2 class="ev-question-title">{{ _("还缺什么证据") }}</h2>
       <button type="button" class="secondary" data-gap-new>{{ _("＋ 记一个缺口") }}</button></div>
     <p class="muted small">{{ _("写下这个问题还缺的证据。导入新论文时，PaperMap 会用全文检索（不花模型费用）对照这些缺口，可能相关时提醒你，并给出值得先读的段落。是否真的补上，由你读过后决定。") }}</p>
-    <form class="gap-form" data-gap-form hidden>
+    <form class="gap-form" data-soft="gap-new" data-gap-form hidden>
       <label>{{ _("缺少的证据") }}<input type="text" name="text" maxlength="300" required placeholder="{{ _("例如：还没有在人体样本里验证 CXCL12 的作用") }}"></label>
       <label>{{ _("检索词（可选，逗号分隔）") }}<input type="text" name="terms" maxlength="800" placeholder="{{ _("留空则自动生成：已连接模型时生成英文检索词，否则取描述里的英文词") }}"></label>
       <div class="ev-actions"><button type="button" class="secondary" data-gap-cancel>{{ _("取消") }}</button><button type="submit">{{ _("保存缺口") }}</button></div>
     </form>
     {% for g in gaps %}
-    <article class="gap" data-gap="{{ g.id }}" data-status="{{ g.status }}">
+    <article class="gap" data-soft="gap-{{ g.id }}" data-gap="{{ g.id }}" data-status="{{ g.status }}">
       <div class="gap-row">
         <span class="gap-status" data-status="{{ g.status }}">{{ g.status_label }}</span>
         <span class="gap-text">{{ g.text }}</span>
@@ -64,7 +64,7 @@
     {% endfor %}
   </section>
   {% if not comparison %}{% for e in entries %}
-  <article class="ev-entry" id="evidence-{{ e.id }}" data-entry="{{ e.id }}">
+  <article class="ev-entry" id="evidence-{{ e.id }}" data-soft="entry-{{ e.id }}" data-entry="{{ e.id }}">
     <div class="ev-entry-head"><span class="ev-stance" data-stance="{{ e.stance }}">{{ stances[e.stance] }}</span>
       <div class="muted small">{{ sources[e.source] }} {{ _("· 第") }} {{ e.page+1 }} {{ _("页") }}</div></div>
     {% if e.source == 'region' %}<a class="ev-region-link" href="{{ anchor_path(e) }}">
@@ -87,10 +87,10 @@
       <div class="ev-actions"><button type="button" class="secondary" data-cancel>{{ _("取消") }}</button><button type="submit">{{ _("保存修改") }}</button></div>
     </form>
   </article>
-  {% else %}<p class="ev-empty">{{ _("这个问题还没有摘录。在 PDF 中选中原文，点击「摘到证据笔记」即可添加。") }}</p>{% endfor %}{% endif %}
+  {% else %}<p class="ev-empty" data-soft="entry-empty">{{ _("这个问题还没有摘录。在 PDF 中选中原文，点击「摘到证据笔记」即可添加。") }}</p>{% endfor %}{% endif %}
   {% include "_reuse_evidence.html" %}
-  {% if update_cards %}<h2 class="ev-question-title">{{ _("新论文带来的变化") }}</h2>
-  {% for u in update_cards %}{{ ucard(u, 'paper_only', update_outcomes) }}{% endfor %}{% endif %}
+  <div data-soft="ev-updates">{% if update_cards %}<h2 class="ev-question-title">{{ _("新论文带来的变化") }}</h2>
+  {% for u in update_cards %}{{ ucard(u, 'paper_only', update_outcomes) }}{% endfor %}{% endif %}</div>
   {% else %}<p class="ev-empty">{{ _("新建一个研究问题，或在阅读 PDF 时选中原文，点击「摘到证据笔记」。不同论文的摘录可以放在同一问题下。") }}</p>{% endif %}
   <p class="err-text small" id="notebook-error" role="alert" hidden></p>
 </div>

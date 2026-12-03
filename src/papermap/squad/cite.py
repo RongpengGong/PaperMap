@@ -124,7 +124,8 @@ def readable(registry: Registry, run_id: int, text: str, knowledge_dir: Path | N
         w = store.get_work(registry, run_id, n)
         if not w:
             return ""
-        link = f"https://doi.org/{w['doi']}" if w.get("doi") else ""
+        link = (f"https://doi.org/{w['doi']}" if w.get("doi") else
+                f"https://pubmed.ncbi.nlm.nih.gov/{w['pmid']}/" if w.get("pmid") else "")
         label = f"{(w.get('title') or '')[:60]}… {w.get('year') or ''}"
         return f"[{label}]({link})" if link else f"({label})"
 

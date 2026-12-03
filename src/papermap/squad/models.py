@@ -30,7 +30,9 @@ ROLE_ORDER = ["lead", "searcher", "screener", "reader", "connector", "critic", "
 OPTIONAL = {"critic", "connector"}  # may be switched off per squad type
 BUDGETS = {"economy": L("省钱"), "balanced": L("均衡"), "quality": L("质量优先")}
 DEFAULTS = {"budget": "balanced", "parallel": 4, "default_cap_usd": 0.5, "max_calls": 200, "external": True,
-            "handoff_quotes": True, "roles": {}, "disabled": {}}
+            "external_sources": ["openalex", "pubmed"], "handoff_quotes": True, "plan_effort": "medium", "roles": {}, "disabled": {}}
+EXTERNAL_SOURCES = {"openalex": "OpenAlex", "pubmed": "PubMed"}
+PLAN_EFFORTS = {"": L("与队长相同"), "low": L("低"), "medium": L("中")}
 CLI_PROVIDERS = {"claude_cli": 2, "antigravity_acp": 2}  # local CLI per call: at most this many at once
 VENDORS = [(r"gemini|orchestrator", "Google"), (r"claude|opus|sonnet|haiku", "Anthropic"),
            (r"gpt|o\d|chatgpt", "OpenAI"), (r"deepseek", "DeepSeek"), (r"glm|zhipu", "智谱"),
@@ -117,6 +119,8 @@ def settings(config) -> dict:
     out.update({k: raw[k] for k in DEFAULTS if k in raw})
     if out["budget"] not in BUDGETS:
         out["budget"] = "balanced"
+    out["external_sources"] = [x for x in EXTERNAL_SOURCES if x in (out.get("external_sources") or [])] \
+        or list(EXTERNAL_SOURCES)
     roles = {}
     for role in ROLE_ORDER:
         r = (raw.get("roles") or {}).get(role) or {}
@@ -137,13 +141,20 @@ def validate(config, body: dict) -> dict:
     budget = body.get("budget", "balanced")
     out["budget"] = budget if budget in BUDGETS else "balanced"
     try:
-        out["parallel"] = max(1, min(4, int(body.get("parallel", 4))))
+        out["parallel"] = max(1, min(8, int(body.get("parallel", 4))))
         out["default_cap_usd"] = max(0.0, min(50.0, float(body.get("default_cap_usd", 0.5))))
         out["max_calls"] = max(10, min(1000, int(body.get("max_calls", 200))))
     except (TypeError, ValueError) as exc:
         raise ValueError("请检查数字设置。") from exc
     out["external"] = bool(body.get("external", True))
+    srcs = [x for x in EXTERNAL_SOURCES if x in (body.get("external_sources") or [])] \
+        if "external_sources" in body else list(EXTERNAL_SOURCES)
+    if out["external"] and not srcs:
+        raise ValueError("检索库外文献时至少选一个来源。")
+    out["external_sources"] = srcs or list(EXTERNAL_SOURCES)
     out["handoff_quotes"] = bool(body.get("handoff_quotes", True))
+    pe = str(body.get("plan_effort", "medium") or "")
+    out["plan_effort"] = pe if pe in PLAN_EFFORTS else "medium"
     roles = {}
     for role in ROLE_ORDER:
         r = (body.get("roles") or {}).get(role) or {}

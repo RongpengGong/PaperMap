@@ -8,6 +8,8 @@
   const esc = s => { const d = document.createElement("div"); d.textContent = s == null ? "" : String(s); return d.innerHTML; };
   const who = k => L.members[k] || (k === "user" ? t("你") : k === "system" ? "PaperMap" : k);
   let after = 0, tasks = [], timer = null, filter = "", lastStatus = "";
+  const live = window.pmSquadLive;
+  let where = null;  // task key -> column at the last draw (null before the first one: nothing animates then)
   const opened = new Set();
 
   async function post(url, body) {
@@ -24,19 +26,32 @@
     for (const [col, list] of Object.entries(cols)) {
       const box = document.querySelector(`.squad-col[data-col="${col}"]`);
       box.querySelector(".n").textContent = list.length || "";
-      box.querySelector(".squad-cards").innerHTML = list.map(tk => `
+      const cards = box.querySelector(".squad-cards");
+      const html = list.map(tk => `
         <details class="squad-task st-${esc(tk.status)}" data-key="${esc(tk.key)}" ${opened.has(tk.key) ? "open" : ""}>
           <summary><b>${esc(who(tk.member))}</b>${tk.final ? ` <span class="chip">${esc(t("最终报告"))}</span>` : ""}
             <span class="squad-task-title">${esc(tk.title)}</span>
             <span class="muted small">${esc(tk.key)}${tk.blocked_by.length ? " · " + esc(t("等待")) + " " + tk.blocked_by.map(esc).join(", ") : ""}
               · ${esc(t("{n} 步").replace("{n}", tk.steps))} · $${(tk.cost_usd || 0).toFixed(3)}
               ${tk.status === "error" ? " · " + esc(L.status.error) : tk.status === "cancelled" ? " · " + esc(L.status.cancelled) : ""}</span>
+            ${tk.status === "running" ? `<span class="small squad-task-live">${live.state(tk)}${tk.thought ? `<span class="sq-thought" style="display:block">${esc(tk.thought)}</span>` : ""}</span>` : ""}
           </summary>
           ${tk.instructions ? `<p class="small muted">${esc(tk.instructions)}</p>` : ""}
           ${tk.summary_html ? `<div class="md small">${tk.summary_html}</div>` : ""}
           <button type="button" class="link small" data-only="${esc(tk.key)}">${esc(t("只看它的过程"))}</button>
         </details>`).join("") || `<p class="muted small">—</p>`;
+      if (cards.dataset.html !== html) { cards.innerHTML = html; cards.dataset.html = html; }
     }
+    // a task that just moved column fades in there; one that just finished flashes
+    const now = {};
+    for (const tk of tasks) now[tk.key] = tk.status === "running" ? "running" : tk.status === "queued" ? "queued" : "done";
+    if (where && window.pmMotion) for (const [k, col] of Object.entries(now)) {
+      if (where[k] === col) continue;
+      const el = document.querySelector(`.squad-col[data-col="${col}"] .squad-task[data-key="${CSS.escape(k)}"]`);
+      if (!el) continue;
+      if (col === "done") window.pmMotion.flash(el); else window.pmMotion.enter(el);
+    }
+    where = now;
     const to = $("sq_to");
     if (to) {
       const cur = to.value;
@@ -50,6 +65,22 @@
     f.value = fv;
   }
 
+  // progress bar, elapsed time, and who is waiting on a model right now
+  function liveStrip(run) {
+    const box = $("sq_live");
+    const active = ["queued", "running", "stopping"].includes(run.status);
+    if (!active) { box.hidden = true; box.innerHTML = ""; box.dataset.html = ""; return; }
+    const lines = [];
+    const leadLine = live.lead(run, L.members.lead);
+    if (leadLine) lines.push(`<li>${leadLine}</li>`);
+    for (const tk of tasks.filter(x => x.status === "running"))
+      lines.push(`<li><b>${esc(who(tk.member))}</b> <i class="muted">${esc(tk.key)}</i> · ${live.state(tk)}${tk.thought ? `<div class="sq-thought">${esc(tk.thought)}</div>` : ""}</li>`);
+    if (!lines.length) lines.push(`<li class="muted">${esc(run.status === "queued" ? t("排队中，马上开始…") : run.status === "stopping" ? t("正在停止…") : t("正在安排下一步…"))}</li>`);
+    const html = `${live.bar(run, tasks)}<div class="small muted">${live.summary(run, tasks)}</div><ul class="sq-live-list small">${lines.join("")}</ul>`;
+    if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; }
+    box.hidden = false;
+  }
+
   function conversation(status) {
     const box = $("sq_chat");
     if (!box) return;
@@ -57,9 +88,10 @@
     const html = tasks.map(tk => {
       const reply = tk.reply_html || tk.summary_html;
       const waiting = !reply && (tk.status === "queued" || tk.status === "running") && busy;
+      const now = waiting && tk.status === "running" ? `<div class="small">${live.state(tk)}${tk.thought ? `<div class="sq-thought">${esc(tk.thought)}</div>` : ""}</div>` : "";
       return `<div class="sq-msg sq-me"><div>${esc(tk.instructions).replace(/\n/g, "<br>")}</div></div>
         <div class="sq-msg sq-them"><b class="small">${esc(who(tk.member))}</b>
-          ${reply ? `<div class="md">${reply}</div>` : `<p class="muted small">${esc(waiting ? t("正在回答…") : tk.status === "error" ? L.status.error : t("没有回复"))}</p>`}
+          ${reply ? `<div class="md">${reply}</div>` : now || `<p class="muted small">${esc(waiting ? t("正在回答…") : tk.status === "error" ? L.status.error : t("没有回复"))}</p>`}
           <span class="muted small">${esc(t("{n} 步").replace("{n}", tk.steps))} · $${(tk.cost_usd || 0).toFixed(3)}${tk.model ? " · " + esc(tk.model) : ""}</span></div>`;
     }).join("");
     if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; }
@@ -77,6 +109,7 @@
       body = `<code>${esc(e.text)}</code><details class="small"><summary>${esc(t("结果"))}</summary><pre>${esc(data.observation)}</pre></details>`;
     if (e.kind === "done") body = esc(t("完成。")) + (data.pending ? " " + esc(t("有 {n} 条提议等你确认。").replace("{n}", data.pending)) : "");
     if (e.kind === "start") body = esc(t("开始：")) + esc(e.text);
+    if (e.kind === "think") body = `<span class="sq-thought">💭 ${esc(e.text)}</span>`;
     if (e.kind === "user") body = (e.task_key && e.task_key !== "lead" ? `→ ${esc(e.task_key)} ` : `→ ${esc(L.members.lead)} `) + esc(e.text);
     const li = document.createElement("li");
     li.className = `sq-ev ev-${e.kind}`;
@@ -135,17 +168,25 @@
     try { s = await (await fetch(`/api/squads/${id}/state?after=${after}`)).json(); } catch (_) { timer = setTimeout(poll, 4000); return; }
     tasks = s.tasks;
     const run = s.run;
+    live.sync(s.now);
     $("sq_status").textContent = L.status[run.status] || run.status;
     $("sq_status").className = `chip sq-${run.status}`;
     $("sq_money").textContent = `$${run.spent_usd.toFixed(3)}` + (run.cap_usd > 0 ? ` / $${run.cap_usd.toFixed(2)}` : "") + ` · ${t("{n} 次调用").replace("{n}", run.calls)}`;
     $("sq_msg").textContent = run.message || "";
     if ($("sq_stop")) $("sq_stop").hidden = !["queued", "running"].includes(run.status);
     board();
+    liveStrip(run);
     if (solo) conversation(run.status);
     const ol = $("sq_events");
-    for (const e of s.events) { ol.appendChild(eventLine(e)); after = Math.max(after, e.id); }
+    const first = after === 0;
+    for (const e of s.events) {
+      const li = eventLine(e); ol.appendChild(li); after = Math.max(after, e.id);
+      if (!first && window.pmMotion) window.pmMotion.enter(li);
+    }
     drawProposals(s.proposals);
+    live.tick();
     if (s.result_html && !solo) {
+      if ($("sq_result_box").hidden && !first) $("sq_result_box").classList.add("pm-swap");
       $("sq_result_box").hidden = false; $("sq_result").innerHTML = s.result_html;
       $("sq_result_path").textContent = run.result_path;
     }
@@ -166,7 +207,13 @@
       const card = act.closest(".squad-prop"), edits = {};
       card.querySelectorAll("[data-edit]").forEach(x => { edits[x.dataset.edit] = x.value; });
       act.disabled = true;
-      try { await post(`/api/squads/proposals/${card.dataset.pid}`, { action: act.dataset.act, edits }); card.querySelectorAll("button").forEach(b => b.disabled = true); act.blur(); poll(); }
+      try {
+        await post(`/api/squads/proposals/${card.dataset.pid}`, { action: act.dataset.act, edits });
+        card.querySelectorAll("button").forEach(b => b.disabled = true); act.blur();
+        await poll();
+        const fresh = document.querySelector(`.squad-prop[data-pid="${card.dataset.pid}"]`);
+        if (fresh && window.pmMotion) window.pmMotion.flash(fresh);
+      }
       catch (err) { card.querySelector(".sq-perr").textContent = err.message; act.disabled = false; }
     }
   });

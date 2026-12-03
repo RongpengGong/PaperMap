@@ -1,4 +1,4 @@
-{% set names = {'new':_('等待处理'),'extracting':_('处理中…'),'doi_unverified':_('DOI 待确认'),'skipped_supplement':_('补充材料'),'error':_('出错'),'ignored':_('已忽略')} %}
+{% set names = {'awaiting_pdf':_('缺 PDF'),'new':_('等待处理'),'extracting':_('处理中…'),'doi_unverified':_('DOI 待确认'),'skipped_supplement':_('补充材料'),'error':_('出错'),'ignored':_('已忽略')} %}
 {% for p in papers %}
 <a class="paper-row {{ 'selected' if p.id == selected }}" href="/?id={{ p.id }}" data-id="{{ p.id }}" draggable="true">
   <span class="t">{% if p.status == 'done' and p.read_status == 'unread' %}<i class="unread-dot" title="{{ _("未读") }}"></i>{% endif %}{{ p.title or _("(无标题)") }}</span>

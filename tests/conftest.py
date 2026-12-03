@@ -150,6 +150,13 @@ class FakeCompletions:
         elif "triage new papers against their own library" in system:
             ids = re.findall(r"\[(C\d+)\]", kwargs["messages"][-1]["content"])
             content = json.dumps({"ranks": [{"id": i, "score": 8, "reason": "和你的缺口直接相关"} for i in ids]})
+        elif "screen new papers for ONE topic" in system:
+            self.screen_calls = getattr(self, "screen_calls", 0) + 1
+            user = kwargs["messages"][-1]["content"]
+            q = (re.findall(r"\[(Q\d+)\]", user) or [""])[0]
+            ranks = [{"id": i, "score": 9 if "fibroblast" in t.lower() else 2, "reason": "命中课题" if "fibroblast" in t.lower() else "无关",
+                      "question": q if "fibroblast" in t.lower() else ""} for i, t in re.findall(r"^\[(C\d+)\] (.*)$", user, re.M)]
+            content = json.dumps({"ranks": ranks})
         elif "discussing ONE paper with its reader" in system or "think about a page of their own literature library" in system:
             self.chat_calls = getattr(self, "chat_calls", 0) + 1
             content = f"成纤维细胞在边缘富集 [p.1]。（第 {self.chat_calls} 次回答）"

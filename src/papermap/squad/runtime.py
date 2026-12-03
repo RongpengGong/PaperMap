@@ -12,11 +12,12 @@ import logging
 import math
 import sqlite3
 import threading
+import time
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from datetime import datetime
 
 from ..jobs import _worker_lock
-from ..llm import BudgetExceeded, LLMError, LLMNotConfigured, compute_cost
+from ..llm import BudgetExceeded, LLMError, LLMNotConfigured, PlanLimit, compute_cost
 from ..registry import now_iso
 from . import cite, roles, store, teams, tools
 from . import messages as M
@@ -24,10 +25,16 @@ from . import models
 
 log = logging.getLogger(__name__)
 
+EFFORT_ORDER = ["minimal", "low", "medium", "high", "xhigh", "max"]
 MAX_TASKS = 40
 MAX_LEAD_TURNS = 12
 MAX_CALLS = 200            # also bounds subscription runs, whose calls cost nothing here
 DEFAULT_PARALLEL = 4
+MAX_PARALLEL = 8
+RATE_LIMIT_WAITS = (8, 20)  # seconds to wait before retrying a rate-limited subscription (then: next model)
+FULL_STEPS = 2              # a member sees its last FULL_STEPS steps' tool results in full; older ones shortened
+OLD_RESULT_CHARS = 700
+NOTES_CHARS = 6000
 HISTORY_CHARS = 45000
 DONEISH = ("done", "error", "cancelled")
 LANGS = {"zh": "Simplified Chinese (keep gene, method and software names in English)", "en": "English",
@@ -54,10 +61,14 @@ Reply with ONE JSON object:
  "finish": false}}
 
 Rules:
-- Tasks run in parallel unless blocked_by says otherwise; keep them independent where you can.
+- Tasks run in parallel unless blocked_by says otherwise. Use blocked_by ONLY when a task needs another task's
+  RESULT as its input; a task that can look things up on its own (search the library, read a card) starts at once.
 - blocked_by may only name existing tasks or tasks listed earlier in the same reply.
 - Exactly one task has "final": true, given to the '{final}' member and blocked by the work it summarises; its report is the team's result.
 - At most {max_tasks} tasks in total. Do not repeat work that is already done; read the board.
+- Size the team to the question. A narrow question (one fact, one figure, a yes/no about one paper) needs ONE
+  reader task plus the final task; use more members only when the question really has several parts. The
+  assignment below describes a full plan for a broad question; do not use every member just because they exist.
 - After results come in you may add follow-up tasks (for example a second reader when a search found more papers).
 - Set "finish": true only when every task is done, failed or cancelled and nothing more is worth doing.
 - The researcher may send follow-up messages; follow them.
@@ -74,9 +85,11 @@ MEMBER_SYSTEM = """You are the '{member}' on a research team inside PaperMap, a 
 {brief}
 
 You work in steps. Each reply is ONE JSON object, either
-{{"actions": [{{"tool": "tool name", "args": {{...}}}}], "done": false}}
+{{"thought": "one short sentence for the researcher: what you do next and why",
+ "notes": "optional: facts, page numbers and verbatim quotes from the results you just saw that you will need later",
+ "actions": [{{"tool": "tool name", "args": {{...}}}}], "done": false}}
 (one to four tool calls; you see their results in the next step), or, when your task is complete,
-{{"done": true, "result": {{"summary": "your report in Markdown"}}}}
+{{"thought": "one short sentence: what your report concludes", "done": true, "result": {{"summary": "your report in Markdown"}}}}
 
 TOOLS:
 {catalog}
@@ -87,7 +100,10 @@ Rules:
   findings to what the researcher was thinking ("this bears on your idea that … [J3f9a1c2e]"), never to support a finding.
 - Tools that start with propose_ only file a suggestion for the researcher; they change nothing by themselves.
 - Stay within your task; do not do other members' work.
-- Write your report in {lang}; keep quotations in their original language.
+- Tool results from more than {full_steps} steps ago are shortened in later steps. Copy anything you will quote or
+  cite (with [P#] and p.N) into "notes"; your notes are kept and shown to you every step.
+- Write thought and your report in {lang}; keep quotations in their original language. The thought is shown live
+  to the researcher while you work: plain words, no paper ids, at most about 25 words.
 """
 
 
@@ -180,6 +196,8 @@ class SquadRunner:
                     db.execute("UPDATE squad_runs SET status='stopped', updated_at=? WHERE status='stopping'", (now_iso(),))
                     db.execute("UPDATE squad_tasks SET status='queued' WHERE status='running' AND run_id IN "
                                "(SELECT id FROM squad_runs WHERE status IN ('queued','stopped'))")
+                    db.execute("UPDATE squad_tasks SET busy_since='', busy='' WHERE busy_since!=''")
+                    db.execute("UPDATE squad_runs SET lead_since='', lead_busy='' WHERE lead_since!=''")
                     if not db.execute("SELECT 1 FROM squad_runs WHERE status='queued' LIMIT 1").fetchone():
                         lock.close()
                         lock = None
@@ -198,8 +216,8 @@ class SquadRunner:
                     if row is None:
                         lock.close()
                         return
-                    db.execute("UPDATE squad_runs SET status='running', message='', updated_at=? WHERE id=?",
-                               (now_iso(), row["id"]))
+                    db.execute("UPDATE squad_runs SET status='running', message='', started_at=?, updated_at=? "
+                               "WHERE id=?", (now_iso(), now_iso(), row["id"]))
                 self.execute(row["id"])
         except sqlite3.ProgrammingError as exc:  # the library was closed under us (app exit, tests)
             if "closed database" not in str(exc).lower():
@@ -270,16 +288,67 @@ class Squad:
             self.clients[pick["key"]] = make_client(pick["eff"], float(self.config.llm.get("timeout_s", 180)))
         return self.clients[pick["key"]]
 
-    def ask(self, system: str, user: str, validate, purpose: str, key: str, role: str = "lead"):
+    def _effort_capped(self, pick: dict, cap: str) -> dict | None:
+        """``pick``'s connection with its reasoning effort lowered to ``cap`` when it is set higher
+        and the model offers ``cap``; otherwise ``pick['eff']`` unchanged."""
+        if cap not in EFFORT_ORDER:
+            return pick["eff"]
+        eff = pick["eff"] if pick["eff"] is not None else self.config.effective_llm()
+        cur = eff.get("reasoning_effort") or ""
+        if cur not in EFFORT_ORDER or EFFORT_ORDER.index(cur) <= EFFORT_ORDER.index(cap):
+            return pick["eff"]
+        offered = next((c.get("efforts") or [] for c in models.choices(self.config) if c["key"] == pick["key"]), [])
+        return {**eff, "reasoning_effort": cap} if cap in offered else pick["eff"]
+
+    def _busy(self, key: str, what: str, label: str = "") -> None:
+        """Show that ``key`` (a task, or '' for the lead) now waits on a model doing ``what``; '' clears it."""
+        since = now_iso() if what else ""
+        try:
+            if key:
+                cols = {"busy_since": since, "busy": what}
+                if what:
+                    cols["model"] = label
+                store.set_task(self.reg, self.run_id, key, **cols)
+            else:
+                store.set_run(self.reg, self.run_id, lead_since=since, lead_busy=what,
+                              **({"lead_model": label} if what else {}))
+        except sqlite3.ProgrammingError:  # library closed under us
+            pass
+
+    def ask(self, system: str, user: str, validate, purpose: str, key: str, role: str = "lead",
+            busy: str = "think", effort_cap: str = ""):
         """One model call for ``role``. If its model fails (signed out, quota, removed, unusable
-        replies), the next candidate takes over for the rest of the run, ending with the main model."""
+        replies), the next candidate takes over for the rest of the run, ending with the main model.
+        While waiting, the task (or the lead) shows as busy with ``busy`` since now."""
+        waits = 0
         while True:
             self.guard()
             pick = self.models.pick(role)
+            eff = self._effort_capped(pick, effort_cap) if effort_cap else pick["eff"]
+            label = pick["label"] or M.MAIN_MODEL
+            if eff is not pick["eff"] and eff and pick["label"]:
+                label = pick["label"].rsplit(" · ", 1)[0] + f" · {eff['reasoning_effort']}"
+            self._busy(key, busy, label)
             try:
                 with self.models.gate(pick["provider"]):
                     res = self.llm.chat_json(system, user, validate, purpose=purpose, max_tokens=4000,
-                                             eff=pick["eff"], client=self._client(pick))
+                                             eff=eff, client=self._client(pick))
+            except PlanLimit as exc:  # the subscription's own limit, not the researcher's budget
+                if exc.transient and waits < len(RATE_LIMIT_WAITS):
+                    delay = RATE_LIMIT_WAITS[waits]
+                    waits += 1
+                    store.log(self.reg, self.run_id, role, "wait", f"{label}：{exc}", key, {"seconds": delay})
+                    self._busy(key, "wait", label)
+                    self._pause(delay)
+                    continue
+                if pick["key"] == "main" and pick["eff"] is None:
+                    raise
+                self.models.fail(pick["key"])
+                nxt = self.models.pick(role)
+                store.log(self.reg, self.run_id, role, "fallback", f"{pick['label'] or pick['key']} → "
+                          f"{nxt['label'] or M.MAIN_MODEL}", key, {"error": str(exc)[:300]})
+                waits = 0
+                continue
             except (BudgetExceeded, Stopped, CapReached):
                 raise
             except Exception as exc:  # noqa: BLE001 - try the next model of this role
@@ -290,9 +359,26 @@ class Squad:
                 store.log(self.reg, self.run_id, role, "fallback", f"{pick['label'] or pick['key']} → "
                           f"{nxt['label'] or M.MAIN_MODEL}", key, {"error": f"{type(exc).__name__}: {exc}"[:300]})
                 continue
+            finally:
+                self._busy(key, "")
             channel = models.vendor_channel(pick, self.config)
             store.add_cost(self.reg, self.run_id, key, res.cost_usd, channel)
+            if isinstance(self.abort, Stopped) or self._stopping():
+                raise Stopped()  # stopped while this call was out: its answer is not used
             return res
+
+    def _stopping(self) -> bool:
+        try:
+            return (store.get_run(self.reg, self.run_id) or {}).get("status") == "stopping"
+        except sqlite3.ProgrammingError:
+            return True
+
+    def _pause(self, seconds: float) -> None:
+        """Sleep, but give up at once when the researcher stops the run."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            self.guard()
+            time.sleep(min(1.0, end - time.monotonic()))
 
     # -- main loop
     def run(self) -> None:
@@ -302,7 +388,8 @@ class Squad:
             self.lead_turn()
         parallel = int(self.params.get("parallel") or self.s.get("parallel") or DEFAULT_PARALLEL)
         running: dict[Future, str] = {}
-        with ThreadPoolExecutor(max_workers=parallel, thread_name_prefix="squad-member") as pool:
+        pool = ThreadPoolExecutor(max_workers=min(parallel, MAX_PARALLEL), thread_name_prefix="squad-member")
+        try:
             while True:
                 if self.abort is None:
                     try:
@@ -310,6 +397,12 @@ class Squad:
                     except (Stopped, CapReached) as exc:
                         self.abort = exc
                 if self.abort is not None:
+                    if running and isinstance(self.abort, Stopped):
+                        # do not wait for calls still out: their tasks start over when the run resumes,
+                        # and their answers are thrown away when they arrive (see ask)
+                        for key in running.values():
+                            store.set_task(reg, self.run_id, key, status="queued", busy_since="", busy="")
+                        running.clear()
                     if running:
                         wait(list(running))
                         self._collect(running, all_done=True)
@@ -335,12 +428,24 @@ class Squad:
                 if self.solo:
                     break
                 run = store.get_run(reg, self.run_id)
-                if run["lead_turns"] >= MAX_LEAD_TURNS:
+                if run["lead_turns"] >= MAX_LEAD_TURNS or self._report_is_last(board):
                     break
                 added, finish = self.lead_turn(wave_end=True)
                 if finish or not added:
                     break
+        finally:
+            pool.shutdown(wait=not isinstance(self.abort, Stopped), cancel_futures=True)
         self.finalize()
+
+    @staticmethod
+    def _report_is_last(board: list[dict]) -> bool:
+        """The final report is written and nothing finished after it: the lead has nothing left to
+        review (follow-ups from the researcher still reach it at the top of the loop)."""
+        final = [t for t in board if t["final"] and t["status"] == "done"]
+        if not final:
+            return False
+        at = final[-1].get("finished_at") or ""
+        return bool(at) and all((t.get("finished_at") or "") <= at for t in board if t["status"] == "done")
 
     def _collect(self, running: dict[Future, str], all_done: bool = False) -> None:
         for fut in [f for f in running if f.done()]:
@@ -471,7 +576,9 @@ class Squad:
         ])
         system = LEAD_SYSTEM.format(final=self.t.final_member, max_tasks=MAX_TASKS, lang=_lang(self.config),
                                     roster=roles.roster(self.t), brief=self._brief())
-        res = self.ask(system, user, validate, "squad_lead", "", "lead")
+        first = not board
+        res = self.ask(system, user, validate, "squad_lead", "", "lead", busy="review" if board else "plan",
+                       effort_cap=str(self.s.get("plan_effort") or "") if first else "")
         d = res.data
         for x in d["add_tasks"]:
             store.add_task(reg, self.run_id, x["key"], x["member"], x["title"], x["instructions"], x["blocked_by"], x["final"])
@@ -494,7 +601,7 @@ class Squad:
             return
         ctx = tools.Ctx(self.pipeline, self.run_id, task["key"], member.key, self.scope_ids)
         system = MEMBER_SYSTEM.format(member=member.key, brief=member.brief, catalog=tools.catalog(member.tools),
-                                      lang=_lang(self.config))
+                                      lang=_lang(self.config), full_steps=FULL_STEPS)
         board = {t["key"]: t for t in store.tasks(reg, self.run_id)}
         inputs = []
         full = bool(self.s.get("handoff_quotes", True))
@@ -509,8 +616,9 @@ class Squad:
                         block += "\nVERBATIM QUOTES THIS TEAMMATE FILED:\n" + "\n".join(
                             f"- [P{q['paper_id']}] p.{q['page'] + 1}: \"{q['quote']}\"" for q in quotes[:20])
                 inputs.append(block)
-        history: list[tuple[str, str]] = []
-        notes: list[str] = []
+        history: list[tuple[str, str, int]] = []  # (call, result, step)
+        notes: list[str] = []  # messages from the researcher
+        jot = ""               # the member's own notes, carried across steps
 
         def validate(d: dict) -> list[str]:
             if d.get("done"):
@@ -528,31 +636,41 @@ class Squad:
             return []
 
         store.log(reg, self.run_id, member.key, "start", task["title"], task["key"])
+        store.set_task(reg, self.run_id, task["key"], max_steps=member.max_steps, thought="")
         for step in range(member.max_steps):
             notes += store.take_messages(reg, self.run_id, task["key"])
             last = step == member.max_steps - 1
-            user = self._member_prompt(task, inputs, notes, history, step, member.max_steps, last)
-            res = self.ask(system, user, validate, f"squad_{member.key}", task["key"], member.key)
-            store.set_task(reg, self.run_id, task["key"], steps=step + 1)
+            user = self._member_prompt(task, inputs, notes, history, step, member.max_steps, last, jot)
+            res = self.ask(system, user, validate, f"squad_{member.key}", task["key"], member.key,
+                           busy="write" if last else "think")
             d = res.data
+            thought = " ".join(str(d.get("thought") or "").split())[:300]
+            store.set_task(reg, self.run_id, task["key"], steps=step + 1, thought=thought)
+            if thought:
+                store.log(reg, self.run_id, member.key, "think", thought, task["key"])
             if d.get("done"):
                 summary = d["result"]["summary"].strip()
-                store.set_task(reg, self.run_id, task["key"], status="done", result={"summary": summary[:20000]})
+                store.set_task(reg, self.run_id, task["key"], status="done", result={"summary": summary[:20000]},
+                               finished_at=now_iso())
                 store.log(reg, self.run_id, member.key, "result", summary[:4000], task["key"])
                 return
             if last:
                 break
+            more = str(d.get("notes") or "").strip()
+            if more:
+                jot = (jot + "\n" + more).strip()[-NOTES_CHARS:]
             for a in d["actions"]:
                 obs = tools.call(ctx, a["tool"], a.get("args") or {}, member.tools)
                 brief = json.dumps(a.get("args") or {}, ensure_ascii=False)[:300]
                 store.log(reg, self.run_id, member.key, "action", f"{a['tool']} {brief}", task["key"],
                           {"observation": obs[:1500]})
-                history.append((f"{a['tool']}({brief})", obs))
-        summary = "（步数用完，未写完报告。）\n\n" + "\n".join(f"- {h[0]}" for h in history[-8:])
-        store.set_task(reg, self.run_id, task["key"], status="done", result={"summary": summary})
+                history.append((f"{a['tool']}({brief})", obs, step))
+        summary = "（步数用完，未写完报告。）\n\n" + (jot + "\n\n" if jot else "") + \
+            "\n".join(f"- {h[0]}" for h in history[-8:])
+        store.set_task(reg, self.run_id, task["key"], status="done", result={"summary": summary}, finished_at=now_iso())
         store.log(reg, self.run_id, member.key, "result", summary, task["key"])
 
-    def _member_prompt(self, task, inputs, notes, history, step, max_steps, last) -> str:
+    def _member_prompt(self, task, inputs, notes, history, step, max_steps, last, jot: str = "") -> str:
         if self.solo:
             parts = ["YOU ARE TALKING WITH THE RESEARCHER DIRECTLY (no team lead). Answer their latest message.", ""]
             earlier = [t for t in store.tasks(self.reg, self.run_id) if t["key"] != task["key"] and t["status"] == "done"]
@@ -568,7 +686,12 @@ class Squad:
                 parts += ["", scope]
         else:
             parts = [f"TEAM GOAL: {self.info['goal'] or self.t.label}", "",
-                     f"YOUR TASK ({task['key']}): {task['title']}", task["instructions"] or ""]
+                     f"YOUR TASK ({task['key']}): {task['title']}", task["instructions"] or "", "",
+                     "YOUR REPORT IS THE TEAM'S FINAL ANSWER: answer the goal directly, building on your teammates' results."
+                     if task["final"] else
+                     "YOUR REPORT IS INPUT FOR A TEAMMATE, NOT THE ANSWER: do not answer the team goal, do not write an "
+                     "introduction or conclusion. Report only what your task found, as compact bullets with [P#], p.N and "
+                     "short verbatim quotes (about 300 words at most)."]
             if self.scope_ids is not None:
                 parts += ["", f"SCOPE: {self.params['team'].get('scope_label', '')} — list_papers and search_library "
                           "show only papers in scope unless you pass all=true."]
@@ -576,11 +699,16 @@ class Squad:
             parts += ["", "RESULTS OF EARLIER TASKS YOU DEPEND ON:"] + inputs
         if notes:
             parts += ["", "MESSAGES FROM THE RESEARCHER (follow them):"] + [f"- {n}" for n in notes]
+        if jot:
+            parts += ["", "YOUR NOTES SO FAR:", jot]
         if history:
             parts += ["", "YOUR PREVIOUS ACTIONS AND THEIR RESULTS:"]
             budget, block = HISTORY_CHARS, []
-            for call, obs in reversed(history):
-                text = obs if budget > 4000 else obs[:600] + ("…" if len(obs) > 600 else "")
+            for call, obs, at in reversed(history):
+                recent = at >= step - FULL_STEPS
+                cut = OLD_RESULT_CHARS if not recent or budget <= 4000 else len(obs)
+                text = obs[:cut] + (" … (shortened; your notes keep what you copied, or call the tool again)"
+                                    if len(obs) > cut else "")
                 budget -= len(text)
                 block.append(f">>> {call}\n{text}")
             parts += list(reversed(block))

@@ -161,8 +161,9 @@ DEEP = Template(
         "plan, all tasks about this paper only: (1) a 'reader' task on the study design, sample and methods; "
         "(2) a second 'reader' task on the main results and what each key figure or table shows (with pages); "
         "(3) a 'critic' task on limitations, weak inferences and alternative explanations, blocked by both readers; "
-        "(4) a 'connector' task, blocked by both readers, that compares the paper with the researcher's own "
-        "library and research questions; (5) one final 'writer' task blocked by everything."),
+        "(4) a 'connector' task, NOT blocked (it starts at once and reads the paper's card itself), that compares "
+        "the paper with the researcher's own library and research questions; (5) one final 'writer' task blocked "
+        "by everything."),
     members={
         "reader": Member("reader", L("精读员"),
                          "You read the assigned part of ONE paper closely with find_in_paper and read_pages (the card "

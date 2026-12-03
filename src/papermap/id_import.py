@@ -174,7 +174,8 @@ def add_one(pipeline, kind: str, value: str, take_in=None) -> dict:
         return {**out, "status": "already", "candidate_id": cid}
     if res.get("downloaded"):
         return {**out, "status": "downloading", "candidate_id": cid}
-    return {**out, "status": "wanted", "candidate_id": cid, "landing": res.get("landing") or rec.get("landing") or ""}
+    return {**out, "status": "wanted", "candidate_id": cid, "paper_id": res.get("paper_id"),
+            "landing": res.get("landing") or rec.get("landing") or ""}
 
 
 # ------------------------------------------------------------------ background batches

@@ -32,7 +32,7 @@ from types import SimpleNamespace
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from .llm import BudgetExceeded
+from .llm import PlanLimit
 
 
 MODELS = [{"id": name, "label": name.title()} for name in ("sonnet", "opus", "haiku")]
@@ -60,7 +60,7 @@ _OVERRIDES = {key: "" for key in (
 _OVERRIDES["ANTHROPIC_BASE_URL"] = "https://api.anthropic.com"
 
 
-class ClaudeUsageLimit(BudgetExceeded):
+class ClaudeUsageLimit(PlanLimit):
     def __init__(self, reset_time: str, reset_zone: str):
         super().__init__(f"Claude Code 订阅额度已用完，重置时间 {reset_time}（{reset_zone}）。")
         self.reset_time = reset_time
@@ -409,7 +409,7 @@ class ClaudeCliClient:
                     pass
                 else:
                     raise ClaudeUsageLimit(reset, zone)
-            raise BudgetExceeded("Claude Code 订阅额度暂不可用；请在官方 CLI 查看额度与重置时间。")
+            raise PlanLimit("Claude Code 订阅额度暂不可用；请在官方 CLI 查看额度与重置时间。")
         if any(x in lower for x in ("not logged in", "please log in", "please run /login", "invalid authentication",
                                     "login expired", "authentication_error", "invalid bearer token", "token has expired")) or re.search(r"\b401\b", lower):
             raise LLMNotConfigured("Claude Code 登录已失效，请通过官方终端重新登录自己的订阅。")

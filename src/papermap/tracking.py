@@ -28,7 +28,7 @@ from .registry import Registry, now_iso
 log = logging.getLogger(__name__)
 
 KINDS = {"field": L("学科"), "cites": L("引用了库内论文"), "author": L("关注的作者"), "gap": L("证据缺口")}
-STATUSES = {"new": L("新的"), "later": L("稍后看"), "wanted": L("待下载"), "imported": L("已收进来"),
+STATUSES = {"new": L("新的"), "later": L("稍后看"), "wanted": L("正在找 PDF"), "imported": L("已收进来"),
             "dismissed": L("不感兴趣")}
 SOURCE_NAMES = {"openalex": "OpenAlex", "pubmed": "PubMed", "biorxiv": "bioRxiv / medRxiv"}
 OVERLAP_DAYS = 7          # re-query a week before the last success: indexing lags publication dates
@@ -388,6 +388,21 @@ class PubMedSource:
         xml = self._get("efetch.fcgi", {"db": "pubmed", "id": ",".join(ids), "retmode": "xml"}).text
         return self.parse(xml)
 
+    def search(self, query: str, limit: int, since_year: int | None = None) -> list[dict]:
+        """Relevance-ranked PubMed search (PubMed syntax such as MeSH terms works), in rank order."""
+        term = (query or "").strip()
+        if not term:
+            return []
+        if since_year:
+            term = f'({term}) AND ("{since_year}/01/01"[dp] : "3000"[dp])'
+        ids = self._get("esearch.fcgi", {"db": "pubmed", "term": term, "retmax": limit, "retmode": "json",
+                                         "sort": "relevance"}).json().get("esearchresult", {}).get("idlist", [])
+        if not ids:
+            return []
+        recs = {r["pmid"]: r for r in self.parse(self._get("efetch.fcgi", {"db": "pubmed", "id": ",".join(ids),
+                                                                            "retmode": "xml"}).text)}
+        return [recs[i] for i in ids if i in recs]
+
     @staticmethod
     def parse(xml: str) -> list[dict]:
         import xml.etree.ElementTree as ET
@@ -729,6 +744,12 @@ def run(pipeline, force: bool = False) -> dict:
                 ranked = model_rank(pipeline.llm, registry, st["model_top"])
             except Exception as exc:  # noqa: BLE001
                 errors.append(f"模型精排：{str(exc)[:200]}")
+        try:
+            from . import screening
+
+            screening.after_run(pipeline)
+        except Exception as exc:  # noqa: BLE001 - a lens failing never stops the run
+            errors.append(f"AI 筛选：{str(exc)[:200]}")
         prune(registry)
         _state(registry, "last_run", now_iso())
         from . import tracking_translate
@@ -818,6 +839,10 @@ def run_scheduler(pipeline, stop: threading.Event | None = None, interval_s: flo
     """Check once at startup when due, then every half hour (so a day off is caught up on next start)."""
     stop = stop or threading.Event()
     stop.wait(60)  # let startup work (migration, indexing) go first
+    try:
+        maybe_migrate_wanted(pipeline)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("moving the to-download list failed: %s", exc)
     while not stop.is_set():
         try:
             if settings(pipeline.config)["enabled"] and due(pipeline.registry):
@@ -851,6 +876,8 @@ def prune(registry: Registry, days: int = 90) -> None:
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")
     registry.execute("DELETE FROM track_candidates WHERE status IN ('new','dismissed') AND score < 4 AND updated_at < ?",
                      (cutoff,))
+    if registry.one("SELECT 1 FROM sqlite_master WHERE type='table' AND name='track_lens_scores'"):
+        registry.execute("DELETE FROM track_lens_scores WHERE candidate_id NOT IN (SELECT id FROM track_candidates)")
 
 
 def sync_library(registry: Registry) -> None:
@@ -869,14 +896,25 @@ def sync_library(registry: Registry) -> None:
 
 
 # ------------------------------------------------------------------ reading the list
-def candidates(registry: Registry, status: str = "new", limit: int = 200) -> list[dict]:
+def candidates(registry: Registry, status: str = "new", limit: int = 200, lens: dict | None = None,
+               min_score: float | None = None) -> list[dict]:
+    """Candidates of one tab. With an AI screening ``lens``, sorted by that lens's score (unscored last);
+    ``min_score`` then keeps only candidates scored at least that high under the lens."""
     ensure_schema(registry)
     sync_library(registry)
-    if status == "all":
-        rows = registry.query("SELECT * FROM track_candidates ORDER BY score DESC, pub_date DESC, id DESC LIMIT ?", (limit,))
+    where, params = ("", []) if status == "all" else ("WHERE c.status=?", [status])
+    if lens is None:
+        rows = registry.query(f"SELECT c.* FROM track_candidates c {where} ORDER BY c.score DESC, c.pub_date DESC, "
+                              "c.id DESC LIMIT ?", (*params, limit))
     else:
-        rows = registry.query("SELECT * FROM track_candidates WHERE status=? ORDER BY score DESC, pub_date DESC, id DESC "
-                              "LIMIT ?", (status, limit))
+        from . import screening
+
+        sig = lens.get("sig") or screening.signature(registry, lens)
+        cond = "" if min_score is None else (" AND " if where else "WHERE ") + "s.score >= ? AND s.sig = ?"
+        rows = registry.query(
+            "SELECT c.* FROM track_candidates c LEFT JOIN track_lens_scores s ON s.candidate_id=c.id AND s.lens_id=? "
+            f"{where}{cond} ORDER BY (s.score IS NULL), (s.sig != ?), s.score DESC, c.score DESC, c.id DESC LIMIT ?",
+            (lens["id"], *params, *([min_score, sig] if min_score is not None else []), sig, limit))
     watch = {r["id"]: r for r in registry.query("SELECT * FROM track_watches")}
     lib_by_oa = {r["openalex_id"]: r for r in registry.query(
         "SELECT id, openalex_id, first_author, year FROM papers WHERE openalex_id IS NOT NULL")}
@@ -1041,8 +1079,120 @@ def take_in(pipeline, cid: int, dest: str | None = None) -> dict:
             threading.Thread(target=_import_then_sync, args=(pipeline, path), daemon=True).start()
             registry.log("info", f"Tracking: downloaded open-access PDF for {c['doi'] or c['title'][:60]}")
             return {"ok": True, "downloaded": True, "url": u, "dest": dest}
+    pid = await_pdf(pipeline, cid, dest)
+    return {"ok": True, "downloaded": False, "awaiting": True, "paper_id": pid, "dest": dest,
+            "landing": c["landing"] or (f"https://doi.org/{c['doi']}" if c["doi"] else "")}
+
+
+def await_pdf(pipeline, cid: int, dest: str) -> int:
+    """No legal free PDF: the paper still goes where the user sent it (trial area or library), as a
+    record that waits for its PDF (status 'awaiting_pdf'). Nothing is generated and no model is called
+    until the user adds the PDF; then it is processed like any new paper."""
+    from . import trial
+
+    registry = pipeline.registry
+    c = registry.one("SELECT * FROM track_candidates WHERE id=?", (cid,))
+    if c["paper_id"]:
+        row = registry.get_paper(c["paper_id"])
+        if row is not None and row["status"] != "ignored":
+            return int(row["id"])
+    authors = json.loads(c["authors_json"] or "[]")
+    names = [a.get("name", "") if isinstance(a, dict) else str(a) for a in authors]
+    first = names[0].split()[-1] if names and names[0].split() else None
+    keys = c.keys()
+    meta = {"title": c["title"], "abstract": c["abstract"] or "", "year": c["year"], "journal": c["journal"] or "",
+            "pub_date": c["pub_date"], "pmid": c["pmid"], "landing": c["landing"] or "",
+            "authors": [{"name": n} for n in names], "source": "tracking",
+            "type": "posted-content" if c["is_preprint"] else "journal-article",
+            "title_tr": c["title_tr"] if "title_tr" in keys else None,
+            "abstract_tr": c["abstract_tr"] if "abstract_tr" in keys else None}
+    pid = registry.create_paper(
+        doi=c["doi"], openalex_id=c["openalex_id"], title=c["title"], year=c["year"], journal=c["journal"] or None,
+        first_author=first, authors_json=[{"name": n} for n in names], abstract=c["abstract"] or None,
+        meta_json=meta, status="awaiting_pdf", status_detail="No free PDF found; add it by hand")
+    if c["doi"]:
+        registry.add_doi(pid, c["doi"], "preprint" if c["is_preprint"] else "published")
+    if dest == "trial":
+        trial.mark(registry, pid)
+    registry.execute("UPDATE track_candidates SET status='imported', paper_id=?, decided_at=? WHERE id=?",
+                     (pid, now_iso(), cid))
+    registry.log("info", f"Waiting for a PDF (no free copy found): {c['doi'] or c['title'][:60]}", pid)
+    return pid
+
+
+# The new-literature page does not wait for the PDF search: the card leaves at once and the result
+# is asked for afterwards (``take_status``).
+_taking: dict[int, dict] = {}
+_taking_lock = threading.Lock()
+
+
+def take_in_background(pipeline, cid: int, dest: str | None = None) -> dict:
+    registry = pipeline.registry
+    ensure_schema(registry)
+    c = registry.one("SELECT status FROM track_candidates WHERE id=?", (cid,))
+    if c is None:
+        raise ValueError("这条候选不存在。")
+    if c["status"] == "imported":
+        return {"ok": True, "already": True}
+    with _taking_lock:
+        if _taking.get(cid, {}).get("running"):
+            return {"ok": True, "pending": True}
+        _taking[cid] = {"running": True}
+        if len(_taking) > 200:
+            for k in [k for k, v in _taking.items() if not v.get("running")][:100]:
+                _taking.pop(k, None)
     registry.execute("UPDATE track_candidates SET status='wanted', decided_at=? WHERE id=?", (now_iso(), cid))
-    return {"ok": True, "downloaded": False, "dest": dest, "landing": c["landing"] or (f"https://doi.org/{c['doi']}" if c["doi"] else "")}
+
+    def work() -> None:
+        try:
+            res = take_in(pipeline, cid, dest)
+        except Exception as exc:  # noqa: BLE001 - reported to the page, never raised in a thread
+            log.warning("taking in candidate %s failed: %s", cid, exc)
+            res = {"ok": False, "message": str(exc)[:300]}
+        with _taking_lock:
+            _taking[cid] = {"running": False, **res}
+
+    threading.Thread(target=work, daemon=True, name=f"take-in-{cid}").start()
+    return {"ok": True, "pending": True}
+
+
+def take_status(cid: int) -> dict:
+    with _taking_lock:
+        st = dict(_taking.get(cid) or {})
+    return st or {"running": False, "unknown": True}
+
+
+def maybe_migrate_wanted(pipeline) -> int:
+    """Once per library (2026-12-03): the old 'to download' list moves into the trial area / library."""
+    ensure_schema(pipeline.registry)
+    if _state(pipeline.registry, "wanted_migrated"):
+        return 0
+    n = migrate_wanted(pipeline)
+    _state(pipeline.registry, "wanted_migrated", now_iso())
+    if n:
+        pipeline.registry.log("info", f"{n} paper(s) from the 'to download' list now wait for their PDF "
+                                      "in the trial area or the library")
+    return n
+
+
+def migrate_wanted(pipeline) -> int:
+    """Candidates left in the old 'to download' list become papers waiting for their PDF."""
+    from . import trial
+
+    registry = pipeline.registry
+    ensure_schema(registry)
+    sync_library(registry)
+    rows = registry.query("SELECT id, dest FROM track_candidates WHERE status='wanted'")
+    with _taking_lock:
+        busy = {k for k, v in _taking.items() if v.get("running")}
+    n = 0
+    for r in rows:
+        if r["id"] in busy:
+            continue
+        await_pdf(pipeline, r["id"], r["dest"] if r["dest"] in ("trial", "library")
+                  else trial.settings(pipeline.config)["take_in_to"])
+        n += 1
+    return n
 
 
 def _import_then_sync(pipeline, path: Path) -> None:

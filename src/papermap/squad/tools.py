@@ -358,34 +358,88 @@ def tracking_candidates(ctx: Ctx, args: dict) -> str:
 
 
 @tool("external_search", "read",
-      "external_search(query: str, limit?: int ≤ 15, since_year?: int) — OpenAlex search over titles and "
-      "abstracts of published work outside the library. Returns W ids with abstracts; whether each is already "
-      "in the library is shown.")
+      "external_search(query: str, limit?: int ≤ 15, since_year?: int, pubmed_query?: str) — search published "
+      "work outside the library in the sources the researcher enabled (OpenAlex: titles and abstracts; PubMed: "
+      "biomedical literature, ranked by relevance). Results from both are merged by DOI / PMID. query is plain "
+      "words; pubmed_query optionally gives PubMed syntax (MeSH terms, [tiab], AND/OR) used for PubMed instead. "
+      "Returns W ids with abstracts and which source found each; whether each is already in the library is shown.")
 def external_search(ctx: Ctx, args: dict) -> str:
     from .. import tracking
+    from . import models
 
-    q = _str(args, "query", limit=200).replace(",", " ")
+    q = _str(args, "query", limit=200)
     limit = _int(args, "limit", 10, 1, 15)
-    flt = f"title_and_abstract.search:{q},type:article|preprint|review"
-    if args.get("since_year"):
-        flt += f",from_publication_date:{_int(args, 'since_year', 2000, 1900, 2100)}-01-01"
-    try:
-        recs = tracking.OpenAlexSource(ctx.pipeline.metadata)._get(flt, True, limit)  # noqa: SLF001
-    except Exception as exc:  # noqa: BLE001
-        raise ToolError(f"OpenAlex search failed: {exc}") from exc
-    if not recs:
-        return "No results."
+    since = _int(args, "since_year", 2000, 1900, 2100) if args.get("since_year") else None
+    sources = models.settings(ctx.config)["external_sources"]
+    ranked: dict[str, list[dict]] = {}
+    failed = []
+    for src in sources:
+        try:
+            if src == "openalex":
+                flt = f"title_and_abstract.search:{q.replace(',', ' ')},type:article|preprint|review"
+                if since:
+                    flt += f",from_publication_date:{since}-01-01"
+                ranked[src] = tracking.OpenAlexSource(ctx.pipeline.metadata)._get(flt, True, limit)  # noqa: SLF001
+            elif src == "pubmed":
+                pq = _str(args, "pubmed_query", limit=400) if args.get("pubmed_query") else q
+                ranked[src] = tracking.PubMedSource(ctx.pipeline.metadata).search(pq, limit, since)
+        except Exception as exc:  # noqa: BLE001
+            failed.append(f"{models.EXTERNAL_SOURCES[src]} search failed: {exc}")
+    if not ranked:
+        raise ToolError("; ".join(failed) or "no outside source is enabled")
+    merged = _merge_works(ranked, limit)
+    note = ("NOTE: " + "; ".join(failed) + "\n") if failed else ""
+    if not merged:
+        return note + "No results."
     lib_dois = {r["doi"] for r in ctx.registry.query("SELECT doi FROM papers WHERE doi IS NOT NULL AND status!='ignored'")}
     out = []
-    for rec in recs:
+    for rec in merged:
         inlib = rec.get("doi") and rec["doi"] in lib_dois
         wid = store.add_work(ctx.registry, ctx.run_id, rec)
         first = (rec.get("authors") or [""])[0]
         first = first.get("name", "") if isinstance(first, dict) else str(first)
+        ids = " ".join(x for x in (f"doi:{rec['doi']}" if rec.get("doi") else "",
+                                   f"PMID:{rec['pmid']}" if rec.get("pmid") else "") if x)
         out.append(f"[W{wid}] {first} {rec.get('year') or ''} — {rec['title']} — {rec.get('journal') or ''}"
+                   f" — via {'+'.join(models.EXTERNAL_SOURCES[x] for x in rec['found_in'])}"
+                   + (f" — {ids}" if ids else "")
                    + (" — ALREADY IN LIBRARY" if inlib else "")
                    + f"\n    {(rec.get('abstract') or '(no abstract)')[:700]}")
-    return _cap("\n".join(out))
+    return _cap(note + "\n".join(out))
+
+
+def _merge_works(ranked: dict[str, list[dict]], limit: int) -> list[dict]:
+    """Interleave the sources' rankings; the same work (DOI, then PMID) found twice becomes one record
+    that keeps the first source's fields and fills its gaps from the other."""
+    out: list[dict] = []
+    index: dict[str, dict] = {}
+    lists = list(ranked.items())
+    for i in range(max((len(v) for _, v in lists), default=0)):
+        for src, recs in lists:
+            if i >= len(recs):
+                continue
+            rec = recs[i]
+            keys = [k for k in (f"doi:{rec['doi']}" if rec.get("doi") else "",
+                                f"pmid:{rec['pmid']}" if rec.get("pmid") else "") if k]
+            hit = next((index[k] for k in keys if k in index), None)
+            if hit is None:
+                if len(out) >= limit:
+                    continue
+                hit = {**rec, "found_in": [src]}
+                out.append(hit)
+            else:
+                if src not in hit["found_in"]:
+                    hit["found_in"].append(src)
+                for f in ("doi", "pmid", "openalex_id", "abstract", "journal", "year", "pub_date", "landing"):
+                    if not hit.get(f) and rec.get(f):
+                        hit[f] = rec[f]
+                if not hit.get("authors") and rec.get("authors"):
+                    hit["authors"] = rec["authors"]
+                hit["oa_urls"] = list(dict.fromkeys((hit.get("oa_urls") or []) + (rec.get("oa_urls") or [])))
+            for k in keys + [f"doi:{hit['doi']}" if hit.get("doi") else "", f"pmid:{hit['pmid']}" if hit.get("pmid") else ""]:
+                if k:
+                    index[k] = hit
+    return out
 
 
 @tool("missing_key_papers", "read",

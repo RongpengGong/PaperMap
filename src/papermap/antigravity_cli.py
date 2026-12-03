@@ -21,7 +21,7 @@ import threading
 import time
 from types import SimpleNamespace
 
-from .llm import BudgetExceeded, LLMError, LLMNotConfigured
+from .llm import BudgetExceeded, LLMError, LLMNotConfigured, PlanLimit
 
 
 INSTALL_URL = "https://antigravity.google/docs/getting-started?tab=cli"
@@ -63,7 +63,8 @@ def _rpc_error(error: dict, method: str):
     if error.get("code") == -32000 or any(x in message for x in ("authentication required", "unauthenticated", "not logged in", "token has expired")):
         raise LLMNotConfigured(_LOGIN_HINT)
     if any(x in message for x in ("resource_exhausted", "quota", "rate limit", "429")):
-        raise BudgetExceeded("Antigravity 额度或速率已达上限，请在官方客户端检查额度后重试。")
+        raise PlanLimit("Antigravity 额度或速率已达上限，请在官方客户端检查额度后重试。",
+                        transient=("rate limit" in message or "429" in message) and "quota" not in message)
     if method in ("session/set_config_option", "session/set_model"):
         raise LLMError("Antigravity 拒绝了所选模型或思考档位，请刷新模型列表后重新选择。")
     if any(x in message for x in ("forbidden", "permission_denied", "403")):

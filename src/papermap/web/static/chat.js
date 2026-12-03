@@ -7,6 +7,52 @@ window.pmSquadCost = j => {
     : t("{m} 约 {n} 次（${usd}）").replace("{m}", r.label).replace("{n}", r.calls).replace("{usd}", r.usd.toFixed(3)));
   return t("预计") + "：" + rows.join(" · ") + (j.usd > 0 ? " · " + t("合计约 ${usd}").replace("{usd}", j.usd.toFixed(3)) : "");
 };
+// Live squad progress, shared by the run page and the chat drawer's progress card. The server sends
+// its clock ("now") so the timers count from the server's start times whatever the local clock says.
+window.pmSquadLive = (() => {
+  const t = s => (window.t ? window.t(s) : s);
+  const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const BUSY = { plan: "正在拆分任务…", review: "正在检查大家的结果…", think: "正在思考下一步…", write: "正在写报告…", wait: "被限流，稍后自动重试…" };
+  const clock = sec => { sec = Math.max(0, Math.floor(sec)); const m = Math.floor(sec / 60), s = sec % 60;
+    return m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`; };
+  let skew = 0;  // server clock minus local clock, ms
+  const sync = now => { if (now) skew = Date.parse(now) - Date.now(); };
+  const since = iso => (Date.now() + skew - Date.parse(iso)) / 1000;
+  // <span data-sq-since="iso"> shows the time since then, ticking every second. The markup itself does
+  // not change as time passes, so callers can skip redrawing when nothing else changed; call tick() after drawing.
+  const timer = iso => iso ? `<span class="sq-timer" data-sq-since="${esc(iso)}"></span>` : "";
+  const tick = () => document.querySelectorAll("[data-sq-since]").forEach(el => { el.textContent = clock(since(el.dataset.sqSince)); });
+  setInterval(tick, 1000);
+  // what a task is doing right now: waiting on its model (with a timer) or running its tools
+  const state = tk => {
+    if (tk.status !== "running") return "";
+    const step = tk.max_steps ? " · " + t("第 {n}/{m} 步").replace("{n}", Math.min(tk.steps + 1, tk.max_steps)).replace("{m}", tk.max_steps) : "";
+    return tk.busy_since
+      ? `<span class="sq-busy"><i class="sq-dots"></i>${esc(t(BUSY[tk.busy] || BUSY.think))} ${timer(tk.busy_since)}${tk.model ? ` · <span class="muted">${esc(tk.model)}</span>` : ""}${step}</span>`
+      : `<span class="sq-busy sq-tools">${esc(t("正在查资料…"))}${step}</span>`;
+  };
+  const lead = (run, label) => run.lead_since
+    ? `<span class="sq-busy"><i class="sq-dots"></i><b>${esc(label)}</b> · ${esc(t(BUSY[run.lead_busy] || BUSY.plan))} ${timer(run.lead_since)}${run.lead_model ? ` · <span class="muted">${esc(run.lead_model)}</span>` : ""}</span>` : "";
+  // 0–100: finished tasks count fully, running ones by the steps they have taken
+  const percent = (run, tasks) => {
+    if (run.status === "done") return 100;
+    const live = tasks.filter(x => x.status !== "cancelled");
+    if (!live.length) return run.lead_since ? 4 : 0;
+    const part = live.reduce((a, x) => a + (["done", "error"].includes(x.status) ? 1
+      : x.status === "running" ? 0.9 * Math.min(1, (x.steps + (x.busy_since ? 0.5 : 0)) / Math.max(1, x.max_steps || 6)) : 0), 0);
+    return Math.max(4, Math.min(97, Math.round(100 * part / live.length)));
+  };
+  const summary = (run, tasks) => {
+    const live = tasks.filter(x => x.status !== "cancelled"), done = live.filter(x => ["done", "error"].includes(x.status)).length;
+    const active = ["queued", "running", "stopping"].includes(run.status);
+    const parts = [];
+    if (live.length) parts.push(t("已完成 {n}/{m} 个任务").replace("{n}", done).replace("{m}", live.length));
+    if (active && run.started_at) parts.push(t("已用") + " " + timer(run.started_at));
+    return parts.join(" · ");
+  };
+  const bar = (run, tasks) => `<div class="sq-progress${["queued", "running", "stopping"].includes(run.status) ? " sq-active" : ""}"><i style="width:${percent(run, tasks)}%"></i></div>`;
+  return { sync, timer, tick, state, lead, bar, summary, clock };
+})();
 (() => {
   const csrf = document.body.dataset.csrf;
   const t = s => (window.t ? window.t(s) : s);
@@ -245,17 +291,30 @@ window.pmSquadCost = j => {
       if (!el.isConnected) return;
       if (!j || !j.ok) { el.innerHTML = `<div class="muted small">${esc(t("小队记录已不存在"))}</div>`; return; }
       const active = ["queued", "running", "stopping"].includes(j.status);
-      const tasks = j.tasks.map(x => `<li class="sq-t-${esc(x.status)}"><span>${MARK[x.status] || "·"}</span> <b>${esc(x.member)}</b> ${esc(x.title)}</li>`).join("");
+      const live = window.pmSquadLive;
+      live.sync(j.now);
+      const tasks = j.tasks.map(x => `<li class="sq-t-${esc(x.status)}"><span>${MARK[x.status] || "·"}</span> <b>${esc(x.member)}</b> ${esc(x.title)}`
+        + (x.status === "running" ? `<div class="chat-squad-live">${live.state(x)}${x.thought ? `<div class="sq-thought">${esc(x.thought)}</div>` : ""}</div>` : "")
+        + `</li>`).join("");
       const money = `$${j.spent_usd.toFixed(3)}` + (j.cap_usd > 0 ? ` / $${j.cap_usd.toFixed(2)}` : "");
       let html = `<div class="chat-squad-head small"><b>✦ ${esc(t("智能体小队"))}</b> · ${esc(j.template_label)}`
         + ` <span class="chip sq-${esc(j.status)}">${esc(j.status_label)}</span> <span class="muted">${money}</span></div>`;
       if (j.message) html += `<div class="muted small">${esc(j.message)}</div>`;
-      if (j.result_html) html += `<div class="md">${j.result_html}</div>`;
-      else html += tasks ? `<ul class="chat-squad-tasks small">${tasks}</ul>` : `<div class="muted small">${esc(t("队长正在拆分任务…"))}</div>`;
+      // the report replaces the progress view: fade it in the first time it shows up while watching
+      if (j.result_html) html += `<div class="md${el.dataset.watched && !el.dataset.done ? " pm-swap" : ""}">${j.result_html}</div>`;
+      else {
+        if (active) html += live.bar(j, j.tasks) + `<div class="muted small">${live.summary(j, j.tasks)}</div>`;
+        const leadLine = live.lead(j, j.lead_label);
+        if (leadLine) html += `<div class="small chat-squad-live">${leadLine}</div>`;
+        html += tasks ? `<ul class="chat-squad-tasks small">${tasks}</ul>` : leadLine ? "" : `<div class="muted small">${esc(t("队长正在拆分任务…"))}</div>`;
+      }
       html += `<div class="chat-squad-foot small"><a href="/squad/${+j.id}">${esc(t("打开任务板"))}</a>`;
       if (j.pending) html += ` · <a href="/squad/${+j.id}#proposals"><b>${esc(t("有 {n} 条提议等你确认。").replace("{n}", j.pending))}</b></a>`;
       if (active) html += ` · <span class="muted">${esc(t("在这里继续输入，会转给队长"))}</span>`;
       el.innerHTML = html + "</div>";
+      el.dataset.watched = "1";
+      if (j.result_html) el.dataset.done = "1";
+      live.tick();
       if (active) setTimeout(() => watchSquad(el), 2500);
     }
     sendBtn.addEventListener("click", () => (pending ? stopPending() : send()));

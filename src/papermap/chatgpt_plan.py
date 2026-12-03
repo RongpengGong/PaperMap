@@ -13,7 +13,7 @@ import httpx
 
 from .chatgpt_auth import ChatGPTAuthError
 from .config import ConfigError, normalize_reasoning_effort
-from .llm import BudgetExceeded, LLMHTTPError, LLMNotConfigured, _ResponsesClient
+from .llm import BudgetExceeded, LLMHTTPError, LLMNotConfigured, PlanLimit, _ResponsesClient
 
 API = "https://api.openai.com/v1"
 LIMIT_ERRORS = {"subscription_sharing_usage_limit_exceeded", "subscription_sharing_usage_unavailable"}
@@ -75,7 +75,9 @@ def _raise_error(status: int, error: object) -> None:
     # Do not persist arbitrary server responses (which can contain request data).
     code = str(error.get("code") or "") if isinstance(error, dict) else ""
     if code in LIMIT_ERRORS or status == 429:
-        raise BudgetExceeded("ChatGPT 套餐额度暂不可用或已达到限制，请检查套餐使用情况后重试。")
+        # a plain 429 without a quota code is a rate limit: worth waiting for, not a used-up plan
+        raise PlanLimit("ChatGPT 套餐额度暂不可用或已达到限制，请检查套餐使用情况后重试。",
+                        transient=status == 429 and code not in LIMIT_ERRORS)
     if status in (401, 403):
         raise LLMNotConfigured("ChatGPT 授权或模型权限不足，请检查套餐授权并重新选择可用模型。")
     raise LLMHTTPError(status, f"ChatGPT 请求失败（{code or status}）。")

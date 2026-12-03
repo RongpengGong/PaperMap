@@ -702,6 +702,29 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
             msg += " " + _gettext("有 {n} 处摘录或标注需要核对。").format(n=res["to_check"])
         return {"ok": True, "message": msg, "file_id": res["file_id"]}
 
+    @app.post("/paper/{paper_id}/attach-pdf")
+    async def attach_pdf(paper_id: int, request: Request):
+        """The PDF for a paper that was taken in without one (no free copy found)."""
+        from ..pdf_import import staged_file
+
+        async with request.form() as form:
+            _check_csrf(str(form.get("csrf", "")), csrf_token)
+            item = form.get("file")
+            if not hasattr(item, "file") or not (item.filename or "").lower().endswith(".pdf"):
+                return {"ok": False, "message": _gettext("请选择 PDF 文件。")}
+            if registry.get_paper(paper_id) is None:
+                raise HTTPException(404)
+            with staged_file(config.imported_dir) as tmp:
+                with tmp.open("wb") as out:
+                    while chunk := await item.read(1024 * 1024):
+                        out.write(chunk)
+                try:
+                    await run_in_threadpool(pipeline.attach_pdf, paper_id, tmp)
+                except ValueError as exc:
+                    return {"ok": False, "message": _gettext(str(exc))}
+        background("attach", lambda: pipeline.process_attached(paper_id))
+        return {"ok": True, "message": _gettext("已添加 PDF，正在生成卡片…")}
+
     # ------------------------------------------------------------- collections
     def refresh_cards_later(paper_ids) -> None:
         ids = list(dict.fromkeys(paper_ids))

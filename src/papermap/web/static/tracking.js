@@ -25,28 +25,66 @@
   });
   if (run.disabled) waitDone();
 
+  const here = new URLSearchParams(location.search).get("status") || "new";
+  const tabCount = k => document.querySelector(`.tr-tab[href="/tracking?status=${k}"] i`);
+  function bump(k, d) { const el = k && tabCount(k); if (el) el.textContent = Math.max(0, (parseInt(el.textContent, 10) || 0) + d); }
+  // ``to``: the candidate's new status; "" = still on its way in (the import marks it imported when done)
+  function moveOut(card, to) {
+    if (to === here) return;
+    bump(here, -1); bump(to, +1);
+    const list = card.parentElement;
+    card.style.height = card.offsetHeight + "px";
+    card.classList.add("tr-leaving");
+    requestAnimationFrame(() => { card.style.height = "0px"; });
+    setTimeout(() => {
+      card.remove();
+      if (list && !list.querySelector(".tr-card")) {
+        const p = document.createElement("p");
+        p.className = "ev-empty";
+        p.textContent = here === "new" ? t("暂时没有新的候选。点「立即检查」或等每天的自动检查。") : t("这里还是空的。");
+        list.appendChild(p);
+      }
+    }, 320);
+  }
+
+  async function followTake(cid, dest) {
+    for (let i = 0; i < 120; i++) {
+      await new Promise(r => setTimeout(r, i < 10 ? 1000 : 2500));
+      let st;
+      try { st = await (await fetch(`/api/tracking/candidates/${cid}/take`)).json(); } catch (e) { continue; }
+      if (st.running) continue;
+      bump("wanted", -1);
+      if (st.ok === false) { say(st.message || t("操作失败")); return; }
+      bump("imported", 1);
+      const where = (st.dest || dest) === "library" ? t("文献库") : t("试读区");
+      if (st.downloaded) say(`${t("已下载公开免费的 PDF，正在放进")}${where}${t("、生成卡片…")}`);
+      else if (st.awaiting) say(`${t("没有公开免费的 PDF，已放进")}${where}${t("，标为「缺 PDF」；点开这篇可以手动添加")}`);
+      else if (st.already) say(t("这篇已经在文献库里了"));
+      if (window.pmStartPolling) window.pmStartPolling();
+      return;
+    }
+  }
+
   root.addEventListener("click", async e => {
     const b = e.target.closest("[data-tact]");
     if (b) {
       const card = b.closest("[data-cand]"), act = b.dataset.tact;
+      if (act === "take") {
+        // the card leaves at once; the PDF search runs in the background and reports when done
+        const cid = card.dataset.cand, dest = b.dataset.dest || "";
+        moveOut(card, "wanted");
+        const j = await post(`/api/tracking/candidates/${cid}`, { action: act, dest });
+        if (!j.ok) { say(j.message || t("操作失败")); return; }
+        if (j.already) { say(t("这篇已经在文献库里了")); bump("wanted", -1); bump("imported", 1); return; }
+        followTake(cid, dest);
+        return;
+      }
       b.disabled = true;
-      if (act === "take") say(t("正在找开放获取 PDF…"));
       const j = await post(`/api/tracking/candidates/${card.dataset.cand}`, { action: act, dest: b.dataset.dest || "" });
       b.disabled = false;
       if (!j.ok) { say(j.message || t("操作失败")); return; }
-      if (act === "take") {
-        if (j.already) say(t("这篇已经在文献库里了"));
-        else if (j.downloaded) {
-          say(j.dest === "trial" ? t("已下载开放获取 PDF，正在放进试读区、生成卡片…") : t("已下载开放获取 PDF，正在导入、生成卡片…"));
-          if (window.pmStartPolling) window.pmStartPolling();
-        }
-        else {
-          say(t("没有找到合法的开放获取 PDF，已打开出版商页面；下载后拖进窗口即可"));
-          if (j.landing) window.open(j.landing, "_blank", "noopener");
-        }
-      }
-      card.style.opacity = ".45";
-      setTimeout(() => location.reload(), 900);
+      // the card leaves this tab in place (no reload, so the reading position stays) and the tab counts follow
+      moveOut(card, act);
       return;
     }
     const w = e.target.closest("[data-wact]");
@@ -125,5 +163,114 @@
       }
       if (!j.authors.length) res.textContent = t("没有找到");
     }, 450);
+  });
+})();
+
+// AI screening lenses: sort / filter by a lens, score the candidates, manage lenses and the switch
+(function () {
+  const root = document.getElementById("tracking"); if (!root) return;
+  const csrf = document.body.dataset.csrf;
+  const say = m => (window.pmToast ? window.pmToast(m) : alert(m));
+  const post = (url, body) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ csrf, ...body }) }).then(r => r.json()).catch(() => ({ ok: false, message: t("操作失败") }));
+  const reload = () => (window.pmHardReload ? window.pmHardReload() : location.reload());
+  const KEY = "pm_tracking_lens";
+
+  const lensSel = document.getElementById("tr-lens"), minSel = document.getElementById("tr-min");
+  const go = (lens, min) => {
+    const u = new URL(location.href);
+    lens ? u.searchParams.set("lens", lens) : u.searchParams.delete("lens");
+    min && +min > 0 && lens ? u.searchParams.set("min", min) : u.searchParams.delete("min");
+    try { localStorage.setItem(KEY, lens || ""); } catch (e) { /* private mode */ }
+    location.href = u.href;
+  };
+  // the page opens on the lens used last
+  const asked = new URLSearchParams(location.search);
+  let last = ""; try { last = localStorage.getItem(KEY) || ""; } catch (e) { /* */ }
+  if (!asked.has("lens") && last && lensSel && [...lensSel.options].some(o => o.value === last)) { go(last, 0); return; }
+  lensSel && lensSel.addEventListener("change", () => go(lensSel.value, 0));
+  minSel && minSel.addEventListener("change", () => go(lensSel.value, minSel.value));
+
+  // scoring
+  const bar = document.getElementById("tr-lens-status");
+  async function follow(id) {
+    for (;;) {
+      await new Promise(r => setTimeout(r, 2000));
+      const st = await fetch(`/api/tracking/lenses/${id}/status`).then(r => r.json()).catch(() => ({}));
+      const done = bar && bar.querySelector("[data-lens-done]"); if (done && st.done != null) done.textContent = st.done;
+      if (!st.running) { if (st.error) say(st.error); reload(); return; }
+    }
+  }
+  if (bar) {
+    bar.addEventListener("click", async e => {
+      const b = e.target.closest("[data-lens-score]"), s = e.target.closest("[data-lens-stop]");
+      if (b) {
+        b.disabled = true;
+        const j = await post(`/api/tracking/lenses/${bar.dataset.lens}/score`, { n: +b.dataset.lensScore });
+        if (!j.ok) { b.disabled = false; say(j.message || t("操作失败")); return; }
+        bar.innerHTML = "";
+        const span = document.createElement("span");
+        span.append(t("正在打分") + " ");
+        const done = document.createElement("b"); done.dataset.lensDone = ""; done.textContent = "0";
+        span.append(done, ` / ${j.total || ""} `);
+        const stop = document.createElement("button"); stop.type = "button"; stop.className = "ghost small";
+        stop.dataset.lensStop = ""; stop.textContent = t("停止");
+        bar.append(span, stop);
+        follow(bar.dataset.lens);
+      } else if (s) {
+        s.disabled = true;
+        await post(`/api/tracking/lenses/${bar.dataset.lens}/stop`, {});
+      }
+    });
+    if (bar.dataset.running === "1") follow(bar.dataset.lens);
+  }
+
+  // the dialog: switch, model, lenses
+  const dlg = document.getElementById("tr-lens-dialog");
+  if (!dlg) return;
+  document.getElementById("tr-lens-open").addEventListener("click", () => dlg.showModal());
+  const sf = document.getElementById("tr-screen-form");
+  document.getElementById("tr-screen-save").addEventListener("click", async () => {
+    const j = await post("/api/tracking/screen", { enabled: sf.elements.enabled.checked, auto: sf.elements.auto.checked, model: sf.elements.model.value });
+    if (!j.ok) { say(j.message || t("保存失败")); return; }
+    say(t("已保存")); reload();
+  });
+  const f = document.getElementById("tr-lens-form"), msg = f.querySelector("[data-lens-msg]");
+  const fe = n => f.elements[n];  // f.id / f.name are the form's own attributes
+  const showKind = () => {
+    const k = (f.querySelector("input[name=kind]:checked") || {}).value;
+    f.querySelectorAll("[data-for-kind]").forEach(el => { el.hidden = el.dataset.forKind !== k; });
+  };
+  f.addEventListener("change", e => { if (e.target.name === "kind") showKind(); });
+  showKind();
+  const reset = () => {
+    f.reset(); fe("id").value = ""; msg.hidden = true;
+    f.querySelector("[data-lens-form-title]").textContent = t("新建视角"); showKind();
+  };
+  f.querySelector("[data-lens-reset]").addEventListener("click", reset);
+  f.querySelector("[data-lens-close]").addEventListener("click", () => dlg.close());
+  dlg.addEventListener("click", async e => {
+    const row = e.target.closest("[data-lens-row]"); if (!row) return;
+    if (e.target.closest("[data-lens-edit]")) {
+      fe("id").value = row.dataset.lensRow;
+      const kind = f.querySelector(`input[name=kind][value="${row.dataset.kind}"]`); if (kind) kind.checked = true;
+      if (row.dataset.project) fe("project_id").value = row.dataset.project;
+      fe("name").value = row.dataset.name; fe("description").value = row.dataset.description; fe("keywords").value = row.dataset.keywords;
+      f.querySelector("[data-lens-form-title]").textContent = t("编辑视角"); showKind(); fe("name").focus();
+    } else if (e.target.closest("[data-lens-del]")) {
+      if (!confirm(t("删除这个视角和它的打分？候选本身不受影响。"))) return;
+      const j = await post(`/api/tracking/lenses/${row.dataset.lensRow}`, { delete: true });
+      if (j.ok) reload(); else say(j.message || t("操作失败"));
+    }
+  });
+  f.addEventListener("submit", async e => {
+    e.preventDefault();
+    const body = { kind: (f.querySelector("input[name=kind]:checked") || {}).value, project_id: fe("project_id") ? fe("project_id").value : "",
+                   name: fe("name").value, description: fe("description").value, keywords: fe("keywords").value };
+    const j = await post(fe("id").value ? `/api/tracking/lenses/${fe("id").value}` : "/api/tracking/lenses", body);
+    if (!j.ok) { msg.hidden = false; msg.textContent = j.message || t("保存失败"); return; }
+    try { localStorage.setItem(KEY, String(j.id)); } catch (err) { /* */ }
+    const u = new URL(location.href); u.searchParams.set("lens", j.id); u.searchParams.delete("min");
+    location.href = u.href;
   });
 })();

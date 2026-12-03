@@ -46,7 +46,9 @@ def test_take_in_goes_to_trial_then_keep(config, registry, pdfs, monkeypatch):
     c, pipe, comp = setup(config, registry, pdfs, monkeypatch)
     tok = _token(c)
     cid = add_candidate(registry)
-    r = c.post(f"/api/tracking/candidates/{cid}", json={"csrf": tok, "action": "take", "dest": "trial"}).json()
+    from .test_tracking import take_via_page
+
+    r = take_via_page(c, tok, cid, "trial")
     assert r["ok"] and r["downloaded"] and r["dest"] == "trial"
     pipe.run_later()
     row = registry.paper_by_doi(OWN_DOI)
@@ -119,9 +121,13 @@ def test_wanted_candidate_dragged_in_later_goes_to_trial(config, registry, pdfs,
     registry.execute("UPDATE track_candidates SET oa_urls_json='[]', doi=? WHERE id=?", (OWN_DOI.lower(), cid))
     monkeypatch.setattr(tracking, "expand_urls", lambda urls: [])
     r = tracking.take_in(pipe, cid)
-    assert not r["downloaded"] and r["dest"] == "trial"
+    assert not r["downloaded"] and r["awaiting"] and r["dest"] == "trial"
+    waiting = registry.paper_by_doi(OWN_DOI)
+    assert waiting["status"] == "awaiting_pdf" and waiting["trial"] == 1 and comp.calls == 0
     assert pipe.handle_path(pdfs["paper"]) == "processed"  # the user drags the PDF in
-    assert registry.paper_by_doi(OWN_DOI)["trial"] == 1 and comp.classify_calls == 0
+    row = registry.paper_by_doi(OWN_DOI)
+    assert row["id"] == waiting["id"] and row["status"] == "done" and row["kb_path"]
+    assert row["trial"] == 1 and comp.classify_calls == 0
 
 
 def test_setting_all_imports(config, registry, pdfs):

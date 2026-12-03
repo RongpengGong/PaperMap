@@ -7,7 +7,7 @@ import threading
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse
 
-from .. import i18n, tracking, trial, tracking_translate
+from .. import chat, i18n, screening, tracking, trial, tracking_translate
 
 
 def mount_tracking(app, config, registry, pipeline, render, csrf_token):
@@ -22,14 +22,26 @@ def mount_tracking(app, config, registry, pipeline, render, csrf_token):
             raise HTTPException(403, "请刷新页面后重试。")
 
     @app.get("/tracking", response_class=HTMLResponse)
-    def tracking_page(request: Request, status: str = "new"):
+    def tracking_page(request: Request, status: str = "new", lens: int = 0, min: float = 0):  # noqa: A002
         if status not in tracking.STATUSES:
             status = "new"
         try:
             tracking.sync_watches(registry, pipeline.taxonomy())
         except Exception:  # noqa: BLE001 - a broken taxonomy must not hide the page
             tracking.sync_watches(registry, None)
-        items = tracking.candidates(registry, status)
+        try:
+            tracking.maybe_migrate_wanted(pipeline)
+        except Exception:  # noqa: BLE001 - the page still opens
+            pass
+        all_lenses = screening.lenses(registry)
+        cur = next((x for x in all_lenses if x["id"] == lens), None)
+        min_score = float(min) if cur and min > 0 else None
+        items = tracking.candidates(registry, status, lens=cur, min_score=min_score)
+        if cur:
+            ai = screening.scores(registry, cur, [c["id"] for c in items])
+            for c in items:
+                c["ai"] = ai.get(c["id"])
+        screen = screening.settings(config)
         tr_lang = tracking_translate.target(config) if tracking_translate.enabled(config) else None
         if tr_lang and any(c["status"] in tracking_translate.ACTIVE and not c["title_tr"] for c in items):
             tracking_translate.start(pipeline)
@@ -41,7 +53,73 @@ def mount_tracking(app, config, registry, pipeline, render, csrf_token):
                       running=tracking._run_lock.locked(),  # noqa: SLF001
                       settings=tracking.settings(config), last_run=tracking._state(registry, "last_run"),  # noqa: SLF001
                       has_key=bool((config.raw.get("metadata") or {}).get("openalex_api_key")),
-                      digest=tracking.digest_for_page(registry))
+                      digest=tracking.digest_for_page(registry),
+                      lenses=all_lenses, lens=cur, min_score=min_score or 0, screen=screen,
+                      lens_status=screening.status(cur["id"]) if cur else {},
+                      lens_estimate=screening.estimate(pipeline, cur["pending"]) if cur and cur["pending"] else None,
+                      projects=_projects(), model_choices=chat.model_choices(config) if screen["enabled"] else [],
+                      lens_kinds=screening.LABELS)
+
+    def _projects():
+        from .. import projects
+
+        return projects.all_projects(registry)
+
+    @app.post("/api/tracking/screen")
+    def tracking_screen_settings(body: dict):
+        check(body)
+        try:
+            return {"ok": True, "settings": screening.save_settings(config, body)}
+        except ValueError as exc:
+            return {"ok": False, "message": msg(exc)}
+
+    @app.post("/api/tracking/lenses")
+    def tracking_lens_new(body: dict):
+        check(body)
+        try:
+            return {"ok": True, "id": screening.save_lens(registry, body)}
+        except ValueError as exc:
+            return {"ok": False, "message": msg(exc)}
+
+    @app.post("/api/tracking/lenses/{lid}")
+    def tracking_lens_edit(lid: int, body: dict):
+        check(body)
+        try:
+            if body.get("delete"):
+                screening.stop(lid)
+                screening.delete_lens(registry, lid)
+                return {"ok": True}
+            return {"ok": True, "id": screening.save_lens(registry, body, lid)}
+        except ValueError as exc:
+            return {"ok": False, "message": msg(exc)}
+
+    @app.get("/api/tracking/lenses/{lid}/estimate")
+    def tracking_lens_estimate(lid: int, n: int = 0):
+        lens = next((x for x in screening.lenses(registry) if x["id"] == lid), None)
+        if lens is None:
+            raise HTTPException(404)
+        k = lens["pending"] if n <= 0 else min(n, lens["pending"])
+        return {"ok": True, "pending": lens["pending"], **screening.estimate(pipeline, k)}
+
+    @app.post("/api/tracking/lenses/{lid}/score")
+    def tracking_lens_score(lid: int, body: dict):
+        check(body)
+        if not screening.settings(config)["enabled"]:
+            return {"ok": False, "message": msg(ValueError("请先打开 AI 筛选。"))}
+        try:
+            return screening.start(pipeline, lid, int(body.get("n") or 0))
+        except ValueError as exc:
+            return {"ok": False, "message": msg(exc)}
+
+    @app.post("/api/tracking/lenses/{lid}/stop")
+    def tracking_lens_stop(lid: int, body: dict):
+        check(body)
+        screening.stop(lid)
+        return {"ok": True}
+
+    @app.get("/api/tracking/lenses/{lid}/status")
+    def tracking_lens_status(lid: int):
+        return screening.status(lid)
 
     @app.post("/api/tracking/run")
     def tracking_run(body: dict):
@@ -63,11 +141,15 @@ def mount_tracking(app, config, registry, pipeline, render, csrf_token):
         try:
             if action == "take":
                 dest = body.get("dest")
-                return tracking.take_in(pipeline, cid, dest if dest in ("trial", "library") else None)
+                return tracking.take_in_background(pipeline, cid, dest if dest in ("trial", "library") else None)
             tracking.decide(registry, cid, action)
         except ValueError as exc:
             return {"ok": False, "message": str(exc)}
         return {"ok": True}
+
+    @app.get("/api/tracking/candidates/{cid}/take")
+    def tracking_take_status(cid: int):
+        return tracking.take_status(cid)
 
     @app.get("/api/tracking/translations")
     def tracking_translations(ids: str = ""):

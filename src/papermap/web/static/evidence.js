@@ -94,7 +94,8 @@
       location.href = "/evidence?question=" + r.id;
     } catch (err) { problem(error, err.message); } finally { button.disabled = false; }
   });
-  document.getElementById("question-filter")?.addEventListener("change", e => {
+  notebook.addEventListener("change", e => {
+    if (e.target.id !== "question-filter") return;
     const dest = new URL(location.href);
     dest.searchParams.set("question", e.target.value);
     dest.hash = "";
@@ -127,39 +128,45 @@
       if (await window.pywebview.api.save_text(link.download, await response.text())) window.pmToast(t("笔记已导出"));
     } catch (err) { problem(error, err.message); }
   });
-  for (const row of notebook.querySelectorAll("[data-entry]")) {
+  // entries and the field links: delegated, so blocks swapped in by a soft refresh keep working
+  function editing(row, open) {
     const form = row.querySelector("[data-entry-form]");
-    const buttons = row.querySelector(".ev-entry-actions");
-    function edit(open) { form.hidden = !open; buttons.hidden = open; if (open) form.elements.note.focus(); }
-    row.querySelector("[data-edit]").addEventListener("click", () => edit(true));
-    row.querySelector("[data-cancel]").addEventListener("click", () => { form.reset(); edit(false); });
-    const path = "/api/evidence/entries/" + row.dataset.entry + "/";
-    row.querySelector("[data-delete]").addEventListener("click", async () => {
-      if (!await pmDialog(t("从这个研究问题中删除这条摘录及笔记？"), {okText:t("删除"), danger:true})) return;
-      try { await api(path + "delete", {}); location.reload(); } catch (err) { problem(error, err.message); }
-    });
-    form.addEventListener("submit", async event => {
-      event.preventDefault();
-      const save = form.querySelector("button[type=submit]"); if (save.disabled) return; save.disabled = true;
-      try {
-        await api(path + "update", {stance: form.elements.stance.value, note: form.elements.note.value,
-                                    dimension: form.elements.dimension.value});
-        history.replaceState(null, "", location.pathname + location.search + "#" + row.id);
-        location.reload();
-      } catch (err) { problem(error, err.message); } finally { save.disabled = false; }
-    });
+    form.hidden = !open; row.querySelector(".ev-entry-actions").hidden = open;
+    if (open) form.elements.note.focus();
   }
+  notebook.addEventListener("click", async e => {
+    const row = e.target.closest("[data-entry]");
+    if (row && e.target.closest("[data-edit]")) { editing(row, true); return; }
+    if (row && e.target.closest("[data-cancel]")) { row.querySelector("[data-entry-form]").reset(); editing(row, false); return; }
+    if (row && e.target.closest("[data-delete]")) {
+      if (!await pmDialog(t("从这个研究问题中删除这条摘录及笔记？"), {okText:t("删除"), danger:true})) return;
+      try { await api("/api/evidence/entries/" + row.dataset.entry + "/delete", {}); window.pmSoftReload(); }
+      catch (err) { problem(error, err.message); }
+      return;
+    }
+    const unlink = e.target.closest("[data-unlink-field]");
+    if (unlink) link(unlink.dataset.unlinkField, false);
+  });
+  notebook.addEventListener("submit", async event => {
+    const form = event.target.closest("[data-entry-form]"); if (!form) return;
+    event.preventDefault();
+    const row = form.closest("[data-entry]");
+    const save = form.querySelector("button[type=submit]"); if (save.disabled) return; save.disabled = true;
+    try {
+      await api("/api/evidence/entries/" + row.dataset.entry + "/update", {stance: form.elements.stance.value,
+        note: form.elements.note.value, dimension: form.elements.dimension.value});
+      await window.pmSoftReload();
+    } catch (err) { problem(error, err.message); } finally { save.disabled = false; }
+  });
 
   // link the selected question to fields (shown on the knowledge map)
-  const fieldsBar = document.querySelector(".ev-fields");
-  if (fieldsBar) {
-    const qid = fieldsBar.dataset.question, err = document.getElementById("notebook-error");
-    async function link(fieldId, on) {
-      try { await api(`/api/evidence/questions/${qid}/fields`, {field_id: Number(fieldId), on}); location.reload(); }
-      catch (e) { problem(err, e.message); }
-    }
-    const sel = fieldsBar.querySelector("[data-link-field]");
-    sel && sel.addEventListener("change", () => sel.value && link(sel.value, true));
-    fieldsBar.querySelectorAll("[data-unlink-field]").forEach(b => b.addEventListener("click", () => link(b.dataset.unlinkField, false)));
+  async function link(fieldId, on) {
+    const bar = document.querySelector(".ev-fields"); if (!bar) return;
+    try { await api(`/api/evidence/questions/${bar.dataset.question}/fields`, {field_id: Number(fieldId), on}); window.pmSoftReload(); }
+    catch (e) { problem(error, e.message); }
   }
+  notebook.addEventListener("change", e => {
+    const sel = e.target.closest("[data-link-field]");
+    if (sel && sel.value) link(sel.value, true);
+  });
 })();

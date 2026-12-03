@@ -197,7 +197,8 @@ def test_interrupted_run_resumes_without_redoing_finished_tasks(lib, registry):
         time.sleep(0.1)
     assert store.get_run(registry, rid)["status"] == "done"
     roles_called = [r for r, _ in script.calls]
-    assert "searcher" not in roles_called and roles_called.count("lead") == 2  # plan + wrap-up only
+    # plan only: once the final report is the last thing that finished, the lead does not review again
+    assert "searcher" not in roles_called and roles_called.count("lead") == 1
     assert script.steps.get("r1") == 3  # the interrupted reader started over
 
 
@@ -306,7 +307,7 @@ def test_triage_squad_proposes_take_in_and_skip(lib, registry):
     assert registry.one("SELECT status FROM track_candidates WHERE id=?", (ids[0],))["status"] == "new"
 
 
-def test_review_squad_lead_follow_up_tasks_and_outside_search_failure(lib, registry):
+def test_review_squad_lead_follow_up_tasks_and_outside_search_failure(lib, registry, monkeypatch):
     web, pipe, pid, qid = lib
     plan = {"note": "检索", "add_tasks": [{"key": "s", "member": "searcher", "title": "检索"}]}
     more = {"note": "补一篇精读和综述", "add_tasks": [
@@ -330,6 +331,11 @@ def test_review_squad_lead_follow_up_tasks_and_outside_search_failure(lib, regis
 
     pipe.metadata._get_json = lambda *a, **k: None  # OpenAlex unreachable
     pipe.metadata._openalex_params = lambda: {}
+    from papermap import tracking
+
+    def no_pubmed(self, *a, **k):
+        raise RuntimeError("PubMed: HTTP 503")
+    monkeypatch.setattr(tracking.PubMedSource, "search", no_pubmed)
     script = Script([plan, more, more_ok, {"note": "好了", "finish": True}],
                     {"searcher": searcher, "reader": reader, "writer": writer})
     use(pipe, script)
@@ -339,6 +345,58 @@ def test_review_squad_lead_follow_up_tasks_and_outside_search_failure(lib, regis
     assert run["status"] == "done", run["message"]
     assert [t["key"] for t in store.tasks(registry, rid)] == ["s", "r", "w"]
     assert "小生境" in run["result_md"]
+
+
+def test_outside_search_merges_openalex_and_pubmed(lib, registry, config, monkeypatch):
+    web, pipe, pid, qid = lib
+    from papermap import tracking
+    from papermap.squad import models, tools
+
+    def rec(**k):
+        return {"doi": None, "pmid": None, "openalex_id": None, "title": "", "abstract": "", "year": 2025,
+                "journal": "", "authors": ["A B"], "oa_urls": [], "landing": "", **k}
+
+    calls = []
+
+    def openalex(self, flt, search, n):
+        calls.append(("openalex", flt))
+        return [rec(doi="10.1/both", openalex_id="W1", title="Shared paper", pmid=None),
+                rec(doi="10.1/oa", openalex_id="W2", title="Only in OpenAlex", abstract="oa abstract")]
+
+    def pubmed(self, q, n, since=None):
+        calls.append(("pubmed", q, since))
+        return [rec(doi="10.1/both", pmid="111", title="Shared paper", abstract="pm abstract",
+                    oa_urls=["pmc:PMC1"]),
+                rec(pmid="222", title="Only in PubMed, no DOI")]
+
+    monkeypatch.setattr(tracking.OpenAlexSource, "_get", openalex)
+    monkeypatch.setattr(tracking.PubMedSource, "search", pubmed)
+    rid = store.create_run(registry, "review", "综述", "x", {}, 0, 0)
+    ctx = tools.Ctx(pipe, rid, "s", "searcher")
+    out = tools.call(ctx, "external_search", {"query": "fibroblast niche", "since_year": 2020,
+                                              "pubmed_query": "fibroblasts[MeSH]"}, ["external_search"])
+    assert out.count("Shared paper") == 1 and "via OpenAlex+PubMed" in out and "PMID:111" in out
+    assert "Only in OpenAlex" in out and "Only in PubMed" in out
+    assert ("pubmed", "fibroblasts[MeSH]", 2020) in calls
+    both = next(store.get_work(registry, rid, int(m)) for m in re.findall(r"\[W(\d+)\] A B 2025 — Shared", out))
+    assert both["pmid"] == "111" and both["abstract"] == "pm abstract" and both["oa_urls"] == ["pmc:PMC1"]
+    wid = re.search(r"\[W(\d+)\][^\n]*Only in PubMed", out).group(1)
+    assert "pubmed.ncbi.nlm.nih.gov/222" in cite.readable(registry, rid, f"Seen elsewhere [W{wid}].")
+
+    # one source failing still gives the other's results, with a note
+    monkeypatch.setattr(tracking.PubMedSource, "search", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("down")))
+    out = tools.call(ctx, "external_search", {"query": "x"}, ["external_search"])
+    assert "NOTE: PubMed search failed" in out and "Only in OpenAlex" in out
+
+    # only the sources the researcher chose are asked
+    calls.clear()
+    config.raw["squad"] = {**(config.raw.get("squad") or {}), "external_sources": ["pubmed"]}
+    monkeypatch.setattr(tracking.PubMedSource, "search", pubmed)
+    tools.call(ctx, "external_search", {"query": "x"}, ["external_search"])
+    assert [c[0] for c in calls] == ["pubmed"]
+    with pytest.raises(ValueError):
+        models.validate(config, {"external": True, "external_sources": []})
+    assert models.validate(config, {"external": False, "external_sources": []})["external_sources"] == ["openalex", "pubmed"]
 
 
 def test_squad_from_the_page_drawer(lib, registry, config):
@@ -489,7 +547,7 @@ def test_roster_settings_and_recommendation(lib, registry, config):
     clean = models.validate(config, {"budget": "economy", "parallel": 9, "roles": {
         "searcher": {"candidates": [{"model": key, "effort": "bogus"}, {"model": key, "effort": ""}], "extra": "只搜英文", "max_steps": "3"}},
         "disabled": {"deep": ["connector", "writer"]}})
-    assert clean["parallel"] == 4 and clean["roles"]["searcher"]["candidates"] == [{"model": key, "effort": ""}]
+    assert clean["parallel"] == 8 and clean["roles"]["searcher"]["candidates"] == [{"model": key, "effort": ""}]
     assert clean["roles"]["searcher"]["max_steps"] == 3 and clean["disabled"] == {"deep": ["connector"]}
 
     tok = _token(web)
@@ -635,3 +693,166 @@ def test_writer_can_cite_a_jot_in_the_final_report(lib, registry, config):
     run = store.get_run(registry, rid)
     assert run["status"] == "done", run["message"]
     assert f"/notes#jot-{j['id']}" in run["result_md"] and "随笔里的设想" in run["result_md"]
+
+
+def test_live_progress_shows_who_is_thinking_and_skips_the_closing_review(lib, registry, config, monkeypatch):
+    """While a model call is out, the task (or the lead) carries busy_since/busy and the model label;
+    each step's one-line thought is kept and logged; the lead does not review again once the final
+    report is the last thing that finished; the first plan may use a lower reasoning effort."""
+    from papermap.squad import models
+
+    web, pipe, pid, qid = lib
+    rid_box: list[int] = []
+    seen: dict[str, dict] = {}
+    plan = {"note": "先读再写。", "add_tasks": [
+        {"key": "r1", "member": "reader", "title": "精读", "instructions": f"P{pid}", "blocked_by": []},
+        {"key": "w1", "member": "writer", "title": "写报告", "instructions": "", "blocked_by": ["r1"], "final": True}]}
+
+    def reader(task, step, user, s):
+        seen.setdefault(f"r1-{step}", {t["key"]: dict(t) for t in store.tasks(registry, rid_box[0])}["r1"])
+        if step == 0:
+            return {"thought": "先在方法部分找测序平台", "actions": [{"tool": "find_in_paper",
+                                                                "args": {"paper_id": pid, "query": "Visium"}}]}
+        return {"thought": "平台已经确认", "done": True, "result": {"summary": f"用了 Visium [P{pid}] p.1"}}
+
+    def writer(task, step, user, s):
+        seen["w1"] = {t["key"]: dict(t) for t in store.tasks(registry, rid_box[0])}["w1"]
+        return {"done": True, "result": {"summary": f"用了 Visium [P{pid}]。"}}
+
+    script = Script([plan], {"reader": reader, "writer": writer})
+    inner = script.create
+
+    def create(**kw):
+        if kw["messages"][0]["content"].startswith("You lead"):
+            seen.setdefault("lead", dict(store.get_run(registry, rid_box[0])))
+            seen.setdefault("lead_kw", kw)
+        return inner(**kw)
+
+    use(pipe, SimpleNamespace(create=create))
+    rid = store.create_run(registry, "deep", "深读", "", {"paper_id": pid, "parallel": 2}, 0, 0)
+    rid_box.append(rid)
+    store.set_run(registry, rid, status="running", started_at="2026-12-03T10:00:00+00:00")
+    runtime.SquadRunner(pipe).execute(rid)
+    run = store.get_run(registry, rid)
+    assert run["status"] == "done", run["message"]
+    # the lead showed as planning while its call was out; nobody is busy afterwards
+    assert seen["lead"]["lead_busy"] == "plan" and seen["lead"]["lead_since"] and seen["lead"]["lead_model"]
+    assert run["lead_since"] == "" and all(t["busy_since"] == "" for t in store.tasks(registry, rid))
+    # members: thinking on an ordinary step, writing on the last one; the thought of the step before is kept
+    assert seen["r1-0"]["busy"] == "think" and seen["r1-0"]["busy_since"] and seen["r1-0"]["max_steps"] > 0
+    assert seen["r1-1"]["thought"] == "先在方法部分找测序平台"
+    r1 = next(t for t in store.tasks(registry, rid) if t["key"] == "r1")
+    assert r1["thought"] == "平台已经确认" and r1["finished_at"]
+    thoughts = [e["text"] for e in store.events(registry, rid) if e["kind"] == "think"]
+    assert thoughts == ["先在方法部分找测序平台", "平台已经确认"]
+    # one lead call only: the writer's report was the last to finish
+    assert [r for r, _ in script.calls].count("lead") == 1
+
+    # the run page and the chat card get the live fields and the server clock
+    state = web.get(f"/api/squads/{rid}/state").json()
+    assert state["now"] and state["run"]["started_at"] and "lead_since" in state["run"]
+    assert {"busy_since", "busy", "thought", "steps", "max_steps"} <= set(state["tasks"][0])
+    brief = web.get(f"/api/squads/{rid}/brief").json()
+    assert brief["now"] and brief["lead_label"] and "thought" in brief["tasks"][0] and "lead_busy" in brief
+
+    # the first plan's reasoning effort is lowered to the setting when the model offers it
+    squad = runtime.Squad(pipe, rid)
+    monkeypatch.setattr(models, "choices", lambda config, probe=False: [
+        {"key": "chatgpt_plan|gpt-x", "label": "ChatGPT · gpt-x", "efforts": ["low", "medium", "high"]}])
+    pick = {"key": "chatgpt_plan|gpt-x", "eff": {"provider": "chatgpt_plan", "reasoning_effort": "high"}, "label": "x"}
+    assert squad._effort_capped(pick, "medium")["reasoning_effort"] == "medium"
+    assert squad._effort_capped({**pick, "eff": {"reasoning_effort": "low"}}, "medium")["reasoning_effort"] == "low"
+    assert squad._effort_capped({**pick, "key": "other"}, "medium") is pick["eff"]  # level not offered
+    assert models.validate(config, {"plan_effort": "bogus"})["plan_effort"] == "medium"
+
+
+def test_plan_limits_wait_or_move_on_instead_of_ending_the_run(lib, registry, config, monkeypatch):
+    """A rate limit waits and retries the same model; a used-up subscription moves the role to its
+    next model. Neither ends the run (a used-up plan used to stop the whole squad)."""
+    web, pipe, pid, qid = lib
+    from papermap import llm as llm_mod
+    from papermap.squad import models
+
+    key = _with_custom_model(config)
+    config.raw["squad"] = models.validate(config, {"roles": {"searcher": {"candidates": [{"model": key}]}}})
+    monkeypatch.setattr(runtime, "RATE_LIMIT_WAITS", (0, 0))
+    side = Script([], {"searcher": lambda task, step, user, s: (
+        {"actions": [{"tool": "search_library", "args": {"query": "fibroblast"}}]} if step == 0
+        else {"done": True, "result": {"summary": f"相关：[P{pid}] p.1"}})})
+    errors = [llm_mod.PlanLimit("限流", transient=True)]
+
+    def make_client(eff, timeout):
+        def create(**kw):
+            if errors:
+                raise errors.pop(0)
+            return side.create(**kw)
+        return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+
+    monkeypatch.setattr(llm_mod, "make_client", make_client)
+    script = check_script(pid, qid)
+    use(pipe, script)
+    rid = store.create_run(registry, "check", "核对", "", {"question_ids": [qid]}, 0, 0)
+    runtime.SquadRunner(pipe).execute(rid)
+    assert store.get_run(registry, rid)["status"] == "done"
+    kinds = [e["kind"] for e in store.events(registry, rid)]
+    assert "wait" in kinds and "fallback" not in kinds  # waited, then the same model answered
+    assert "searcher" not in [r for r, _ in script.calls]
+
+    # the plan is used up (not transient): the searcher moves on to the main model, the run finishes
+    errors[:] = [llm_mod.PlanLimit("额度已用完")]
+    script2 = check_script(pid, qid)
+    use(pipe, script2)
+    rid2 = store.create_run(registry, "check", "核对", "", {"question_ids": [qid]}, 0, 0)
+    runtime.SquadRunner(pipe).execute(rid2)
+    assert store.get_run(registry, rid2)["status"] == "done"
+    falls = [e for e in store.events(registry, rid2) if e["kind"] == "fallback"]
+    assert falls and "额度已用完" in falls[0]["data_json"] and "searcher" in [r for r, _ in script2.calls]
+
+    # PaperMap's own monthly budget still stops the run
+    from papermap.claude_cli import ClaudeUsageLimit
+    assert issubclass(ClaudeUsageLimit, llm_mod.PlanLimit) and issubclass(llm_mod.PlanLimit, llm_mod.BudgetExceeded)
+
+
+def test_stop_does_not_wait_for_calls_still_out(lib, registry):
+    web, pipe, pid, qid = lib
+    plan = {"note": "", "add_tasks": [
+        {"key": "r1", "member": "reader", "title": "慢慢读", "instructions": f"P{pid}", "blocked_by": []},
+        {"key": "w1", "member": "writer", "title": "写", "instructions": "", "blocked_by": ["r1"], "final": True}]}
+    started = threading.Event()
+
+    def reader(task, step, user, s):
+        started.set()
+        time.sleep(4)
+        return {"done": True, "result": {"summary": "迟到的结果"}}
+
+    script = Script([plan], {"reader": reader, "writer": lambda *a: {"done": True, "result": {"summary": "x"}}})
+    use(pipe, script)
+    rid = store.create_run(registry, "deep", "深读", "", {"paper_id": pid}, 0, 0)
+    store.set_run(registry, rid, status="running")
+    th = threading.Thread(target=runtime.SquadRunner(pipe).execute, args=(rid,))
+    th.start()
+    assert started.wait(5)
+    t0 = time.monotonic()
+    runtime.stop(pipe, rid)
+    th.join(10)
+    assert time.monotonic() - t0 < 3.5  # did not sit out the 4-second call
+    assert store.get_run(registry, rid)["status"] == "stopped"
+    time.sleep(4)  # the late answer arrives and is thrown away
+    r1 = next(t for t in store.tasks(registry, rid) if t["key"] == "r1")
+    assert r1["status"] == "queued" and not r1["result"]
+    assert not [e for e in store.events(registry, rid) if e["kind"] == "result"]
+
+
+def test_member_prompt_keeps_notes_shortens_old_results_and_asks_for_findings_only(lib, registry):
+    web, pipe, pid, qid = lib
+    rid = store.create_run(registry, "deep", "深读", "目标", {"paper_id": pid}, 0, 0)
+    sq = runtime.Squad(pipe, rid)
+    task = {"key": "r1", "title": "读", "instructions": "", "final": False}
+    history = [("read_pages(old)", "A" * 3000, 0), ("read_pages(mid)", "B" * 3000, 3), ("find(new)", "C" * 3000, 4)]
+    user = sq._member_prompt(task, [], [], history, 5, 8, False, "p.3: \"exact quote\" [P1]")
+    assert "NOT THE ANSWER" in user and "YOUR NOTES SO FAR:\np.3: \"exact quote\" [P1]" in user
+    assert "A" * 701 not in user and "shortened" in user  # step 0 is old: shortened
+    assert "B" * 3000 in user and "C" * 3000 in user    # the last two steps stay whole
+    final = sq._member_prompt({**task, "final": True}, [], [], [], 0, 8, False)
+    assert "FINAL ANSWER" in final and "NOT THE ANSWER" not in final
+    assert "ONE\n  reader task" in runtime.LEAD_SYSTEM  # the lead sizes the team to the question

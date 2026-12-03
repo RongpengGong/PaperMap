@@ -17,8 +17,32 @@
     <ol>{% for c in digest["items"] %}<li><a href="#cand-{{ c.id }}" data-digest-jump="{{ c.id }}">{{ c.title }}</a>
       <span class="muted small">— {% if c.model_reason %}{{ c.model_reason }}{% elif c.reasons %}{{ c.reasons[0].text }}{% endif %}{% if c.status != 'new' %} · {{ statuses.get(c.status, c.status) }}{% endif %}</span></li>{% endfor %}</ol>
   </details>{% endif %}
+  <div class="tr-lensbar">
+    <label>{{ _("排序") }} <select id="tr-lens" title="{{ _("按某个 AI 筛选视角的打分排序；免费得分来自引用、作者、缺口和学科") }}">
+      <option value="">{{ _("免费得分") }}</option>
+      {% for l in lenses %}<option value="{{ l.id }}" {{ 'selected' if lens and lens.id == l.id }}>{{ _("AI 视角：") }}{{ l.name }}</option>{% endfor %}
+    </select></label>
+    {% if lens %}<label>{{ _("只看") }} <select id="tr-min">
+      <option value="0">{{ _("全部") }}</option>
+      {% for n in (4, 6, 8) %}<option value="{{ n }}" {{ 'selected' if min_score == n }}>≥ {{ n }} {{ _("分") }}</option>{% endfor %}
+    </select></label>{% endif %}
+    <span class="grow"></span>
+    <button type="button" class="ghost-btn" id="tr-lens-open">{{ _("AI 筛选") }}{% if screen.enabled %} · {{ _("已开") }}{% else %} · {{ _("已关") }}{% endif %}</button>
+  </div>
+  {% if lens %}<div class="tr-lens-status" id="tr-lens-status" data-lens="{{ lens.id }}" data-running="{{ 1 if lens_status.running else 0 }}">
+    {% if lens.broken %}<span class="err-text">{{ _("这个视角关联的研究项目已经删除了，请在「AI 筛选」里改一下。") }}</span>
+    {% elif lens_status.running %}<span>{{ _("正在打分") }} <b data-lens-done>{{ lens_status.done }}</b> / {{ lens_status.total }}</span> <button type="button" class="ghost small" data-lens-stop>{{ _("停止") }}</button>
+    {% elif not screen.enabled %}<span class="muted">{{ _("AI 筛选已关闭：已有的打分照样用来排序，但不会再打新的。") }}</span>
+    {% elif lens.pending %}{% set e = lens_estimate %}{% set per = (e.cost / e.calls) if e.calls else 0 %}
+      <span>{{ _("这个视角下还有") }} <b>{{ lens.pending }}</b> {{ _("篇候选没有打分（视角改过后，旧的打分也要重打）。") }}</span>
+      {% if lens.pending > 300 %}<button type="button" class="ghost small" data-lens-score="300">{{ _("先打免费得分最高的 300 篇") }} · {% if e.subscription %}{{ 10 }} {{ _("次调用（订阅额度）") }}{% else %}≈ ${{ "%.3f"|format(per * 10) }}{% endif %}</button>{% endif %}
+      <button type="button" class="ghost small" data-lens-score="0">{{ _("全部打分") }} · {% if e.subscription %}{{ e.calls }} {{ _("次调用（订阅额度）") }}{% else %}{{ e.calls }} {{ _("次调用") }} ≈ ${{ "%.3f"|format(e.cost) }}{% endif %}</button>
+      <span class="muted small">{{ _("只发送题目和摘要，每 30 篇一次调用；模型：") }}{{ e.model }}</span>
+    {% else %}<span class="muted">{{ _("这个视角下的候选都打过分了；新的候选会在每天检查后自动打分。") if screen.auto else _("这个视角下的候选都打过分了。") }}</span>{% endif %}
+    {% if lens_status.error %}<span class="err-text small">{{ _("上次打分中断：") }}{{ lens_status.error }}</span>{% endif %}
+  </div>{% endif %}
   <div class="tr-tabs" role="tablist">
-    {% for k, v in statuses.items() %}<a class="tr-tab {{ 'on' if k == status }}" href="/tracking?status={{ k }}">{{ v }}<i>{{ counts.get(k, 0) }}</i></a>{% endfor %}
+    {% for k, v in statuses.items() if k != 'wanted' or counts.get(k) or status == k %}<a class="tr-tab {{ 'on' if k == status }}" href="/tracking?status={{ k }}">{{ v }}<i>{{ counts.get(k, 0) }}</i></a>{% endfor %}
   </div>
 
   <div class="tr-body">
@@ -26,6 +50,7 @@
   {% for c in items %}
   <article class="tr-card" data-cand="{{ c.id }}" id="cand-{{ c.id }}">
     <div class="tr-card-head">
+      {% if c.ai %}<span class="tr-ai {{ 'stale' if c.ai.stale }}" title="{{ _("AI 视角「") }}{{ lens.name }}{{ _("」的打分") }}{% if c.ai.stale %}{{ _("（视角改过，待重打）") }}{% endif %}">AI {{ "%.0f"|format(c.ai.score) }}</span>{% endif %}
       <span class="tr-score" title="{{ _("免费打分：引用库内论文、关注作者、缺口、学科；模型精排分也计入") }}">{{ "%.1f"|format(c.score) }}</span>
       {% if c.is_preprint %}<span class="tr-badge pre">{{ _("预印本") }}</span>{% endif %}
       {% if c.oa_urls %}<span class="tr-badge oa">{{ _("有开放获取 PDF") }}</span>{% endif %}
@@ -43,6 +68,7 @@
         {% else %}{{ r.text }}：{{ r.label }} <span class="muted">（{{ r.sources|join(' + ') }}）</span>{% endif %}
       </li>
       {% endfor %}
+      {% if c.ai and c.ai.reason %}<li data-kind="ai">{{ _("AI 视角：") }}{{ c.ai.reason }}{% if c.ai.matched %} <span class="muted">· {{ _("对应问题：") }}{{ c.ai.matched }}</span>{% endif %}{% if c.ai.stale %} <span class="muted">{{ _("（视角改过，待重打）") }}</span>{% endif %}</li>{% endif %}
       {% if c.model_reason %}<li data-kind="model">{{ _("模型：") }}{{ c.model_reason }} <span class="muted">（{{ "%.0f"|format(c.model_score) }}/10）</span></li>{% endif %}
     </ul>
     {% if c.abstract %}<details class="tr-abs"><summary>{{ _("摘要") }}</summary>
@@ -58,7 +84,7 @@
       {% if trial_settings.take_in_to == 'library' %}{{ lib_btn }}{{ trial_btn }}{% else %}{{ trial_btn }}{{ lib_btn }}{% endif %}
       {% if c.status != 'later' %}<button type="button" class="secondary" data-tact="later">{{ _("稍后看") }}</button>{% endif %}
       {% if c.status != 'dismissed' %}<button type="button" class="ghost" data-tact="dismissed">{{ _("不感兴趣") }}</button>{% else %}<button type="button" class="ghost" data-tact="new">{{ _("移回新的") }}</button>{% endif %}
-      {% if c.status == 'wanted' %}<span class="muted small">{{ _("没有找到开放获取 PDF：请在出版商页面下载（连学校 VPN 可用学校权限），再拖进窗口，会自动对上这一条。") }}</span>{% endif %}
+      {% if c.status == 'wanted' %}<span class="muted small">{{ _("正在找公开免费的 PDF…") }}</span>{% endif %}
       {% endif %}
     </div>
   </article>
@@ -95,5 +121,43 @@
   </aside>
   </div>
 </div>
+<dialog class="evidence-dialog tr-lens-dialog" id="tr-lens-dialog">
+  <form method="dialog" class="tr-lens-form" id="tr-screen-form">
+    <h2>{{ _("AI 筛选") }}</h2>
+    <p class="muted small">{{ _("按你的课题给新文献打 0–10 分并写一句理由，只用来排序和筛选，不会替你标「不感兴趣」。只把题目和摘要发给所选模型，每 30 篇一次调用。你最近「收进来」和「不感兴趣」的选择会作为例子一起发过去。") }}</p>
+    <label><input type="checkbox" name="enabled" {{ 'checked' if screen.enabled }}> {{ _("打开 AI 筛选") }}</label>
+    <label><input type="checkbox" name="auto" {{ 'checked' if screen.auto }}> {{ _("每天检查后，自动给新候选打分（每个视角最多 300 篇）") }}</label>
+    <label>{{ _("用哪个模型") }} <select name="model">
+      <option value="main">{{ _("主模型") }}</option>
+      {% for m in model_choices if m.key != 'main' %}<option value="{{ m.key }}" {{ 'selected' if screen.model == m.key }}>{{ m.label }}</option>{% endfor %}
+      {% if screen.model != 'main' and not model_choices %}<option value="{{ screen.model }}" selected>{{ screen.model }}</option>{% endif %}
+    </select></label>
+    <div class="row"><span class="grow"></span><button type="button" id="tr-screen-save">{{ _("保存") }}</button></div>
+  </form>
+  <h3>{{ _("视角") }}</h3>
+  <ul class="tr-lens-list">
+    {% for l in lenses %}<li data-lens-row="{{ l.id }}" data-kind="{{ l.kind }}" data-project="{{ l.project_id or '' }}" data-name="{{ l.name }}" data-description="{{ l.description }}" data-keywords="{{ l.keywords }}">
+      <b>{{ l.name }}</b> <span class="muted small">{{ _(lens_kinds[l.kind]) }}{% if l.source %} · {{ l.source }}{% endif %}{% if l.broken %} · <span class="err-text">{{ _("项目已删除") }}</span>{% endif %} · {{ l.pending }} {{ _("篇未打分") }}</span>
+      <span class="grow"></span><button type="button" class="ghost small" data-lens-edit>{{ _("编辑") }}</button><button type="button" class="ghost small" data-lens-del>{{ _("删除") }}</button></li>
+    {% else %}<li class="muted small">{{ _("还没有视角。可以从研究项目导入，也可以自己写课题描述和关键词。") }}</li>{% endfor %}
+  </ul>
+  <form class="tr-lens-form" id="tr-lens-form">
+    <h3 data-lens-form-title>{{ _("新建视角") }}</h3>
+    <input type="hidden" name="id" value="">
+    <div class="row">
+      <label><input type="radio" name="kind" value="project" {{ 'checked' if projects else 'disabled' }}> {{ _("从研究项目导入") }}</label>
+      <label><input type="radio" name="kind" value="custom" {{ '' if projects else 'checked' }}> {{ _("自己描述") }}</label>
+    </div>
+    {% if not projects %}<p class="muted small">{{ _("还没有研究项目；可以在侧边栏「研究项目」里新建。") }}</p>{% endif %}
+    <label data-for-kind="project">{{ _("研究项目") }} <select name="project_id">{% for pr in projects %}<option value="{{ pr.id }}">{{ pr.name }}</option>{% endfor %}</select>
+      <span class="muted small">{{ _("会带上项目的目标、研究问题和当前判断、未补的缺口，以及项目里的几篇论文。") }}</span></label>
+    <label>{{ _("名字") }} <input name="name" maxlength="80" placeholder="{{ _("留空时用项目名") }}"></label>
+    <label>{{ _("课题描述") }} <textarea name="description" rows="3" maxlength="3000" placeholder="{{ _("例如：胆管癌的空间组学，尤其是成纤维细胞亚群和免疫排斥") }}"></textarea></label>
+    <label>{{ _("关键词") }} <input name="keywords" maxlength="500" placeholder="{{ _("例如：cholangiocarcinoma, CAF, spatial transcriptomics") }}"></label>
+    <p class="err-text small" data-lens-msg hidden></p>
+    <div class="row"><button type="button" class="ghost" data-lens-reset>{{ _("清空") }}</button><span class="grow"></span>
+      <button type="button" class="ghost" value="cancel" data-lens-close>{{ _("关闭") }}</button><button type="submit">{{ _("保存视角") }}</button></div>
+  </form>
+</dialog>
 {% endblock %}
 {% block scripts %}<script src="/static/tracking.js?v={{ static_v }}"></script>{% endblock %}

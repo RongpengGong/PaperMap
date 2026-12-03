@@ -48,7 +48,7 @@ TOOL_LABELS = {
     "find_in_paper": L("在单篇论文里搜索"),
     "question_evidence": L("读研究问题的证据和缺口"),
     "tracking_candidates": L("看新文献候选"),
-    "external_search": L("检索库外文献（OpenAlex）"),
+    "external_search": L("检索库外文献（OpenAlex / PubMed）"),
     "missing_key_papers": L("找漏读的关键论文"),
     "propose_evidence": L("提议证据摘录（须逐字定位）"),
     "propose_judgment": L("提议判断草稿"),

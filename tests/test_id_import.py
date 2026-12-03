@@ -71,8 +71,10 @@ def test_add_by_id_downloads_open_access_and_queues_the_rest(config, registry, p
     assert st[OWN_DOI]["status"] == "already" and st[OWN_DOI]["paper_id"]
     assert st["10.1234/missing"]["status"] == "not_found"
     wanted = registry.one("SELECT * FROM track_candidates WHERE doi='10.1234/closed'")
-    assert wanted["status"] == "wanted"
-    # pasting the same DOI again reuses the candidate
-    assert id_import.add_one(pipe, "pmid", "111")["candidate_id"] == wanted["id"]
+    assert wanted["status"] == "imported" and st["111"]["paper_id"] == wanted["paper_id"]
+    assert registry.get_paper(wanted["paper_id"])["status"] == "awaiting_pdf"
+    # pasting the same DOI again finds the paper waiting for its PDF
+    again = id_import.add_one(pipe, "pmid", "111")
+    assert again["status"] == "already" and again["paper_id"] == wanted["paper_id"]
     assert not c.post("/api/import-ids", json={"csrf": tok, "text": "nothing here"}).json()["ok"]
     assert c.post("/api/import-ids", json={"csrf": "x", "text": "10.1234/a"}).status_code == 403

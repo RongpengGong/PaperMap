@@ -1,5 +1,10 @@
 (() => {
-  for (const form of document.querySelectorAll("[data-pf-form]")) {
+  // establishment forms: bound once each, also when a soft refresh brings in a new card
+  const init = () => { for (const form of document.querySelectorAll("[data-pf-form]:not([data-bound])")) bind(form); };
+  document.addEventListener("pm:patched", init);
+  init();
+  function bind(form) {
+    form.dataset.bound = "1";
     const card = form.closest(".review-item");
     const submit = form.querySelector(".pf-confirm");
     const status = form.querySelector("[data-build-status]");
@@ -74,12 +79,12 @@
     const one = e.target.closest("[data-dismiss-translation]");
     if (one) {
       const j = await api("/api/review/translations/dismiss", { paper_ids: [one.dataset.dismissTranslation] });
-      if (j.ok) one.closest("li").remove();
+      if (j.ok) window.pmSoftReload();
       return;
     }
     if (e.target.closest("[data-dismiss-all-translations]")) {
       if (!(await window.pmDialog(t("把列表里所有可能漏译的译文都标为「不用补」？译文或 PDF 变了会重新出现。")))) return;
-      if ((await api("/api/review/translations/dismiss", { all: true })).ok) location.reload();
+      if ((await api("/api/review/translations/dismiss", { all: true })).ok) window.pmSoftReload();
       return;
     }
     const all = e.target.closest("[data-patch-all]");
@@ -111,7 +116,7 @@
       if (!(await window.pmDialog(msg))) return;
       lb.disabled = true;
       const j = await api("/api/review/labels", { action, min_confidence: min });
-      if (j.ok) location.reload(); else { lb.disabled = false; window.pmToast(j.message || t("操作失败")); }
+      if (j.ok) window.pmSoftReload(); else { lb.disabled = false; window.pmToast(j.message || t("操作失败")); }
     }
   });
 })();

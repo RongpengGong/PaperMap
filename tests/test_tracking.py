@@ -65,6 +65,23 @@ def test_one_candidate_with_reasons_and_catch_up(config, registry, pdfs, monkeyp
     assert "Fibroblast niche mapped" in page and "引用了你库里的" in page and "OpenAlex + PubMed" in page
 
 
+def take_via_page(c, tok, cid, dest=None):
+    """The page posts "take" and gets an answer at once; the PDF search finishes in the background."""
+    import time
+
+    body = {"csrf": tok, "action": "take", **({"dest": dest} if dest else {})}
+    r = c.post(f"/api/tracking/candidates/{cid}", json=body).json()
+    assert r["ok"]
+    if not r.get("pending"):
+        return r
+    for _ in range(400):
+        st = c.get(f"/api/tracking/candidates/{cid}/take").json()
+        if not st.get("running"):
+            return st
+        time.sleep(0.02)
+    raise AssertionError("take-in did not finish")
+
+
 def test_take_in_and_decisions(config, registry, pdfs, monkeypatch):
     c, pipe, comp, pid, qid, a, b = setup(config, registry, pdfs, monkeypatch)
     tracking.run(pipe)
@@ -82,16 +99,22 @@ def test_take_in_and_decisions(config, registry, pdfs, monkeypatch):
 
     monkeypatch.setattr(tracking, "_download", fake_download)
     monkeypatch.setattr(tracking, "_import_then_sync", lambda pipeline, path: tracking.sync_library(pipeline.registry))
-    r = c.post(f"/api/tracking/candidates/{cid}", json={"csrf": tok, "action": "take"}).json()
+    r = take_via_page(c, tok, cid)
     assert r["ok"] and r["downloaded"] and got == ["https://x/a.pdf"]
     # once the paper with that DOI is in the library, the candidate is marked as taken in
     registry.execute("INSERT INTO paper_dois(paper_id, doi, kind) VALUES (?, '10.1/new', 'published')", (pid,))
     tracking.sync_library(registry)
     assert registry.one("SELECT status, paper_id FROM track_candidates WHERE id=?", (cid,))["paper_id"] == pid
-    # no open-access copy: kept as "to download", with the publisher page
-    r = c.post(f"/api/tracking/candidates/{other}", json={"csrf": tok, "action": "take"}).json()
-    assert r["ok"] and not r["downloaded"] and r["landing"] == "https://doi.org/10.1/other"
-    assert registry.one("SELECT status FROM track_candidates WHERE id=?", (other,))["status"] == "wanted"
+    # no open-access copy: the paper still comes in, waiting for its PDF (nothing generated, no model call)
+    calls = comp.calls
+    r = take_via_page(c, tok, other)
+    assert r["ok"] and not r["downloaded"] and r["awaiting"] and r["landing"] == "https://doi.org/10.1/other"
+    cand = registry.one("SELECT status, paper_id FROM track_candidates WHERE id=?", (other,))
+    waiting = registry.get_paper(cand["paper_id"])
+    assert cand["status"] == "imported" and waiting["status"] == "awaiting_pdf" and comp.calls == calls
+    assert waiting["doi"] == "10.1/other" and not waiting["kb_path"]
+    panel = c.get(f"/paper/{waiting['id']}/panel").text
+    assert "没有找到公开免费的 PDF" in panel and "https://doi.org/10.1/other" in panel and "data-aw-pick" in panel
     assert c.post(f"/api/tracking/candidates/{other}", json={"csrf": tok, "action": "dismissed"}).json()["ok"]
     assert not c.post(f"/api/tracking/candidates/{other}", json={"csrf": tok, "action": "x"}).json()["ok"]
     assert c.post(f"/api/tracking/candidates/{other}", json={"csrf": "x", "action": "new"}).status_code == 403

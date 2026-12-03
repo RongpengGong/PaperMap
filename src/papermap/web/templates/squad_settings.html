@@ -75,10 +75,13 @@
     <h3>{{ _("通用") }}</h3>
     <div class="sqs-grid">
       <label>{{ _("预算偏好") }} <select id="sqs_budget">{% for k, v in budgets.items() %}<option value="{{ k }}" {{ 'selected' if s.budget == k }}>{{ v }}</option>{% endfor %}</select></label>
-      <label>{{ _("同时工作的成员") }} <input type="number" id="sqs_parallel" min="1" max="4" value="{{ s.parallel }}"></label>
+      <label title="{{ _("订阅模型（Claude、Antigravity）每家最多同时 2 个；调高主要对按量计费的接口有用，例如综述时同时精读多篇。") }}">{{ _("同时工作的成员") }} <input type="number" id="sqs_parallel" min="1" max="8" value="{{ s.parallel }}"></label>
       <label>{{ _("默认费用上限（美元，0 = 不限）") }} <input type="number" id="sqs_cap" min="0" max="50" step="0.1" value="{{ s.default_cap_usd }}"></label>
       <label>{{ _("每次最多调用次数") }} <input type="number" id="sqs_calls" min="10" max="1000" value="{{ s.max_calls }}"></label>
-      <label><input type="checkbox" id="sqs_external" {{ 'checked' if s.external }}> {{ _("综述时检索库外文献（OpenAlex）") }}</label>
+      <label title="{{ _("队长第一次只是拆任务，用较低的推理强度能少等很久；之后检查结果时仍用队长自己的设置。只对提供推理强度的模型有效。") }}">{{ _("队长拆任务时的推理强度") }} <select id="sqs_plan_effort">{% for k, v in plan_efforts.items() %}<option value="{{ k }}" {{ 'selected' if s.plan_effort == k }}>{{ v }}</option>{% endfor %}</select></label>
+      <label><input type="checkbox" id="sqs_external" {{ 'checked' if s.external }}> {{ _("综述时检索库外文献") }}</label>
+      <span class="sqs-sources" title="{{ _("两个都选时结果按 DOI / PMID 合并，同一篇只出现一次。PubMed 偏生物医学，关键词和 MeSH 检索更准；OpenAlex 覆盖面更广。") }}">{{ _("来源") }}
+        {% for k, v in external_sources.items() %}<label><input type="checkbox" name="sqs_src" value="{{ k }}" {{ 'checked' if k in s.external_sources }}> {{ v }}</label>{% endfor %}</span>
       <label><input type="checkbox" id="sqs_handoff" {{ 'checked' if s.handoff_quotes }}> {{ _("交接时附上原句（后面的成员看到前面成员摘出的原文，不经压缩）") }}</label>
     </div>
   </section>

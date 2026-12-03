@@ -1,0 +1,29 @@
+{# A paper taken in without a free PDF: nothing is generated until the user adds the PDF. #}
+{% set am = p.meta_json|fromjson if p.meta_json else {} %}
+<section class="awaiting-pdf" data-awaiting="{{ p.id }}">
+  <div class="aw-box">
+    <h2>{{ _("没有找到公开免费的 PDF，需要手动添加") }}</h2>
+    <p class="muted small">{{ _("添加 PDF 之后会照常生成卡片、建立全文索引，可以翻译、记笔记、问 AI。在此之前不生成任何内容，也不花模型费用。") }}</p>
+    <div class="aw-drop" data-aw-drop>
+      <button type="button" data-aw-pick>{{ _("选择 PDF 文件…") }}</button>
+      <span class="muted small">{{ _("或者把 PDF 拖进窗口") }}</span>
+      <input type="file" accept="application/pdf,.pdf" hidden data-aw-file>
+    </div>
+    <p class="small" data-aw-msg hidden></p>
+    <p class="aw-links small"><span class="muted">{{ _("去哪里找全文：") }}</span>
+      {% set landing = am.landing or ('https://doi.org/' ~ p.doi if p.doi else '') %}
+      {% if landing %}<a href="{{ landing }}" target="_blank" rel="noopener">{{ _("出版商页面") }}</a> · {% endif %}
+      <a href="{{ 'https://pubmed.ncbi.nlm.nih.gov/' ~ am.pmid ~ '/' if am.pmid else 'https://pubmed.ncbi.nlm.nih.gov/?term=' ~ ((p.doi or p.title or '')|urlencode) }}" target="_blank" rel="noopener">PubMed</a> ·
+      <a href="https://scholar.google.com/scholar?q={{ (p.title or '')|urlencode }}" target="_blank" rel="noopener">Google Scholar</a>
+      <span class="muted">· {{ _("连学校 VPN 时，出版商页面常能用学校的订阅下载。") }}</span></p>
+  </div>
+  {% if am.title_tr %}<p class="aw-title-tr">{{ am.title_tr }}</p>{% endif %}
+  {% set authors = (p.authors_json|fromjson if p.authors_json else []) %}
+  {% if authors %}<p class="muted small">{% for a in authors[:12] %}{{ a.name or ((a.given or '') ~ ' ' ~ (a.family or '')) if a is mapping else a }}{% if not loop.last %}, {% endif %}{% endfor %}{% if authors|length > 12 %} {{ _("等") }}{% endif %}</p>{% endif %}
+  {% set abstract = p.abstract or am.abstract %}
+  {% if abstract %}<h3>{{ _("摘要") }}</h3>
+    {% if am.abstract_tr %}<p>{{ am.abstract_tr }}</p>
+    <details><summary class="small muted">{{ _("原文") }}</summary><p lang="en">{{ abstract }}</p></details>
+    {% else %}<p lang="en">{{ abstract }}</p>{% endif %}
+  {% else %}<p class="muted small">{{ _("没有摘要。") }}</p>{% endif %}
+</section>

@@ -57,9 +57,26 @@
   window.pmToast = toast;
 
   // ---------------------------------------------------------------- import
+  // a paper taken in without a free PDF gets the PDF the user picks or drops (checked to be this paper)
+  async function attachPdf(id, file) {
+    const box = document.querySelector(`[data-awaiting="${id}"]`);
+    const msg = box && box.querySelector("[data-aw-msg]");
+    const say = (text, bad) => { if (msg) { msg.hidden = false; msg.textContent = text; msg.classList.toggle("err-text", !!bad); } };
+    const fd = new FormData(); fd.append("csrf", csrf); fd.append("file", file, file.name);
+    say(t("正在核对这个 PDF…"));
+    try {
+      const j = await (await fetch(`/paper/${id}/attach-pdf`, { method: "POST", body: fd })).json();
+      if (!j.ok) { say(j.message || t("操作失败"), true); return; }
+      say(j.message); toast(j.message);
+      startPolling();
+      setTimeout(() => { if (window.pmOpenPaper) window.pmOpenPaper(String(id), false); refreshList(); }, 1500);
+    } catch (e) { say(t("操作失败") + " " + e, true); }
+  }
   async function upload(files) {
     const pdfs = [...files].filter(f => /\.pdf$/i.test(f.name));
     if (!pdfs.length) { toast(t("只能导入 PDF 文件")); return; }
+    const waiting = document.querySelector("[data-awaiting]");
+    if (waiting && pdfs.length === 1) { attachPdf(waiting.dataset.awaiting, pdfs[0]); return; }
     const fd = new FormData(); fd.append("csrf", csrf);
     const lst = document.getElementById("paper_list");
     if (lst && /^\d+$/.test(lst.dataset.c || "")) fd.append("collection", lst.dataset.c);
@@ -91,7 +108,7 @@
   const looksLikeIds = s => /10\.\d{4,9}\/\S|\bPMC\s?\d{4,}|pubmed|arxiv|PMID|^\s*\d{5,9}(\s*[,;\n]\s*\d{5,9})*\s*$/i.test(s || "");
   const idStatus = () => ({
     downloading: [t("下载中"), "ok", t("找到开放获取全文，正在导入")],
-    wanted: [t("待下载"), "warn", t("没有找到合法的开放获取全文，已放进「新文献 → 待下载」")],
+    wanted: [t("缺 PDF"), "warn", t("没有找到公开免费的全文；已放进文献库，标为「缺 PDF」，点开这篇可以手动添加")],
     already: [t("已在库里"), "", ""], deleted: [t("已删除"), "warn", t("在回收站里，可在论文列表「已删除」中恢复")],
     not_found: [t("没找到"), "warn", t("OpenAlex 和 Crossref 都没有这个编号")], error: [t("出错"), "warn", ""],
   });
@@ -293,6 +310,7 @@
       old?._pmNotes?.leave();  // save the note being written before the panel goes
       if (drawer && freshDrawer) freshDrawer.replaceWith(drawer);
       detail.replaceChildren(next);
+      if (push && old) { next.classList.add("pm-swap"); setTimeout(() => next.classList.remove("pm-swap"), 260); }
     }
     initPanel();
     if (push) history.replaceState(null, "", "/?" + new URLSearchParams({ ...Object.fromEntries(listParams()), id }));
@@ -370,7 +388,12 @@
       shownTab = { paper: id, tab: tab.dataset.tab };
       if (tab.dataset.tab === "figures") { const box = panel.querySelector("[data-figures]"); box && !box.dataset.loaded && loadFigures(box); }
     };
-    panel.querySelectorAll(".tab").forEach(tab => tab.addEventListener("click", () => showTab(tab.dataset.tab)));
+    panel.querySelectorAll(".tab").forEach(tab => tab.addEventListener("click", () => {
+      const was = shownTab.tab;
+      showTab(tab.dataset.tab);
+      const body = was !== tab.dataset.tab && panel.querySelector(`.tab-body[data-body="${tab.dataset.tab}"]`);
+      if (body) { body.classList.remove("pm-swap"); void body.offsetWidth; body.classList.add("pm-swap"); setTimeout(() => body.classList.remove("pm-swap"), 260); }
+    }));
     // "My notes": a stream of small cards, written one at a time
     const stream = window.pmNoteStream && window.pmNoteStream(panel.querySelector("[data-note-stream]"), { onChange: () => showNotes() });
     panel._pmNotes = stream;
@@ -492,6 +515,12 @@
       toast(t("已丢掉"));
       const u = new URL(location.href); u.searchParams.delete("id"); location.href = u.href;
     });
+    const aw = panel.querySelector("[data-awaiting]");
+    if (aw) {
+      const input = aw.querySelector("[data-aw-file]");
+      aw.querySelector("[data-aw-pick]").addEventListener("click", () => input.click());
+      input.addEventListener("change", () => { if (input.files.length) attachPdf(id, input.files[0]); input.value = ""; });
+    }
     const restore = panel.querySelector('[data-action="restore-paper"]');
     restore && restore.addEventListener("click", async () => {
       const j = await api(`/paper/${id}/restore`);

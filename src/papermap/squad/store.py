@@ -52,8 +52,14 @@ CREATE TABLE IF NOT EXISTS squad_works (
 ACTIVE = ("queued", "running", "stopping")
 
 
-MIGRATIONS = {"squad_runs": {"usage_json": "TEXT NOT NULL DEFAULT '{}'"},
-              "squad_tasks": {"model": "TEXT NOT NULL DEFAULT ''"}}
+# busy_since: when the model call it is waiting on began ('' = not waiting on a model); busy: what that
+# call is for (plan / review / think / write); thought: the member's latest one-line intent
+MIGRATIONS = {"squad_runs": {"usage_json": "TEXT NOT NULL DEFAULT '{}'", "started_at": "TEXT NOT NULL DEFAULT ''",
+                             "lead_since": "TEXT NOT NULL DEFAULT ''", "lead_busy": "TEXT NOT NULL DEFAULT ''",
+                             "lead_model": "TEXT NOT NULL DEFAULT ''"},
+              "squad_tasks": {"model": "TEXT NOT NULL DEFAULT ''", "busy_since": "TEXT NOT NULL DEFAULT ''",
+                              "busy": "TEXT NOT NULL DEFAULT ''", "thought": "TEXT NOT NULL DEFAULT ''",
+                              "max_steps": "INTEGER NOT NULL DEFAULT 0", "finished_at": "TEXT NOT NULL DEFAULT ''"}}
 
 
 def ensure_schema(registry: Registry) -> None:
@@ -225,7 +231,8 @@ def pending_count(registry: Registry) -> int:
 
 
 def add_work(registry: Registry, run_id: int, rec: dict) -> int:
-    key = (rec.get("doi") or rec.get("openalex_id") or rec.get("title", "")).lower()[:300]
+    key = (rec.get("doi") or (f"pmid:{rec['pmid']}" if rec.get("pmid") else "") or rec.get("openalex_id")
+           or rec.get("title", "")).lower()[:300]
     with registry.transaction() as db:
         old = db.execute("SELECT id FROM squad_works WHERE run_id=? AND dedupe=?", (run_id, key)).fetchone()
         if old:

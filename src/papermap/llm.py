@@ -27,6 +27,16 @@ class BudgetExceeded(Exception):
     """Monthly budget reached: LLM calls paused."""
 
 
+class PlanLimit(BudgetExceeded):
+    """A subscription's own quota or rate limit (not PaperMap's monthly budget). Callers that treat
+    it like the budget still pause; the squad instead waits and retries a rate limit (``transient``)
+    or moves the role to its next model."""
+
+    def __init__(self, message: str, transient: bool = False):
+        super().__init__(message)
+        self.transient = transient
+
+
 class LLMError(Exception):
     def __init__(self, message: str, raw: str = ""):
         super().__init__(message)

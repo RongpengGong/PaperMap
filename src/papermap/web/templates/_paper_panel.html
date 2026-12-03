@@ -3,7 +3,7 @@
 {% from "_gap_hits.html" import ghit %}
 {% from "_version_checks.html" import vcheck %}
 {% set jobnames = {'translate': _('翻译'), 'skill': _('技能解读'), 'update': _('判断「这篇论文改变了什么」'), 'zotero': _('Zotero 导入'), 'recard': _('按新语言重新生成卡片')} %}
-{% set names = {'new':_('等待处理'),'extracting':_('处理中…'),'doi_unverified':_('DOI 待确认'),'skipped_supplement':_('补充材料（已跳过）'),'error':_('出错'),'done':_('已完成')} %}
+{% set names = {'awaiting_pdf':_('缺 PDF'),'new':_('等待处理'),'extracting':_('处理中…'),'doi_unverified':_('DOI 待确认'),'skipped_supplement':_('补充材料（已跳过）'),'error':_('出错'),'done':_('已完成')} %}
 <article class="panel {{ 'has-pdf' if has_pdf }}" data-paper="{{ p.id }}">
   {% if p.status == 'ignored' %}<div class="notice deleted-notice">{% if p.trash_path %}{{ _("这篇论文已删除，文件在回收站：") }}<code>{{ p.trash_path }}</code>
     <button type="button" data-action="restore-paper">{{ _("恢复") }}</button>{% elif p.status_detail == 'Deleted permanently' %}{{ _("这篇论文已从回收站永久删除；同一个 PDF 以后也不会再被自动导入。") }}{% else %}{{ _("这个文件在待审核里被忽略了。") }}{% endif %}</div>{% endif %}
@@ -29,7 +29,7 @@
       {% if p.doi %} · <a target="_blank" rel="noopener" href="https://doi.org/{{ p.doi }}">{{ p.doi }}</a>{% elif p.doi_candidate %} · <span class="warn-text">{{ _("候选 DOI") }} {{ p.doi_candidate }}</span>{% endif %}
       {% if p.status != 'done' %} · <span class="st {{ p.status }}">{{ names.get(p.status, p.status) }}</span>{% endif %}
     </p>
-    {% if p.status_detail and p.status != 'done' %}<p class="muted small">{{ p.status_detail }}</p>{% endif %}
+    {% if p.status_detail and p.status not in ('done', 'awaiting_pdf') %}<p class="muted small">{{ p.status_detail }}</p>{% endif %}
     {% for j in active_jobs %}<p class="job-line"><span class="spinner"></span>{{ _("正在") }}{{ jobnames.get(j.kind, j.kind) }}{% if j.total %}（{{ j.progress }}/{{ j.total }}）{% else %}…{% endif %}<span class="muted small">{{ _("可以继续做别的，完成后会自动出现在右边的标签里") }}</span></p>{% endfor %}
     {% for j in failed_jobs %}<p class="job-line err-text small">{{ jobnames.get(j.kind, j.kind) }}{{ _("失败：") }}{{ j.message }}</p>{% endfor %}
     {% set open_hits = gap_hits|selectattr('status', 'in', ['new', 'seen'])|list %}
@@ -98,6 +98,7 @@
       {% if p.status != 'ignored' %}<button class="ghost-btn danger-btn" data-action="delete-paper" type="button" title="{{ _("移到回收站：从列表、学科和地图里去掉；可以在「已删除」里恢复") }}">{{ _("删除") }}</button>{% endif %}
     </div>
   </header>
+  {% if p.status == 'awaiting_pdf' %}{% include "_paper_awaiting.html" %}{% else %}
   <div class="paper-workbench">
   <div class="paper-reading"><div class="panel-split">
     {% if has_pdf %}
@@ -200,4 +201,5 @@
   </aside>
   {% endif %}
   </div>
+  {% endif %}
 </article>
