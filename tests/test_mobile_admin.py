@@ -181,8 +181,8 @@ def test_a_kept_pairing_can_be_revoked(phone_controls):
 def test_sidebar_entry_shows_the_phone_state(phone_controls):
     web, controls = phone_controls
     tok = _token(web)
-    link = nodes(web.get("/events").text).all(lambda n: "phone-link" in n.attrs.get("class", ""))[0]
+    link = nodes(web.get("/review").text).all(lambda n: "phone-link" in n.attrs.get("class", ""))[0]
     assert link.attrs["href"] == "/settings?section=mobile" and "未共享" in link.text()
     web.post("/settings/mobile/start", headers=FRAGMENT, data={"csrf": tok, "address": controls.ips[0], "inbox": "true"})
-    link = nodes(web.get("/events").text).all(lambda n: "phone-link" in n.attrs.get("class", ""))[0]
+    link = nodes(web.get("/review").text).all(lambda n: "phone-link" in n.attrs.get("class", ""))[0]
     assert "3 分钟前" in " ".join(link.text().split())

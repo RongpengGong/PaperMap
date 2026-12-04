@@ -652,8 +652,11 @@
   function applyCollapsed() {
     applyNavGroups();
     const c = closed();
-    document.querySelectorAll("[data-children-of]").forEach(el => el.hidden = c.has(el.dataset.childrenOf));
-    document.querySelectorAll(".caret.has").forEach(el => el.classList.toggle("closed", c.has(el.dataset.toggle)));
+    // Keys starting with "~" are folded until the user opens them (the list under 全部论文, 用途).
+    const shut = k => k.startsWith("~") ? !c.has(k) : c.has(k);
+    const here = k => !!document.querySelector(`[data-children-of="${k}"][data-here]`);
+    document.querySelectorAll("[data-children-of]").forEach(el => el.hidden = shut(el.dataset.childrenOf) && !el.hasAttribute("data-here"));
+    document.querySelectorAll(".caret.has").forEach(el => el.classList.toggle("closed", shut(el.dataset.toggle) && !here(el.dataset.toggle)));
   }
   applyCollapsed();
 
@@ -908,10 +911,14 @@
   }
 
   document.addEventListener("click", e => {
-    const caret = e.target.closest(".caret.has");
+    const head = e.target.closest("[data-purpose-head]");
+    const caret = e.target.closest(".caret.has") || (head && head.querySelector(".caret.has"));
     if (caret) {
       e.preventDefault(); e.stopPropagation();
-      const c = closed(); c.has(caret.dataset.toggle) ? c.delete(caret.dataset.toggle) : c.add(caret.dataset.toggle);
+      const key = caret.dataset.toggle, c = closed();
+      const box = document.querySelector(`[data-children-of="${key}"]`);
+      if (box && box.hasAttribute("data-here")) box.removeAttribute("data-here");  // the user folds it by hand
+      else c.has(key) ? c.delete(key) : c.add(key);
       try { localStorage.setItem(closedKey, JSON.stringify([...c])); } catch (err) { /* private mode */ }
       applyCollapsed(); return;
     }

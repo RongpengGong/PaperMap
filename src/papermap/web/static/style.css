@@ -275,6 +275,8 @@ textarea.notes { width:100%; min-height:45vh; padding:14px; font:13px/1.75 ui-mo
 .coll .ic { width:14px !important; height:14px !important; opacity:.65; }
 .coll .name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .caret { display:inline-block; width:9px; flex:none; }
+.coll-root .coll-fold { margin-left:6px; width:14px; text-align:center; }
+.coll-body[hidden],.coll-children[hidden] { display:none !important; }
 .caret.has::before { content:"▾"; font-size:10px; color:var(--muted); cursor:pointer; } .caret.has.closed::before { content:"▸"; }
 .coll.drop-target,.coll-root.drop-target { background:var(--button) !important; color:#fff !important; } .coll.drop-target .n,.coll-root.drop-target .n { color:#fff; }
 .coll-new { margin:2px 0 0; padding:4px 9px 4px 28px; border:0; background:none; box-shadow:none; color:var(--muted); font-size:11.5px; text-align:left; }

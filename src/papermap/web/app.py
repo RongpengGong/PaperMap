@@ -56,8 +56,13 @@ SETTINGS_GROUPS = (
                 ("taxonomy", L("学科与版本"), "fields"))),
     (L("应用"), (("appearance", L("外观"), "settings"), ("extensions", L("插件与接口"), "skills"),
              ("application", L("后台运行"), "events"))),
+    # Pages of their own, listed here instead of in the main sidebar (ids starting with "/" are links).
+    (L("管理"), (("/skills", L("技能"), "skills"), ("/taxonomy", L("分类表"), "taxonomy"),
+               ("/costs", L("费用"), "costs"), ("/events", L("活动日志"), "events"), ("/status", L("状态检查"), "status"))),
 )
-SETTINGS_SECTIONS = {item[0]: (group, item[1]) for group, items in SETTINGS_GROUPS for item in items}
+SETTINGS_SECTIONS = {item[0]: (group, item[1]) for group, items in SETTINGS_GROUPS for item in items
+                     if not item[0].startswith("/")}
+ADMIN_PAGES = {item[0] for _, items in SETTINGS_GROUPS for item in items if item[0].startswith("/")}
 
 
 def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAPI:
@@ -212,6 +217,8 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
         return re.sub(r'<a href="(https?://)', r'<a target="_blank" rel="noopener" href="\1', _clean_markdown_html(html))
 
     def render(request: Request, name: str, **ctx):
+        if request.url.path in ADMIN_PAGES and "settings_groups" not in ctx:
+            ctx.update(settings_groups=SETTINGS_GROUPS, settings_section=request.url.path)  # shown under Settings
         is_subscription = config.effective_llm().get("billing") == "subscription"
         from ..themes import normalize as _theme
 

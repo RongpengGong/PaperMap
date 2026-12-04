@@ -37,15 +37,16 @@
 {%- endif %}</svg>
 {%- endmacro -%}
 {%- set path = request.url.path -%}
-{%- set nav = [('/', 'papers', _('论文')), ('/projects', 'projects', _('研究项目')), ('/tracking', 'tracking', _('新文献')), ('/review', 'review', _('待审核')), ('/squads', 'squads', _('智能体小队')), ('/workbench', 'workbench', _('工作台'))] -%}
+{%- set nav = [('/', 'papers', _('论文')), ('/tracking', 'tracking', _('新文献')), ('/review', 'review', _('待审核')), ('/projects', 'projects', _('研究项目'))] -%}
 {#- Everything else in collapsible sections; a section opens by itself when the current page is in it. -#}
 {%- set nav_groups = [
   ('read', _('阅读与笔记'), [('/digest', 'digest', _('回顾')), ('/notes', 'jots', _('随笔')), ('/evidence', 'evidence', _('证据笔记')), ('/qa', 'qa', _('问答')), ('/clips', 'clips', _('收藏簿'))]),
+  ('know', _('知识库'), [('/map', 'map', _('知识地图')), ('/fields', 'fields', _('学科')), ('/handbooks', 'handbooks', _('手册')), ('/concepts', 'concepts', _('工具')), ('/figures', 'figures', _('图片库')), ('/resources', 'resources', _('数据资源')), ('/citations', 'citations', _('引用'))]),
   ('write', _('写作'), [('/write', 'write', _('写作')), ('/citecheck', 'citecheck', _('引用核对'))]),
-  ('know', _('知识整理'), [('/map', 'map', _('知识地图')), ('/fields', 'fields', _('学科')), ('/handbooks', 'handbooks', _('手册')), ('/concepts', 'concepts', _('工具'))]),
-  ('data', _('资料'), [('/figures', 'figures', _('图片库')), ('/resources', 'resources', _('数据资源')), ('/citations', 'citations', _('引用'))]),
+  ('ai', _('AI 助手'), [('/squads', 'squads', _('智能体小队')), ('/workbench', 'workbench', _('工作台'))]),
 ] -%}
-{%- set nav2 = [('/skills', 'skills', _('技能')), ('/taxonomy', 'taxonomy', _('分类表')), ('/costs', 'costs', _('费用')), ('/events', 'events', _('活动日志')), ('/status', 'status', _('状态检查')), ('/guide', 'guide', _('使用指南')), ('/feedback', 'feedback', _('反馈问题'))] -%}
+{#- Skills, taxonomy, activity log and status checks live under Settings; costs open from the month line below. -#}
+{%- set nav2 = [('/guide', 'guide', _('使用指南')), ('/feedback', 'feedback', _('反馈问题'))] -%}
 {%- macro is_active(href) -%}{{ 'active' if (href == '/' and path == '/') or (href != '/' and path.startswith(href)) or (href == '/fields' and path.startswith('/field/')) or (href == '/handbooks' and path.startswith('/handbook/')) or (href == '/concepts' and path.startswith('/concept/')) or (href == '/projects' and path.startswith('/project/')) }}{%- endmacro -%}
 <!doctype html>
 <html lang="{{ html_lang() }}" data-palette="{{ theme.palette }}" data-appearance="{{ theme.mode }}" {% if request.app.state.native_glass %}data-native-glass{% endif %}><head><meta charset="utf-8"><script>window.PM_LANG="{{ ui_lang() }}";window.t=function(s){var m=window.PM_T;return (m&&s&&m[s])||s;};</script>{% if ui_lang() != 'zh-CN' %}<script src="/i18n/{{ ui_lang() }}.js?v={{ static_v }}"></script>{% endif %}<meta name="viewport" content="width=device-width, initial-scale=1">
@@ -63,7 +64,8 @@
     <div class="settings-nav-group">
       <h3>{{ group_label }}</h3>
       {% for sid, title, glyph in entries %}
-      <a href="/settings?section={{ sid }}" data-settings-link="{{ sid }}" data-title="{{ title }}" data-group-label="{{ group_label }}"{% if sid == settings_section %} class="active" aria-current="page"{% endif %}>{{ icon(glyph) }}<span>{{ title }}</span></a>
+      {% if sid.startswith('/') %}<a href="{{ sid }}"{% if sid == settings_section %} class="active" aria-current="page"{% endif %}>{{ icon(glyph) }}<span>{{ title }}</span></a>
+      {% else %}<a href="/settings?section={{ sid }}" data-settings-link="{{ sid }}" data-title="{{ title }}" data-group-label="{{ group_label }}"{% if sid == settings_section %} class="active" aria-current="page"{% endif %}>{{ icon(glyph) }}<span>{{ title }}</span></a>{% endif %}
       {% endfor %}
     </div>
   {% endfor %}
@@ -79,19 +81,23 @@
   <nav class="nav" aria-label="{{ _("文献与研究") }}">
     {% for href, ic, label in nav %}
     {% if ic == 'papers' %}
-    <a class="coll-root {{ 'active' if path == '/' and not cur_c }}" href="/" data-cid="root">{{ icon('papers') }}<span>{{ _("全部论文") }}</span><i class="n">{{ all_n }}</i></a>
-    <div class="collections" id="collections">
+    <a class="coll-root {{ 'active' if path == '/' and not cur_c }}" href="/" data-cid="root">{{ icon('papers') }}<span>{{ _("全部论文") }}</span><i class="n">{{ all_n }}</i><span class="caret has coll-fold" data-toggle="~root" title="{{ _("展开或收起试读区、星标、用途和分组") }}"></span></a>
+    <div class="collections" id="collections"><div class="coll-body" data-children-of="~root" {% if path == '/' and cur_c %}data-here{% endif %}>
       <a class="coll coll-trial {{ 'active' if path == '/' and cur_c == 'trial' }}" href="/?c=trial" data-cid="trial" style="--d:0" title="{{ _("试读区：从新文献收进来的论文先放这里，读完再决定收录还是丢掉") }}"><span class="caret"></span>{{ icon('trial') }}<span class="name">{{ _("试读区") }}</span><i class="n">{{ trial_n }}</i></a>
       <a class="coll {{ 'active' if path == '/' and cur_c == 'none' }}" href="/?c=none" data-cid="none" style="--d:0"><span class="caret"></span>{{ icon('inbox') }}<span class="name">{{ _("未分组") }}</span><i class="n">{{ unfiled_n }}</i></a>
       <a class="coll coll-star {{ 'active' if path == '/' and cur_c == 'star' }}" href="/?c=star" data-cid="star" style="--d:0" title="{{ _("星标：表示你关心这篇，只影响展示和阅读顺序，不影响证据强弱") }}"><span class="caret"></span><span class="coll-ic star">★</span><span class="name">{{ _("星标") }}</span><i class="n">{{ starred_n }}</i></a>
-      {% for u in purpose_counts %}<a class="coll coll-purpose {{ 'active' if path == '/' and cur_c == 'u:' ~ u.tag }}" href="/?c={{ ('u:' ~ u.tag)|urlencode }}" data-cid="u:{{ u.tag }}" style="--d:0" title="{{ _("用途") }}：{{ u.label }}"><span class="caret"></span><span class="coll-ic">#</span><span class="name">{{ u.label }}</span><i class="n">{{ u.n }}</i></a>{% endfor %}
+      {% set used = purpose_counts|selectattr('n')|list %}{% if used %}
+      <a class="coll coll-purpose-head" href="#" data-purpose-head style="--d:0"><span class="caret has" data-toggle="~purpose"></span><span class="coll-ic">#</span><span class="name">{{ _("用途") }}</span><i class="n">{{ used|length }}</i></a>
+      <div class="coll-children" data-children-of="~purpose" {% if path == '/' and cur_c.startswith('u:') %}data-here{% endif %}>
+      {% for u in used %}<a class="coll coll-purpose {{ 'active' if path == '/' and cur_c == 'u:' ~ u.tag }}" href="/?c={{ ('u:' ~ u.tag)|urlencode }}" data-cid="u:{{ u.tag }}" style="--d:1" title="{{ _("用途") }}：{{ u.label }}"><span class="caret"></span><span class="coll-ic">#</span><span class="name">{{ u.label }}</span><i class="n">{{ u.n }}</i></a>{% endfor %}
+      </div>{% endif %}
       {%- for node in collection_tree recursive %}
       <a class="coll {{ 'active' if path == '/' and cur_c == node.id|string }}" href="/?c={{ node.id }}" data-cid="{{ node.id }}" data-parent="{{ node.parent_id or '' }}" draggable="true" style="--d:{{ node.depth }}" title="{{ node.name }}">
         <span class="caret {{ 'has' if node.children }}" data-toggle="{{ node.id }}"></span>{{ icon('folder') }}<span class="name">{{ node.name }}</span><i class="n">{{ node.n }}</i></a>
       {%- if node.children %}<div class="coll-children" data-children-of="{{ node.id }}">{{ loop(node.children) }}</div>{% endif %}
       {%- endfor %}
       <button type="button" class="coll-new" id="coll_new">{{ _("＋ 新建分组") }}</button>
-    </div>
+    </div></div>
     {% else %}
     <a class="{{ is_active(href) }}" href="{{ href }}" title="{{ label }}" {% if is_active(href) %}aria-current="page"{% endif %}>{{ icon(ic) }}<span>{{ label }}</span>{% if ic == 'review' and review_count %}<b class="badge">{{ review_count }}</b>{% endif %}{% if ic == 'tracking' and tracking_badge %}<b class="badge soft" title="{{ _("值得一读的新候选") }}">{{ tracking_badge }}</b>{% endif %}</a>
     {% endif %}
@@ -108,8 +114,8 @@
   </nav>
   <nav class="nav nav-bottom" aria-label="{{ _("工具与设置") }}">
     {% set ns2 = namespace(here=false) %}{% for href, ic, label in nav2 %}{% if is_active(href)|trim %}{% set ns2.here = true %}{% endif %}{% endfor %}
-    <details class="nav-group" data-nav-group="more" {% if ns2.here %}open data-here{% endif %}>
-      <summary class="nav-group-head"><span class="nav-caret"></span><span>{{ _("更多") }}</span></summary>
+    <details class="nav-group" data-nav-group="help" {% if ns2.here %}open data-here{% endif %}>
+      <summary class="nav-group-head"><span class="nav-caret"></span><span>{{ _("帮助") }}</span></summary>
       {% for href, ic, label in nav2 %}
       <a class="{{ is_active(href) }}" href="{{ href }}" title="{{ label }}" {% if is_active(href) %}aria-current="page"{% endif %}>{{ icon(ic) }}<span>{{ label }}</span></a>
       {% endfor %}
