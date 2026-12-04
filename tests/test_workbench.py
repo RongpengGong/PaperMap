@@ -1,4 +1,5 @@
 """工作台: snapshots and undo, the ACP session runner with a fake agent, permission policy, web routes (§20)."""
+import os
 import sys
 import time
 from pathlib import Path
@@ -92,7 +93,7 @@ def test_projects_need_existing_folders(registry, folders, tmp_path):
 def test_permission_paths_and_policy(folders):
     params = {"toolCall": {"locations": [{"path": folders[1] + "/out.csv"}],
                            "rawInput": {"file_path": folders[0] + "/a.md", "command": "rm -rf /"}}}
-    assert request_paths(params) == sorted([folders[1] + "/out.csv", folders[0] + "/a.md"])
+    assert request_paths(params) == sorted([str(Path(folders[1] + "/out.csv")), str(Path(folders[0] + "/a.md"))])
     assert inside(request_paths(params), folders)
     assert not inside(["/etc/hosts"], folders)
     assert not inside([folders[0] + "/../escape.txt"], folders)
@@ -200,7 +201,8 @@ def test_missing_engine_is_reported(config, registry, folders):
 def test_engine_environment(config):
     env = engines.environment(config, "dsh")
     shim = engines.shim_dir(config)
-    assert env["PATH"].split(":")[0] == str(shim) and (shim / "papermap").exists()
+    shim_name = "papermap.cmd" if os.name == "nt" else "papermap"
+    assert env["PATH"].split(os.pathsep)[0] == str(shim) and (shim / shim_name).exists()
     config.raw["llm"] = {"provider": "deepseek", "api_key": "sk-test"}
     assert engines.environment(config, "dsh")["DEEPSEEK_API_KEY"] in ("sk-test", __import__("os").environ.get("DEEPSEEK_API_KEY"))
     assert "DEEPSEEK_API_KEY" not in engines.environment(config, "agy") or __import__("os").environ.get("DEEPSEEK_API_KEY")

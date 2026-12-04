@@ -61,7 +61,7 @@ def request_paths(params: dict) -> list[str]:
     out: set[str] = set()
     for loc in tc.get("locations") or []:
         if isinstance(loc, dict) and isinstance(loc.get("path"), str):
-            out.add(loc["path"])
+            out.add(str(Path(loc["path"]).expanduser()))
     _paths_in(tc.get("rawInput"), out)
     return sorted(out)
 

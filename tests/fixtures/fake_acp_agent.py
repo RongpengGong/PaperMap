@@ -6,6 +6,7 @@ QUERY            -> runs `papermap query papers --json` and reports the paper co
 Every reply starts with ECHO:<first 60 chars of the prompt> so tests can see what was sent."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -70,11 +71,12 @@ def prompt(rid, params):
         else:
             say(sid, "refused")
     if "QUERY" in words:
-        out = subprocess.run(["papermap", "query", "--json", "papers"], capture_output=True, text=True, timeout=60)
+        exe = shutil.which("papermap") or "papermap"  # finds papermap.cmd on Windows
         try:
+            out = subprocess.run([exe, "query", "--json", "papers"], capture_output=True, text=True, timeout=60)
             say(sid, "papers=%d" % len(json.loads(out.stdout)["items"]))
-        except ValueError:
-            say(sid, "query failed: " + out.stderr[-300:])
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            say(sid, "query failed: %s %s" % (exc, getattr(locals().get("out"), "stderr", "")[-300:]))
     if "SLOW" in words:
         for _ in range(200):
             if cancelled.is_set():

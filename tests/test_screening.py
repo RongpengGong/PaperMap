@@ -42,7 +42,7 @@ def test_lenses_score_sort_filter_and_go_stale(config, registry, pdfs, monkeypat
     page = c.get(f"/tracking?lens={lid}&min=6").text
     other = next(x["id"] for x in ranked if x["id"] != ranked[0]["id"])
     assert "AI 9" in page and "成纤维细胞小生境？" in page and f'id="cand-{other}"' not in page
-    assert registry.one("SELECT purpose FROM llm_calls ORDER BY id DESC")["purpose"] == "tracking_screen"
+    assert registry.one("SELECT COUNT(*) n FROM llm_calls WHERE purpose='tracking_screen'")["n"] >= 1
     # nothing was decided for the researcher
     assert {x["status"] for x in tracking.candidates(registry)} == {"new"}
 

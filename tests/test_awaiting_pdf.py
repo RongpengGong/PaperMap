@@ -42,7 +42,7 @@ def test_attach_checks_the_pdf_belongs_to_the_paper(config, registry, pdfs, monk
     r = attach(c, tok, pid, pdfs["paper"])
     assert r["ok"], r
     for _ in range(200):
-        if registry.get_paper(pid)["status"] == "done":
+        if registry.get_paper(pid)["status"] == "done" and registry.get_paper(pid)["kb_path"]:
             break
         import time
         time.sleep(0.02)
