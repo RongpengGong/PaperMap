@@ -73,7 +73,7 @@ def prompt(rid, params):
     if "QUERY" in words:
         exe = shutil.which("papermap") or "papermap"  # finds papermap.cmd on Windows
         try:
-            out = subprocess.run([exe, "query", "--json", "papers"], capture_output=True, text=True, timeout=60)
+            out = subprocess.run([exe, "query", "--json", "papers"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=40)
             say(sid, "papers=%d" % len(json.loads(out.stdout)["items"]))
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             say(sid, "query failed: %s %s" % (exc, getattr(locals().get("out"), "stderr", "")[-300:]))

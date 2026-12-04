@@ -183,7 +183,10 @@ def test_agent_can_query_the_library(config, registry, bench, folders):
     pid = store.create_project(registry, "p", folders, engine="custom")
     sid = store.create_session(registry, pid, "custom")
     bench.send(sid, "QUERY")
-    wait_idle(bench, sid, timeout=60)
+    try:
+        wait_idle(bench, sid, timeout=60)
+    except AssertionError:
+        raise AssertionError("turn did not finish: %r" % [dict(e) for e in store.events(registry, sid)][-6:])
     assert texts(registry, sid)[-1].endswith("papers=1")
 
 
