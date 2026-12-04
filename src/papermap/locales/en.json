@@ -2792,5 +2792,15 @@
 "{n} 篇论文还缺 PDF": "{n} papers still need a PDF",
 "这周还没有笔记、随笔或摘录可以整理": "No notes, jots or excerpts this week yet",
 "这个月还没有笔记、随笔或摘录可以整理": "No notes, jots or excerpts this month yet",
-"还没有笔记、随笔或摘录可以整理": "No notes, jots or excerpts yet"
+"还没有笔记、随笔或摘录可以整理": "No notes, jots or excerpts yet",
+"不开配对模式时，可以单独选择手机能做什么：": "Without paired mode, choose what the phone may do:",
+"开启配对模式": "Turn on paired mode",
+"手机上的操作直接作用于这个文献库：收录新文献、稍后看、不感兴趣、处理待审核、导入 PDF，并可使用电脑的模型（会产生费用）。电脑不在线时，手机先记下，连上后自动补发。": "What you do on the phone acts on this library: taking new papers in, later, not interested, review decisions, importing PDFs, and using this computer's model (which costs money). While the computer is offline the phone keeps the decisions and sends them once it is back.",
+"手机可以浏览和下载论文、查看「新文献」和「待审核」，但不能收录或处理。": "The phone can browse and download papers and see New papers and Review, but cannot take papers in or decide anything.",
+"改为只能查看": "Switch to view only",
+"沿用现在的配对，手机不用重新扫码。": "Keeps the current pairing; the phone does not need to scan again.",
+"配对模式": "Paired mode",
+"配对模式：开": "Paired mode: on",
+"配对模式：关（手机只能查看）": "Paired mode: off (the phone can only look)",
+"配对模式下，手机上的操作直接作用于这个文献库：收录新文献、稍后看、不感兴趣、处理待审核、导入 PDF，并可使用电脑的模型。电脑不在线时，手机先记下，连上后自动补发。": "In paired mode, what you do on the phone acts on this library: taking new papers in, later, not interested, review decisions, importing PDFs, and using this computer's model. While the computer is offline the phone keeps the decisions and sends them once it is back."
 }

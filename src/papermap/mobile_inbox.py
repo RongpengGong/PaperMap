@@ -178,6 +178,12 @@ def decide(registry: Registry, candidate_id: int, action: str, pipeline=None, de
         return _take(pipeline, candidate_id, dest=dest)
     if action not in ("later", "dismissed"):
         raise ValueError("invalid action")
+    row = registry.one("SELECT status FROM track_candidates WHERE id=?", (candidate_id,))
+    if row is None:
+        raise LookupError("candidate")  # pruned on the computer; a queued phone decision has nothing left to do
+    if row["status"] not in ("new", "later", "wanted") or (row["status"] == action):
+        # Already taken in or turned down on the computer (perhaps while the phone was offline): that stands.
+        return {"ok": True, "state": "already", "status": row["status"]}
     tracking.decide(registry, candidate_id, action)
     return {"ok": True}
 

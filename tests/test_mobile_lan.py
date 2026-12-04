@@ -271,6 +271,12 @@ def test_inbox_is_opt_in_and_files_suggestions_away(lan, registry):
         assert bad.status_code == 400
         assert web.post(f"/v1/inbox/new/{new['id']}", json={'action': 'dismissed'}).json() == {'ok': True}
         assert web.get('/v1/inbox').json()['newPapers'] == []
+        # A decision the phone queued while offline does not undo what the computer decided meanwhile.
+        registry.execute("UPDATE track_candidates SET status='imported' WHERE id=?", (new['id'],))
+        late = web.post(f"/v1/inbox/new/{new['id']}", json={'action': 'later'}).json()
+        assert late == {'ok': True, 'state': 'already', 'status': 'imported'}
+        assert registry.one("SELECT status FROM track_candidates WHERE id=?", (new['id'],))['status'] == 'imported'
+        assert web.post("/v1/inbox/new/999999", json={'action': 'later'}).status_code == 404
 
 
 def test_pairing_names_the_computer_and_the_share_is_remembered(lan, config, monkeypatch):
@@ -611,3 +617,13 @@ def test_phone_first_screen_waiting_done_and_summary(config, registry, pdfs, mon
             assert web.get('/v1/home?scope=all').json()['summary'] is None
     finally:
         lan.close()
+
+
+def test_changing_options_keeps_the_pairing_so_the_phone_needs_no_new_scan(lan, pdfs):
+    pair = lan.start('127.0.0.1', inbox=True)
+    again = lan.change(inbox=True, web=True)
+    assert (again['url'], again['pin'], again['token']) == (pair['url'], pair['pin'], pair['token'])
+    assert lan.status()['web'] and lan.status()['inbox']
+    lan.stop()
+    with pytest.raises(ValueError):
+        lan.change(inbox=True)

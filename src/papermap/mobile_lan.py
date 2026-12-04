@@ -773,6 +773,15 @@ class MobileLan:
             _remember(self.config, address, processing, inbox, review=review, web=web)
             return dict(info)
 
+    def change(self, *, processing=False, inbox=False, review=False, web=False) -> dict:
+        """New options for the running share: the same address, pairing and port, so the phone needs no new scan."""
+        with self._mutex:
+            if not self._listener:
+                raise ValueError('共享没有开启。')
+            address = self._listener.server_address[0]
+        self.stop()
+        return self.start(address, processing=processing, inbox=inbox, review=review, web=web)
+
     def resume(self) -> None:
         """Reopen the share that was on when PaperMap last quit, with the same pairing, once its address is back."""
         last = self.remembered()

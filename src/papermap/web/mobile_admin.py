@@ -29,6 +29,8 @@ def mount_mobile(app, mobile, registry, render, csrf_token, check_csrf, groups):
             review = last.get("review", False)
         if web is None:
             web = last.get("web", False)
+        # Paired mode: the phone acts on this library (new papers, review, the computer's model). The default.
+        paired_mode = (not last) or (processing and inbox and review)
         from .. import mobile_sync
 
         shared = len(mobile_sync.LibraryShare(mobile.config, registry)) if hasattr(mobile, "config") else 0
@@ -39,7 +41,7 @@ def mount_mobile(app, mobile, registry, render, csrf_token, check_csrf, groups):
         return dict(lan=mobile.status(), addresses=mobile.addresses(), backup=backup, shared=shared, code=code,
                     qr=_pairing_image(code) if code else "", error=error,
                     selected_address=selected_address, processing=processing, inbox=inbox,
-                    review=review, web=web, remembered=bool(last), paired=mobile.paired() if hasattr(mobile, "paired") else False)
+                    review=review, web=web, paired_mode=paired_mode, remembered=bool(last), paired=mobile.paired() if hasattr(mobile, "paired") else False)
 
     def page(request, **kwargs):
         fragment = request.headers.get("x-papermap-panel") == "mobile"
@@ -55,14 +57,27 @@ def mount_mobile(app, mobile, registry, render, csrf_token, check_csrf, groups):
 
     @app.post("/settings/mobile/start")
     def start(request: Request, csrf: str = Form(...), address: str = Form(""), processing: bool = Form(False),
-              inbox: bool = Form(False), review: bool = Form(False), web: bool = Form(False)):
+              inbox: bool = Form(False), review: bool = Form(False), web: bool = Form(False),
+              mode: str = Form("")):
         check_csrf(csrf, csrf_token)
+        if mode == "paired":
+            processing = inbox = review = True
         try:
             return page(request, pairing=mobile.start(address, processing=processing, inbox=inbox,
                                                       review=review, web=web))
         except (OSError, LookupError, ValueError, RuntimeError) as exc:
             return page(request, error=str(exc), selected_address=address, processing=processing,
                         inbox=inbox, review=review, web=web)
+
+    @app.post("/settings/mobile/mode")
+    def mode(request: Request, csrf: str = Form(...), paired: bool = Form(False), web: bool = Form(False)):
+        """Switch the running share between paired mode and view-only, keeping the pairing (no new scan)."""
+        check_csrf(csrf, csrf_token)
+        try:
+            mobile.change(processing=paired, inbox=True, review=paired, web=web)
+            return page(request)
+        except (OSError, LookupError, ValueError, RuntimeError) as exc:
+            return page(request, error=str(exc))
 
     @app.post("/settings/mobile/show")
     def show(request: Request, csrf: str = Form(...)):

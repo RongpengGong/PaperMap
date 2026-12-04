@@ -788,6 +788,13 @@ mobile_lan.py 负责网络身份及勾选范围，mobile_sync.py 负责将页码
 - 设置 → 外观 →「背景图片」：上传 JPG / PNG / WebP / GIF（≤25 MB）存为 `<data>/appearance/background.<ext>`，`GET /theme/background` 提供；`appearance.bg_veil`（30–95%）是侧栏和页面盖在图片上的不透明度。上传 / 移除走 `POST /api/appearance/background`（手机远程拒绝）。
 - 点击区域：带折叠箭头的父项（「全部论文」、分组）点名字也会展开 / 收起，已在该页时不跳转；箭头和星标的点击区域放大到约 20px。以后新增可折叠行沿用 `.caret.has` + `data-toggle`，不要只让箭头可点。测试：`tests/test_appearance.py`。
 
+## 配对模式与独立手机模式（2026-12-04，用户决定）
+
+- 电脑：共享设置里一个「配对模式」开关（默认开）= 允许导入与生成 + 查看新文献和待审核 + 处理待审核；分项勾选只在关掉配对模式时出现。共享开着时可「开启配对模式 / 改为只能查看」（`POST /settings/mobile/mode` → `MobileLan.change`：同一地址、配对和端口重开，手机不用重新扫码）。「允许手机打开电脑上的页面」仍单独勾选。
+- 手机侧边栏顶部选模式（`model/Outbox.ts`）：配对模式下手机自动同步（打开时、每 45 秒、本机改动后），收录 / 稍后看 / 不感兴趣 / 待审核操作立即发给电脑；电脑不在线时记进 `outbox.json`，连上后按顺序补发。独立手机模式下不自动联系电脑，操作都先记下，点「同步」时才发。新文献和待审核列表缓存在 `inbox-<库>.json`，离线也能看和处理。
+- 补发的结果：电脑上已处理过（`state: already`，或 404）跳过并提示；403（电脑没开配对模式）留着等；没有回应或 5xx 停下下次再试。`mobile_inbox.decide` 不会用手机的「稍后 / 不感兴趣」覆盖电脑上已收录或已拒绝的候选。
+- 测试：`tests/test_mobile_admin.py::test_paired_mode_is_one_switch_on_by_default_and_changes_without_a_new_scan`、`tests/test_mobile_lan.py::test_changing_options_keeps_the_pairing_so_the_phone_needs_no_new_scan`；手机 `tests/outbox.test.mjs`、`tests/folders.test.mjs`（电脑文献按电脑的分组筛选）。
+
 ## 回顾改版与手机首页接口（2026-12-04，用户确认）
 
 - **回顾页**（`/digest`）顶部四个标签：今天 / 本周 / 本月 / 全部（`?scope=`），有研究项目时下面一排项目筛选（`&project=`）。每个标签三块：**等你处理**（`recap.pending`：值得一读的新文献、更新卡、缺口提醒、新版本核对、两周以上的试读、其他待审核、缺 PDF；只列 PaperMap 确实知道在等的事，不猜用户打算）、**做了什么**（`recap.done`：摘录、阅读、笔记、随笔、批注、收藏、更新卡、补缺口、改判断、新入库，按项目分组，一条可在几个项目里；最多列 60 条）、**总结**（「整理今天 / 本周 / 本月 / 所有的笔记」）。本周、本月标签下方仍是原来的周报 / 月报（全库），以前的报告在下拉框里。旧链接 `?kind=&period=` 照常打开。

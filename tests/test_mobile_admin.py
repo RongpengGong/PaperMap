@@ -29,10 +29,17 @@ def phone_controls(config, registry, monkeypatch):
 
         def status(self):
             return {"active": bool(self.code), "address": self.ips[0] if self.ips else "",
-                    "papers": 2 if self.shared else 0, "processing": self.processing}
+                    "papers": 2 if self.shared else 0, "processing": self.processing,
+                    "inbox": getattr(self, "inbox", False), "review": getattr(self, "review", False)}
+
+        def change(self, **options):
+            address = self.ips[0]
+            self.stop()
+            return self.start(address, **options)
 
         def start(self, address, *, processing=False, inbox=False, review=False, web=False):
             self.web = web
+            self.inbox, self.review = inbox, review
             if address not in self.ips:
                 raise ValueError("请选择此电脑的局域网 IPv4 地址。")
             self.shared = True
@@ -117,7 +124,7 @@ def test_processing_requires_explicit_consent_and_supports_import_into_empty_lib
     start = web.post("/settings/mobile/start", headers=FRAGMENT,
                      data={"csrf": _token(web), "address": controls.ips[0], "processing": "true"})
     assert controls.processing and controls.shared
-    assert "本次配对已允许" in start.text
+    assert "配对模式：关" in start.text  # one permission alone is not paired mode
     assert web.post("/settings/mobile/stop", data={"csrf": _token(web)}, follow_redirects=False).status_code == 303
     assert not controls.processing
 
@@ -186,3 +193,18 @@ def test_sidebar_entry_shows_the_phone_state(phone_controls):
     web.post("/settings/mobile/start", headers=FRAGMENT, data={"csrf": tok, "address": controls.ips[0], "inbox": "true"})
     link = nodes(web.get("/review").text).all(lambda n: "phone-link" in n.attrs.get("class", ""))[0]
     assert "3 分钟前" in " ".join(link.text().split())
+
+
+def test_paired_mode_is_one_switch_on_by_default_and_changes_without_a_new_scan(phone_controls):
+    web, controls = phone_controls
+    form = nodes(web.get("/settings/mobile/panel").text)
+    assert "checked" in form.all(lambda n: n.attrs.get("name") == "mode")[0].attrs
+    start = web.post("/settings/mobile/start", headers=FRAGMENT,
+                     data={"csrf": _token(web), "address": controls.ips[0], "mode": "paired"})
+    assert controls.processing and controls.inbox and controls.review and controls.web is False
+    assert "配对模式：开" in start.text
+    off = web.post("/settings/mobile/mode", headers=FRAGMENT, data={"csrf": _token(web), "paired": "false"})
+    assert "配对模式：关" in off.text and controls.inbox and not controls.review and not controls.processing
+    on = web.post("/settings/mobile/mode", headers=FRAGMENT, data={"csrf": _token(web), "paired": "true", "web": "true"})
+    assert "配对模式：开" in on.text and controls.review and controls.web is True
+    assert web.post("/settings/mobile/mode", data={"csrf": "wrong"}).status_code == 403

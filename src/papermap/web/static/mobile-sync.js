@@ -35,6 +35,12 @@
     panel.removeAttribute("aria-busy");
     panel.replaceChildren();
   }
+  // Paired mode covers the separate permissions; they only show when it is off.
+  panel.addEventListener("change", event => {
+    if (event.target.name !== "mode") return;
+    const adv = event.target.form?.querySelector(".mobile-adv");
+    if (adv) adv.hidden = event.target.checked;
+  });
   panel.addEventListener("submit", event => {
     event.preventDefault();
     if (!panel.hasAttribute("aria-busy")) update(event.target);

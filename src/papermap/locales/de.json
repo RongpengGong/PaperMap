@@ -2792,5 +2792,15 @@
 "{n} 篇论文还缺 PDF": "{n} Arbeiten fehlt noch das PDF",
 "这周还没有笔记、随笔或摘录可以整理": "Diese Woche noch keine Notizen oder Auszüge",
 "这个月还没有笔记、随笔或摘录可以整理": "Diesen Monat noch keine Notizen oder Auszüge",
-"还没有笔记、随笔或摘录可以整理": "Noch keine Notizen oder Auszüge"
+"还没有笔记、随笔或摘录可以整理": "Noch keine Notizen oder Auszüge",
+"不开配对模式时，可以单独选择手机能做什么：": "Ohne Kopplungsmodus legen Sie einzeln fest, was das Telefon darf:",
+"开启配对模式": "Kopplungsmodus einschalten",
+"手机上的操作直接作用于这个文献库：收录新文献、稍后看、不感兴趣、处理待审核、导入 PDF，并可使用电脑的模型（会产生费用）。电脑不在线时，手机先记下，连上后自动补发。": "Was Sie auf dem Telefon tun, wirkt direkt auf diese Bibliothek: neue Arbeiten aufnehmen, später, kein Interesse, Prüfentscheidungen, PDF-Import und das Modell dieses Computers (kostenpflichtig). Ist der Computer offline, merkt sich das Telefon die Entscheidungen und sendet sie, sobald er wieder erreichbar ist.",
+"手机可以浏览和下载论文、查看「新文献」和「待审核」，但不能收录或处理。": "Das Telefon kann Arbeiten durchsuchen und laden sowie „Neue Arbeiten“ und „Prüfen“ ansehen, aber nichts aufnehmen oder entscheiden.",
+"改为只能查看": "Nur ansehen",
+"沿用现在的配对，手机不用重新扫码。": "Die Kopplung bleibt bestehen; das Telefon muss nicht erneut scannen.",
+"配对模式": "Kopplungsmodus",
+"配对模式：开": "Kopplungsmodus: an",
+"配对模式：关（手机只能查看）": "Kopplungsmodus: aus (Telefon kann nur ansehen)",
+"配对模式下，手机上的操作直接作用于这个文献库：收录新文献、稍后看、不感兴趣、处理待审核、导入 PDF，并可使用电脑的模型。电脑不在线时，手机先记下，连上后自动补发。": "Im Kopplungsmodus wirkt, was Sie auf dem Telefon tun, direkt auf diese Bibliothek: neue Arbeiten aufnehmen, später, kein Interesse, Prüfentscheidungen, PDF-Import und das Modell dieses Computers. Ist der Computer offline, merkt sich das Telefon die Entscheidungen und sendet sie, sobald er wieder erreichbar ist."
 }
