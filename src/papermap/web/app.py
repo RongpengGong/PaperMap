@@ -2717,6 +2717,50 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
         config.save()
         return {"ok": True, **config.raw["appearance"]}
 
+    def _bg_dir() -> Path:
+        return Path(config.data_dir) / "appearance"
+
+    @app.get("/theme/background")
+    def theme_background():
+        from ..themes import normalize
+
+        name = normalize(config.raw.get("appearance"))["bg"]
+        path = _bg_dir() / name if name else None
+        if path is None or not path.is_file():
+            raise HTTPException(404)
+        return FileResponse(path, headers={"Cache-Control": "max-age=31536000, immutable"})
+
+    @app.post("/api/appearance/background")
+    async def api_appearance_background(request: Request):
+        """Upload (file) or remove (no file) the picture shown behind the window."""
+        from ..themes import BG_NAMES, normalize
+
+        async with request.form() as form:
+            _check_csrf(str(form.get("csrf", "")), csrf_token)
+            item = form.get("file")
+            current = normalize(config.raw.get("appearance"))
+            folder = _bg_dir()
+            if not hasattr(item, "file"):
+                for name in BG_NAMES:
+                    (folder / name).unlink(missing_ok=True)
+                config.raw["appearance"] = normalize({**current, "bg": ""})
+                config.save()
+                return {"ok": True, **config.raw["appearance"]}
+            data = await item.read(25 * 1024 * 1024 + 1)
+        if len(data) > 25 * 1024 * 1024:
+            return {"ok": False, "message": _gettext("图片太大（上限 25 MB）。")}
+        kind = ("jpg" if data[:3] == b"\xff\xd8\xff" else "png" if data[:8] == b"\x89PNG\r\n\x1a\n"
+                else "gif" if data[:6] in (b"GIF87a", b"GIF89a") else "webp" if data[8:12] == b"WEBP" else "")
+        if not kind:
+            return {"ok": False, "message": _gettext("请选择 JPG、PNG、WebP 或 GIF 图片。")}
+        folder.mkdir(parents=True, exist_ok=True)
+        for name in BG_NAMES:
+            (folder / name).unlink(missing_ok=True)
+        (folder / f"background.{kind}").write_bytes(data)
+        config.raw["appearance"] = normalize({**current, "bg": f"background.{kind}", "bg_v": current["bg_v"] + 1})
+        config.save()
+        return {"ok": True, **config.raw["appearance"]}
+
     @app.post("/api/backup/create")
     async def api_backup_create(body: dict):
         _check_csrf(str(body.get("csrf", "")), csrf_token)

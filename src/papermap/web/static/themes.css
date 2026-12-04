@@ -31,7 +31,7 @@
 }
 
 @media (prefers-color-scheme:dark) {
-:root[data-palette="pink"]:not([data-appearance="light"]) {
+:root[data-palette="pink"]:not([data-appearance="light"]):not([data-appearance="white"]) {
   --edge-line:hsl(336 28% 33%);
   --rim-solid:hsl(336 42% 24%);
   --rim-tint:hsl(336 63% 24% / 0.54);
@@ -131,7 +131,7 @@
 }
 
 @media (prefers-color-scheme:dark) {
-:root[data-palette="purple"]:not([data-appearance="light"]) {
+:root[data-palette="purple"]:not([data-appearance="light"]):not([data-appearance="white"]) {
   --edge-line:hsl(266 25% 33%);
   --rim-solid:hsl(266 38% 24%);
   --rim-tint:hsl(266 57% 24% / 0.54);
@@ -231,7 +231,7 @@
 }
 
 @media (prefers-color-scheme:dark) {
-:root[data-palette="green"]:not([data-appearance="light"]) {
+:root[data-palette="green"]:not([data-appearance="light"]):not([data-appearance="white"]) {
   --edge-line:hsl(158 24% 33%);
   --rim-solid:hsl(158 36% 24%);
   --rim-tint:hsl(158 54% 24% / 0.54);
@@ -331,7 +331,7 @@
 }
 
 @media (prefers-color-scheme:dark) {
-:root[data-palette="orange"]:not([data-appearance="light"]) {
+:root[data-palette="orange"]:not([data-appearance="light"]):not([data-appearance="white"]) {
   --edge-line:hsl(26 28% 33%);
   --rim-solid:hsl(26 42% 24%);
   --rim-tint:hsl(26 63% 24% / 0.54);
@@ -431,7 +431,7 @@
 }
 
 @media (prefers-color-scheme:dark) {
-:root[data-palette="graphite"]:not([data-appearance="light"]) {
+:root[data-palette="graphite"]:not([data-appearance="light"]):not([data-appearance="white"]) {
   --edge-line:hsl(215 3% 33%);
   --rim-solid:hsl(215 5% 24%);
   --rim-tint:hsl(215 8% 24% / 0.54);
@@ -523,4 +523,32 @@
   --rim-sheen:rgba(255,255,255,.04);
   --rim-wash:linear-gradient(155deg,rgba(255,255,255,.03),rgba(0,0,0,0));
   --map-edge:#2c2c2c;
+}
+
+:root[data-appearance="white"][data-palette] {
+  color-scheme:light;
+  --canvas:#fff;
+  --canvas-end:#fff;
+  --bg:#fff;
+  --card:#fff;
+  --side:#f7f7f8;
+  --side-glass:rgba(250,250,251,.88);
+  --native-side:rgba(250,250,251,.82);
+  --chrome:rgba(255,255,255,.96);
+  --toolbar:#fafafa;
+  --field:#fff;
+  --popover:rgba(255,255,255,.98);
+  --reader-bg:#eeeff1;
+  --line:#e7e7ea;
+  --line-strong:#d4d4d9;
+  --edge-line:#e3e3e7;
+  --rim-solid:#ececef;
+  --rim-tint:rgba(255,255,255,.5);
+  --rim-glint:rgba(255,255,255,.9);
+  --rim-sheen:rgba(255,255,255,.5);
+  --rim-wash:linear-gradient(155deg,#f4f4f6,#e9e9ec);
+  --side-hover:rgba(0,0,0,.045);
+  --fg:#1f2329;
+  --muted:#646a73;
+  --map-edge:#d6d6db;
 }

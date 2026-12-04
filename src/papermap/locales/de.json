@@ -2754,5 +2754,14 @@
 "展开或收起试读区、星标、用途和分组": "Probelesen, Sterne, Zwecke und Gruppen ein- oder ausblenden",
 "帮助": "Hilfe",
 "知识库": "Wissensbasis",
-"管理": "Verwaltung"
+"管理": "Verwaltung",
+"「跟随系统」会随 macOS 的浅色 / 深色自动切换；「白色」是纯白底、灰色线条，「浅色」带一点配色的底色；「纯黑」是更暗的夜间模式，适合晚上看文献。": "„System folgen“ wechselt mit dem hellen / dunklen Modus von macOS; „Weiß“ ist reines Weiß mit grauen Linien, „Hell“ hat einen Hauch des Farbschemas; „Reines Schwarz“ ist ein dunklerer Nachtmodus zum Lesen am Abend.",
+"侧栏和页面的遮挡程度": "Deckkraft von Seitenleiste und Seite",
+"图片太大（上限 25 MB）。": "Das Bild ist zu groß (höchstens 25 MB).",
+"图片放在侧栏和页面后面；数值越高越不透明，文字越清楚。图片只存在这台电脑的资料目录里。": "Das Bild liegt hinter Seitenleiste und Seiten; ein höherer Wert ist deckender und besser lesbar. Es wird nur im Datenordner dieses Computers gespeichert.",
+"未设置": "Nicht festgelegt",
+"白色": "Weiß",
+"背景图片": "Hintergrundbild",
+"请选择 JPG、PNG、WebP 或 GIF 图片。": "Wählen Sie ein JPG-, PNG-, WebP- oder GIF-Bild.",
+"选择图片…": "Bild wählen…"
 }

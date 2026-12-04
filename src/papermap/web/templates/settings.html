@@ -352,7 +352,17 @@
   <div class="seg theme-modes" role="radiogroup" aria-label="{{ _("外观") }}">
     {% for mid, label in appearances.items() %}<button type="button" class="{{ 'on' if theme.mode == mid }}" data-mode-pick="{{ mid }}" role="radio" aria-checked="{{ 'true' if theme.mode == mid else 'false' }}">{{ label }}</button>{% endfor %}
   </div>
-  <p class="muted small">{{ _("「跟随系统」会随 macOS 的浅色 / 深色自动切换；「纯黑」是更暗的夜间模式，适合晚上看文献。") }}</p>
+  <p class="muted small">{{ _("「跟随系统」会随 macOS 的浅色 / 深色自动切换；「白色」是纯白底、灰色线条，「浅色」带一点配色的底色；「纯黑」是更暗的夜间模式，适合晚上看文献。") }}</p>
+  <h3>{{ _("背景图片") }}</h3>
+  <div class="bg-pick">
+    <div class="bg-thumb" id="bg_thumb" {% if theme.bg %}style="background-image:url('/theme/background?v={{ theme.bg_v }}')"{% endif %}>{% if not theme.bg %}<span class="muted small">{{ _("未设置") }}</span>{% endif %}</div>
+    <div class="bg-actions">
+      <div class="row-actions"><button type="button" class="btn" id="bg_choose">{{ _("选择图片…") }}</button><button type="button" class="btn ghost" id="bg_remove" {% if not theme.bg %}hidden{% endif %}>{{ _("移除") }}</button></div>
+      <input type="file" id="bg_file" accept="image/jpeg,image/png,image/webp,image/gif" hidden>
+      <label class="small bg-veil" {% if not theme.bg %}hidden{% endif %}>{{ _("侧栏和页面的遮挡程度") }} <input type="range" id="bg_veil" min="30" max="95" step="5" value="{{ theme.bg_veil }}"> <output id="bg_veil_out">{{ theme.bg_veil }}%</output></label>
+      <p class="muted small" id="bg_msg">{{ _("图片放在侧栏和页面后面；数值越高越不透明，文字越清楚。图片只存在这台电脑的资料目录里。") }}</p>
+    </div>
+  </div>
   <h3>{{ _("界面语言") }}</h3>
   <div class="seg" role="radiogroup" aria-label="{{ _("界面语言") }}">
     {% set picked = ui_lang_choice %}<button type="button" class="{{ 'on' if picked == 'system' }}" data-lang-pick="system" role="radio" aria-checked="{{ 'true' if picked == 'system' else 'false' }}">{{ _("跟随系统") }}</button>{% for code, label in ui_languages.items() %}<button type="button" class="{{ 'on' if picked == code }}" data-lang-pick="{{ code }}" role="radio" aria-checked="{{ 'true' if picked == code else 'false' }}" lang="{{ code }}">{{ label }}</button>{% endfor %}

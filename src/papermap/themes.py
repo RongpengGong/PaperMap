@@ -20,7 +20,10 @@ PALETTES = {
     "orange": (L("暖阳橙"), 26, 1.0),
     "graphite": (L("石墨灰"), 215, 0.12),
 }
-APPEARANCES = {"system": L("跟随系统"), "light": L("浅色"), "dark": L("深色"), "black": L("纯黑（夜间）")}
+APPEARANCES = {"system": L("跟随系统"), "white": L("白色"), "light": L("浅色"), "dark": L("深色"),
+               "black": L("纯黑（夜间）")}
+LIGHT_MODES = ("light", "white")  # never switch to the dark colours, whatever macOS says
+BG_NAMES = ("background.jpg", "background.png", "background.webp", "background.gif")
 SWATCH = {pid: f"hsl({h} {round(72 * s)}% 52%)" for pid, (_, h, s) in PALETTES.items()}
 
 
@@ -31,8 +34,15 @@ def normalize(raw: dict | None) -> dict:
     from .i18n import LANGUAGES
 
     # "system" (or nothing chosen yet): follow the operating system's language
+    try:
+        veil = min(95, max(30, int(raw.get("bg_veil", 80))))
+    except (TypeError, ValueError):
+        veil = 80
     return {"palette": palette, "mode": mode,
-            "language": raw.get("language") if raw.get("language") in LANGUAGES else "system"}
+            "language": raw.get("language") if raw.get("language") in LANGUAGES else "system",
+            # a picture behind the sidebar and pages: file name in <data>/appearance/, panel opacity in %
+            "bg": raw.get("bg") if raw.get("bg") in BG_NAMES else "", "bg_veil": veil,
+            "bg_v": raw.get("bg_v") if isinstance(raw.get("bg_v"), int) else 0}
 
 
 def _hsl(h, s, l, a=None):
@@ -92,6 +102,19 @@ BLACK = {  # appearance "black": near-true black surfaces, palette keeps its acc
 }
 
 
+WHITE = {  # appearance "white": plain white surfaces and neutral greys, palette keeps its accents
+    "color-scheme": "light",
+    "--canvas": "#fff", "--canvas-end": "#fff", "--bg": "#fff", "--card": "#fff", "--side": "#f7f7f8",
+    "--side-glass": "rgba(250,250,251,.88)", "--native-side": "rgba(250,250,251,.82)",
+    "--chrome": "rgba(255,255,255,.96)", "--toolbar": "#fafafa", "--field": "#fff",
+    "--popover": "rgba(255,255,255,.98)", "--reader-bg": "#eeeff1",
+    "--line": "#e7e7ea", "--line-strong": "#d4d4d9", "--edge-line": "#e3e3e7", "--rim-solid": "#ececef",
+    "--rim-tint": "rgba(255,255,255,.5)", "--rim-glint": "rgba(255,255,255,.9)", "--rim-sheen": "rgba(255,255,255,.5)",
+    "--rim-wash": "linear-gradient(155deg,#f4f4f6,#e9e9ec)", "--side-hover": "rgba(0,0,0,.045)",
+    "--fg": "#1f2329", "--muted": "#646a73", "--map-edge": "#d6d6db",
+}
+
+
 def _block(selector: str, props: dict) -> str:
     return selector + " {\n" + "".join(f"  {k}:{v};\n" for k, v in props.items()) + "}\n"
 
@@ -105,14 +128,17 @@ def css() -> str:
         p = f'[data-palette="{pid}"]'
         out.append(_block(f":root{p}", _light(h, k)))
         out.append("@media (prefers-color-scheme:dark) {\n" + _block(
-            f':root{p}:not([data-appearance="light"])', _dark(h, k)) + "}\n")
+            f':root{p}:not([data-appearance="light"]):not([data-appearance="white"])', _dark(h, k)) + "}\n")
         out.append(_block(dark_sel.format(p=p), _dark(h, k)))
     out.append(_block(':root[data-appearance="black"][data-palette]', {"color-scheme": "dark", **BLACK}))
+    out.append(_block(':root[data-appearance="white"][data-palette]', WHITE))
     return "\n".join(out)
 
 
-def titlebar_colors(palette: str, dark: bool, black: bool = False) -> tuple[tuple, tuple, tuple]:
+def titlebar_colors(palette: str, dark: bool, black: bool = False, white: bool = False) -> tuple[tuple, tuple, tuple]:
     """(left, right, solid) RGBA for the native macOS title bar tint."""
+    if white:
+        return (1, 1, 1, .9), (.985, .985, .99, .9), (1, 1, 1, 1)
     if black:
         return (0.03, 0.03, 0.035, .9), (0.02, 0.02, 0.025, .9), (0.02, 0.02, 0.02, 1)
     if palette == "blue" or palette not in PALETTES:

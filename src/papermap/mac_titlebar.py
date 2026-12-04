@@ -21,7 +21,7 @@ class PaperMapTitlebarTint(A.NSView):
             [A.NSAppearanceNameAqua, A.NSAppearanceNameDarkAqua]
         ) == A.NSAppearanceNameDarkAqua
         color = A.NSColor.colorWithSRGBRed_green_blue_alpha_
-        lt, rt, sd = titlebar_colors(THEME["palette"], dark, THEME["mode"] == "black")
+        lt, rt, sd = titlebar_colors(THEME["palette"], dark, THEME["mode"] == "black", THEME["mode"] == "white")
         if A.NSWorkspace.sharedWorkspace().accessibilityDisplayShouldReduceTransparency():
             color(*sd).setFill()
             A.NSRectFill(rect)
@@ -86,7 +86,7 @@ def apply_titlebar(window):
 def set_appearance(native) -> None:
     """Force light/dark window chrome when the user picked one (None = follow macOS)."""
     mode = THEME["mode"]
-    name = {"light": A.NSAppearanceNameAqua, "dark": A.NSAppearanceNameDarkAqua,
+    name = {"light": A.NSAppearanceNameAqua, "white": A.NSAppearanceNameAqua, "dark": A.NSAppearanceNameDarkAqua,
             "black": A.NSAppearanceNameDarkAqua}.get(mode)
     native.setAppearance_(A.NSAppearance.appearanceNamed_(name) if name else None)
 

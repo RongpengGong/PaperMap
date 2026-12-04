@@ -911,6 +911,28 @@
   }
 
   document.addEventListener("click", e => {
+    // A row with sub-items opens them when its name is clicked, not only from the small arrow:
+    // "全部论文" and parent groups. Clicking the row you are already on folds it again.
+    const parentRow = !e.target.closest(".caret") && !e.metaKey && !e.ctrlKey && !e.shiftKey &&
+      e.target.closest(".coll-root, .coll[data-cid]");
+    const rowCaret = parentRow && parentRow.querySelector(".caret.has");
+    if (rowCaret) {
+      const key = rowCaret.dataset.toggle, c = closed();
+      const shut = key.startsWith("~") ? !c.has(key) : c.has(key);
+      const box = document.querySelector(`[data-children-of="${key}"]`);
+      const here = parentRow.classList.contains("active");
+      if (shut || !here) {
+        if (shut) { key.startsWith("~") ? c.add(key) : c.delete(key); }
+      } else if (box && !box.hasAttribute("data-here")) {
+        key.startsWith("~") ? c.delete(key) : c.add(key);
+      } else if (box) {
+        box.removeAttribute("data-here"); key.startsWith("~") ? c.delete(key) : c.add(key);
+      }
+      try { localStorage.setItem(closedKey, JSON.stringify([...c])); } catch (err) { /* private mode */ }
+      applyCollapsed();
+      if (here) { e.preventDefault(); e.stopPropagation(); return; }  // already showing it: only fold/unfold
+      return;  // the link still opens that list
+    }
     const head = e.target.closest("[data-purpose-head]");
     const caret = e.target.closest(".caret.has") || (head && head.querySelector(".caret.has"));
     if (caret) {

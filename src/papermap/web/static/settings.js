@@ -374,6 +374,32 @@
   }
   document.querySelectorAll("[data-palette-pick]").forEach(b => b.addEventListener("click", () => setTheme(b.dataset.palettePick, root.dataset.appearance || "system")));
   document.querySelectorAll("[data-mode-pick]").forEach(b => b.addEventListener("click", () => setTheme(root.dataset.palette || "blue", b.dataset.modePick)));
+  // background picture: upload / remove, opacity of the panels in front of it
+  const bgFile = document.getElementById("bg_file"), bgThumb = document.getElementById("bg_thumb");
+  const bgVeil = document.getElementById("bg_veil"), bgMsg = document.getElementById("bg_msg");
+  function showBg(a) {
+    const on = !!a.bg, url = `/theme/background?v=${a.bg_v}`;
+    if (on) { root.dataset.bg = ""; root.style.setProperty("--bg-image", `url('${url}')`); root.style.setProperty("--bg-veil", a.bg_veil + "%"); }
+    else { delete root.dataset.bg; root.style.removeProperty("--bg-image"); }
+    bgThumb.style.backgroundImage = on ? `url('${url}')` : "";
+    bgThumb.innerHTML = on ? "" : `<span class="muted small">${t("未设置")}</span>`;
+    document.getElementById("bg_remove").hidden = !on;
+    bgVeil.closest("label").hidden = !on;
+  }
+  async function sendBg(file) {
+    const fd = new FormData();
+    fd.append("csrf", document.body.dataset.csrf);
+    if (file) fd.append("file", file);
+    const j = await (await fetch("/api/appearance/background", { method: "POST", body: fd })).json();
+    if (j.ok) showBg(j); else bgMsg.textContent = j.message;
+  }
+  if (bgFile) {
+    document.getElementById("bg_choose").addEventListener("click", () => bgFile.click());
+    bgFile.addEventListener("change", () => { if (bgFile.files[0]) sendBg(bgFile.files[0]); bgFile.value = ""; });
+    document.getElementById("bg_remove").addEventListener("click", () => sendBg(null));
+    bgVeil.addEventListener("input", () => { root.style.setProperty("--bg-veil", bgVeil.value + "%"); document.getElementById("bg_veil_out").textContent = bgVeil.value + "%"; });
+    bgVeil.addEventListener("change", () => window.pmApi("/api/appearance", { bg_veil: +bgVeil.value }));
+  }
   document.querySelectorAll("[data-lang-pick]").forEach(b => b.addEventListener("click", async () => {
     if (b.classList.contains("on")) return;
     const j = await window.pmApi("/api/appearance", { language: b.dataset.langPick });

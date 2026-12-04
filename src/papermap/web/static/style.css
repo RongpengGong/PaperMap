@@ -22,7 +22,7 @@
   --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Microsoft YaHei UI","Segoe UI",sans-serif;
 }
 @media (prefers-color-scheme:dark) {
-  :root:not([data-appearance="light"]) {
+  :root:not([data-appearance="light"]):not([data-appearance="white"]) {
     color-scheme:dark;
     --edge-line:#3c516a;
     --rim-solid:#243d58; --rim-tint:rgba(23,64,101,.54); --rim-glint:rgba(177,219,250,.38); --rim-sheen:rgba(170,215,247,.17);
@@ -275,7 +275,10 @@ textarea.notes { width:100%; min-height:45vh; padding:14px; font:13px/1.75 ui-mo
 .coll .ic { width:14px !important; height:14px !important; opacity:.65; }
 .coll .name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .caret { display:inline-block; width:9px; flex:none; }
-.coll-root .coll-fold { margin-left:6px; width:14px; text-align:center; }
+.coll-root .coll-fold { margin-left:2px; }
+/* arrows and the paper star are small glyphs: give them a finger-sized target */
+.caret.has { width:20px; margin:0 -5px; padding:4px 0; text-align:center; }
+.row-star { padding:4px 5px; margin:-4px -5px; }
 .coll-body[hidden],.coll-children[hidden] { display:none !important; }
 .caret.has::before { content:"▾"; font-size:10px; color:var(--muted); cursor:pointer; } .caret.has.closed::before { content:"▸"; }
 .coll.drop-target,.coll-root.drop-target { background:var(--button) !important; color:#fff !important; } .coll.drop-target .n,.coll-root.drop-target .n { color:#fff; }
@@ -552,6 +555,10 @@ html.native-glass { background:transparent; }
 /* The desktop WKWebView supplies the live macOS vibrancy behind this tint. */
 html.native-glass body.app { background-color:var(--rim-tint); }
 html.native-glass .sidebar,html.native-glass .settings-sidebar { background:var(--native-side); -webkit-backdrop-filter:none; backdrop-filter:none; }
+/* A picture of the user's own behind the window: sidebar and page become see-through by --bg-veil. */
+html[data-bg] body.app { background:var(--bg-image) center / cover no-repeat fixed, var(--canvas); }
+html[data-bg] body.app > .sidebar { background:color-mix(in srgb, var(--side) var(--bg-veil), transparent); }
+html[data-bg] body.app > .content, html[data-bg] body.app .list-pane { background:color-mix(in srgb, var(--bg) var(--bg-veil), transparent); }
 /* Respond to the actual paper workspace, not only the full browser width. */
 @container paper-workspace (max-width:620px) {
   .panel-split { flex-direction:column; overflow-y:auto; overscroll-behavior:contain; }
@@ -1512,3 +1519,8 @@ body.remote-touch .md, body.remote-touch .card-view { font-size:15px; }
 .tr-lens-form .row { display:flex; gap:10px; align-items:center; }
 .tr-lens-list { list-style:none; padding:0; margin:0 0 10px; }
 .tr-lens-list li { display:flex; gap:8px; align-items:center; padding:5px 0; border-bottom:1px solid var(--line); }
+
+.bg-pick { display:flex; gap:16px; align-items:flex-start; }
+.bg-thumb { width:160px; height:100px; flex:none; border:1px solid var(--line); border-radius:10px; background:var(--toolbar) center / cover no-repeat; display:flex; align-items:center; justify-content:center; }
+.bg-actions { display:flex; flex-direction:column; gap:8px; min-width:0; }
+.bg-veil { display:flex; align-items:center; gap:8px; } .bg-veil input { width:160px; }
