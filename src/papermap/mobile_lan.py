@@ -430,8 +430,10 @@ class _Handler(BaseHTTPRequestHandler):
         elif decision and self.command == 'POST':
             body = self._body()
             if body is not None:
+                dest = body.get('dest')
                 self._json(200, mobile_inbox.decide(self.server.registry, int(decision[1]), body.get('action'),
-                                                    actions[0] if actions else None))
+                                                    actions[0] if actions else None,
+                                                    dest if dest in ('trial', 'library') else None))
         elif self.path == '/v1/review' and self.command == 'POST':
             if actions is None:
                 self._error(403, 'actions_disabled')
@@ -527,7 +529,7 @@ class _Handler(BaseHTTPRequestHandler):
                     continue  # Papers removed or replaced during this session may no longer be readable.
                 if paper['revision'] == revision:
                     result.append({key: paper[key] for key in
-                                   ('id', 'title', 'revision', 'pageCount', 'byteSize', 'companionVersion')})
+                                   ('id', 'title', 'revision', 'pageCount', 'byteSize', 'companionVersion', 'trial')})
             from . import appupdate
 
             upd = appupdate.state(server.config)  # cached answer only: the phone never triggers a GitHub request

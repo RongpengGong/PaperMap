@@ -181,7 +181,8 @@ def capture(config, registry, paper_id, marks=False) -> dict:
                 "pageCount": count, "byteSize": size, "progress": _progress(row, count),
                 "notes": _notes(db, paper_id, revision),
                 **(mobile_marks.listing(db, paper_id, where) if marks else {}),
-                "companionVersion": mobile_companion.version(config, row, revision)}
+                "companionVersion": mobile_companion.version(config, row, revision),
+                "trial": bool(row["trial"]) if "trial" in row.keys() else False}
 
 
 def read_companion(config, registry, paper_id, revision):

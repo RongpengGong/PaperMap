@@ -53,7 +53,8 @@ def version(config, row, revision):
         except OSError:
             pass
     notes = card.with_name(f"{card.stem}.notes.md") if card is not None else None
-    identity = ["reading-materials-v1", revision, _stamp(card), stamp, cache_time, _stamp(notes)]
+    # v2: the companion also carries note cards
+    identity = ["reading-materials-v2", revision, _stamp(card), stamp, cache_time, _stamp(notes)]
     return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
 
 
@@ -122,6 +123,18 @@ def _translation(path, config, paper_id, revision, pdf, page_count):
         return {"state": "unavailable", "paragraphs": []}
 
 
+def _note_cards(text: str) -> list[dict]:
+    """"My notes" as the computer shows them: one card per note, newest first, the one being written on top."""
+    if not text:
+        return []
+    _, cards = notecards.parse(text)
+    cards = [c for c in cards if c["body"].strip()]
+    drafts = [c for c in cards if c["draft"]]
+    done = sorted((c for c in cards if not c["draft"]), key=lambda c: c["created"], reverse=True)
+    return [{"id": c["id"], "created": c["created"][:19], "draft": bool(c["draft"]), "body": c["body"]}
+            for c in drafts + done]
+
+
 def read(config, row, revision, pdf, page_count):
     card, translation = _paths(config, row)
     # If a desktop edit lands during the read, the next catalog advertises the newer version.
@@ -144,5 +157,6 @@ def read(config, row, revision, pdf, page_count):
     except (ValueError, OSError, RuntimeError):
         notes = ""
     return {"id": row["id"], "revision": revision, "version": original_version, "card": body,
-            "notes": notecards.plain(notes) if notes else "",
+            "notes": notecards.plain(notes) if notes else "",  # older phones show this text
+            "noteCards": _note_cards(notes),
             "translation": _translation(translation, config, row["id"], revision, pdf, page_count)}

@@ -92,7 +92,7 @@ def test_the_library_crosses_the_tls_session_except_deleted_papers(lan, pdfs, re
         paper = web.get(base).json()
         assert paper['revision'] == revision
         companion = web.get(base + '/companion').json()
-        assert companion == {'id': 1, 'revision': revision, 'card': '', 'notes': '',
+        assert companion == {'id': 1, 'revision': revision, 'card': '', 'notes': '', 'noteCards': [],
                              'version': listing['papers'][0]['companionVersion'],
                              'translation': {'state': 'missing', 'paragraphs': []}}
         assert paper['companionVersion'] == companion['version']
@@ -354,7 +354,7 @@ def test_phone_settles_review_items_only_when_the_share_allows_it(config, regist
         "INSERT INTO track_candidates (doi, title, title_key, journal, authors_json, score, status, created_at, updated_at) "
         "VALUES ('10.1/x', 'Open paper', 'open paper', 'J', '[]', 9, 'new', '2026-11-24', '2026-11-24')").lastrowid
     taken = []
-    monkeypatch.setattr(tracking, 'take_in', lambda p, c: taken.append(c) or {'ok': True, 'downloaded': True})
+    monkeypatch.setattr(tracking, 'take_in', lambda p, c, dest=None: taken.append(c) or {'ok': True, 'downloaded': True})
 
     lan = mobile_lan.MobileLan(config, registry, pipe)
     try:
@@ -391,7 +391,7 @@ def test_phone_settles_review_items_only_when_the_share_allows_it(config, regist
             assert act(kind='field', id=merged, action='merge', target='no-such-field').status_code == 400
             assert act(kind='field', id=merged, action='merge', target=slugs[0]).json()['ok'] is True
             assert registry.pending_by_id(merged)['status'] == 'merged'
-            assert web.post(f'/v1/inbox/new/{cid}', json={'action': 'take'}).json() == {'ok': True, 'state': 'importing'}
+            assert web.post(f'/v1/inbox/new/{cid}', json={'action': 'take'}).json() == {'ok': True, 'state': 'importing', 'dest': ''}
             assert taken == [cid]
     finally:
         lan.close()
@@ -456,6 +456,8 @@ def test_new_papers_and_my_notes_reach_the_phone_without_sharing_again(lan, regi
         # read-only on the phone: the note cards as plain Markdown, each with its time
         assert companion['notes'].startswith('*20') and companion['notes'].endswith('\n\n- first thought\n')
         assert 'pm-note' not in companion['notes']
+        [card] = companion['noteCards']
+        assert card['body'].endswith('- first thought') and card['created'].startswith('20') and card['draft'] is False
         # Editing the notes on the computer changes the version the phone checks on each sync.
         notes.write_text('## 与我相关的点\n\n- first thought\n- second thought\n', 'utf-8')
         again = {p['id']: p for p in web.get('/v1/papers').json()['papers']}
@@ -470,3 +472,85 @@ def test_new_papers_and_my_notes_reach_the_phone_without_sharing_again(lan, regi
         registry.upsert_file(hashlib.sha256(pdf.read_bytes()).hexdigest(), str(pdf), pdf.stat().st_size,
                              pdf.stat().st_mtime, pid)
         assert pid in {p['id'] for p in web.get('/v1/papers').json()['papers']}
+
+
+def test_phone_sees_new_papers_like_the_computer_and_settles_the_newer_review_items(config, registry, pdfs, monkeypatch):
+    """Translated titles, reasons that link into the library, AI scores, a take-in destination; trial
+    papers flagged; translation gaps, stale trial papers and squad proposals in the review list."""
+    from papermap import screening, tracking, translation_audit, trial
+    from papermap.pipeline import Pipeline
+    from papermap.squad import store as squad_store
+
+    from .conftest import FakeMetadata
+
+    monkeypatch.setattr(mobile_lan, '_networks', lambda: {'127.0.0.1': ipaddress.IPv4Network('127.0.0.0/8')})
+    pipe = Pipeline(config, registry, metadata=FakeMetadata())
+    pdf = pdfs['paper']
+    cited = registry.create_paper(title='Cited paper', status='done', first_author='Smith', year=2020,
+                                  openalex_id='W1')
+    registry.upsert_file(hashlib.sha256(pdf.read_bytes()).hexdigest(), str(pdf), pdf.stat().st_size,
+                         pdf.stat().st_mtime, cited)
+    tracking.ensure_schema(registry)
+    cid = registry.execute(
+        "INSERT INTO track_candidates (doi, title, title_key, journal, authors_json, score, status, created_at, "
+        "updated_at, title_tr, abstract_tr, abstract, lib_refs_json) VALUES ('10.1/y', 'Liver atlas', 'liver atlas', 'J', "
+        "'[]', 8, 'new', '2026-12-01', '2026-12-01', '肝脏图谱', '中文摘要', 'English abstract', '[\"W1\"]')").lastrowid
+    screening.ensure_schema(registry)
+    lid = screening.save_lens(registry, {'kind': 'custom', 'name': 'My project', 'description': 'liver', 'keywords': 'liver'})
+    sig = screening.signature(registry, screening.get(registry, lid))
+    registry.execute("INSERT INTO track_lens_scores (lens_id, candidate_id, score, reason, sig, scored_at) "
+                     "VALUES (?, ?, 8.5, 'fits the project', ?, '2026-12-01')", (lid, cid, sig))
+    # a trial paper left undecided for weeks, a translation with suspected gaps, a squad proposal
+    old = registry.create_paper(title='Old trial paper', status='done')
+    registry.update_paper(old, trial=1, trial_at='2026-01-01T00:00:00+00:00')
+    gap = registry.create_paper(title='Gappy translation', status='done')
+    translation_audit.ensure_schema(registry)
+    registry.execute("INSERT INTO translation_audits (paper_id, signature, pages_json, checked_at) "
+                     "VALUES (?, 's', '[2, 3]', '2026-12-01')", (gap,))
+    run = squad_store.create_run(registry, 'review', 'Squad on liver', 'goal', {}, 0.5, 0.1)
+    registry.execute("INSERT INTO squad_proposals (run_id, kind, payload_json, dedupe, status, created_at) "
+                     "VALUES (?, 'gap', '{}', 'd1', 'pending', '2026-12-01')", (run,))
+    dests = []
+    monkeypatch.setattr(tracking, 'take_in', lambda p, c, dest=None: dests.append(dest) or
+                        {'ok': True, 'downloaded': False, 'awaiting': True, 'dest': dest or 'trial'})
+
+    lan = mobile_lan.MobileLan(config, registry, pipe)
+    try:
+        pair = lan.start('127.0.0.1', inbox=True, review=True)
+        with client(pair) as web:
+            box = web.get('/v1/inbox').json()
+            [new] = box['newPapers']
+            assert new['titleTr'] == '肝脏图谱' and new['abstractTr'] == '中文摘要'
+            [why] = new['reasonLinks']
+            assert why['kind'] == 'cites' and why['papers'] == [{'id': cited, 'label': 'Smith 2020'}]
+            assert new['ai'] == [{'lens': lid, 'score': 8.5, 'reason': 'fits the project'}]
+            assert box['lenses'] == [{'id': lid, 'name': 'My project'}] and box['takeTo'] == ['library', 'trial']
+            items = {(i['kind'], i['id']): i for i in box['review']}
+            assert items[('translation', gap)]['actions'] == ['dismissed'] and '2' in items[('translation', gap)]['detail']
+            assert items[('trial', old)]['actions'] == ['keep', 'drop'] and items[('trial', old)]['evidence'] == 0
+            assert items[('squad', run)]['actions'] == []
+            assert box['totals']['review'] == 3
+            # the trial paper is flagged in the catalog
+            assert [p['trial'] for p in web.get('/v1/papers').json()['papers'] if p['id'] == cited] == [False]
+            registry.update_paper(cited, trial=1)
+            assert [p['trial'] for p in web.get('/v1/papers').json()['papers'] if p['id'] == cited] == [True]
+            registry.update_paper(cited, trial=0)
+
+            took = web.post(f'/v1/inbox/new/{cid}', json={'action': 'take', 'dest': 'library'}).json()
+            assert took == {'ok': True, 'state': 'needs_pdf', 'awaiting': True, 'dest': 'library'}
+            assert dests == ['library']
+            # an unknown destination falls back to the computer's setting
+            assert web.post(f'/v1/inbox/new/{cid}', json={'action': 'take', 'dest': 'elsewhere'}).json()['dest'] == 'trial'
+            assert dests == ['library', None]
+
+            def act(**body):
+                return web.post('/v1/review', json=body)
+
+            assert act(kind='translation', id=gap, action='dismissed').json()['ok'] is True
+            assert translation_audit.flagged(registry) == []
+            assert act(kind='squad', id=run, action='accept').status_code == 404  # proposals stay on the computer
+            assert act(kind='trial', id=old, action='keep').json()['ok'] is True
+            assert registry.get_paper(old)['trial'] == 0
+            assert trial.stale(registry) == []
+    finally:
+        lan.close()

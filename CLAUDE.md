@@ -767,3 +767,11 @@ mobile_lan.py 负责网络身份及勾选范围，mobile_sync.py 负责将页码
 - 测试：`tests/test_workbench.py` + `tests/fixtures/fake_acp_agent.py`（模拟引擎：写文件、申请权限、慢速可停止、调用 `papermap query`）。浏览器里用模拟引擎验收过新建项目、对话、改动差异、整轮撤销；另用真实 DeepSeek Harness 在临时库跑通一轮（沙箱内调用 `papermap query`、改文件、撤销复原）。全量 614 项通过。
 - **模型选择**（2026-12-02）：新建项目和项目设置里选引擎后，PaperMap 起一个短会话读该引擎的 ACP 选项（模型、推理强度等，`Workbench.engine_options`，缓存 10 分钟，`POST /api/workbench/engines/<engine>/options`），存进 `wb_projects.choices`。开对话时按「引擎默认 → 项目选择（同一引擎时）→ 这段对话里改的」依次应用。DeepSeek Harness 默认的「DeepSeek 官方」线路要 `DEEPSEEK_API_KEY`，PaperMap 的主模型不是 DeepSeek 时传不了 Key，`engines.defaults` 就改选 Harness 里已登录的账号线路（`deepseek-account`）并在界面说明。
 - 尚未做：右栏 Word / Excel 预览（第 ③ 步）、科研任务模板（第 ④ 步）；Antigravity 和自定义引擎只用模拟引擎测过协议，未实机跑。
+
+## 手机与电脑对齐（2026-12-04）
+
+11-25 之后电脑端的新流程补进给手机的接口（旧版手机忽略新字段，照常工作）：
+- **新文献**（`mobile_inbox.new_papers`）：加 `titleTr` / `abstractTr`（译题和译文摘要）、`reasonLinks`（「引用了库内论文」带论文 id 和「作者 年份」，「碰到缺口」带研究问题 id）、`ai`（各 AI 筛选视角的有效打分和理由）；总览加 `lenses` 和 `takeTo`。「收进来」可带 `dest`：`trial` / `library`，不带或无效时用电脑设置；结果带 `dest`，找不到 PDF 时 `state=needs_pdf` 且 `awaiting=true`（已建为缺 PDF 论文）。
+- **待审核**：新增「译文可能漏译」（`translation`，手机可「不用补」，补译在电脑）、「试读区待决定」（`trial`，超过 14 天，手机可收录或丢掉，带 `evidence` 摘录数）、「小队提议待确认」（`squad`，只读）。计数同电脑。
+- **论文目录**带 `trial`；**卡片 / 笔记**（`companion`）加 `noteCards`（正在写的一张在前，其余新的在前），`notes` 纯文本保留给旧版手机；版本标识升到 `reading-materials-v2`，手机会重新取一次。
+- 测试：`tests/test_mobile_lan.py::test_phone_sees_new_papers_like_the_computer_and_settles_the_newer_review_items`。全量 625 项通过。

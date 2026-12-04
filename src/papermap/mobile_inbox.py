@@ -3,8 +3,9 @@
 Only titles, venues and the reasons a paper was suggested leave the computer: no PDFs,
 cards or notes of papers that were not shared in this session. The phone can file a
 suggestion away ("later" / "not interested"). When the share also allows it, the phone can
-take a suggestion in and settle the simple review items (labels, new-field candidates, gap
-reminders, version checks); DOI checks and update cards still need the computer.
+take a suggestion in (to the trial area or straight into the library) and settle the simple
+review items (labels, new-field candidates, gap reminders, version checks, translation gaps, trial
+papers waiting for a decision); DOI checks, update cards and squad proposals still need the computer.
 """
 from __future__ import annotations
 
@@ -22,6 +23,47 @@ def _short(text: str | None, n: int) -> str:
     return text if len(text) <= n else text[: n - 1] + "…"
 
 
+def _reason(reason: dict) -> dict | None:
+    """One reason, with what it points at in the library (papers, a research question)."""
+    text = _reason_text(reason)
+    if not text:
+        return None
+    out: dict = {"kind": str(reason.get("kind") or ""), "text": _short(text, 200)}
+    if reason.get("kind") == "cites":
+        out["papers"] = [{"id": int(p["id"]), "label": _short(f"{p['first_author'] or ''} {p['year'] or ''}".strip(), 60)}
+                         for p in (reason.get("papers") or [])[:6] if p and p["id"]]
+    if reason.get("kind") == "gapmatch" and reason.get("qid"):
+        out["questionId"] = int(reason["qid"])
+        out["question"] = _short(reason.get("question"), 120)
+    return out
+
+
+def _lens_scores(registry: Registry, ids: list[int]) -> tuple[list[dict], dict[int, list[dict]]]:
+    """The AI screening lenses and each candidate's current (not stale) score under them."""
+    from . import screening
+
+    if not ids:
+        return [], {}
+    try:
+        screening.ensure_schema(registry)
+        lenses = [dict(r) for r in registry.query("SELECT * FROM track_lenses ORDER BY id")]
+    except Exception:  # noqa: BLE001 - screening is optional; the list still opens
+        return [], {}
+    out: dict[int, list[dict]] = {}
+    listed = []
+    for lens in lenses:
+        try:
+            sig = screening.signature(registry, lens)
+        except Exception:  # noqa: BLE001 - e.g. a lens whose project was deleted
+            continue
+        listed.append({"id": int(lens["id"]), "name": _short(lens.get("name"), 60)})
+        for cid, sc in screening.scores(registry, {**lens, "sig": sig}, ids).items():
+            if not sc["stale"] and sc["score"] is not None:
+                out.setdefault(cid, []).append({"lens": int(lens["id"]), "score": round(float(sc["score"]), 1),
+                                                "reason": _short(sc.get("reason"), 300)})
+    return listed, out
+
+
 def _reason_text(reason: dict) -> str:
     kind = reason.get("kind")
     if kind == "cites":
@@ -32,9 +74,12 @@ def _reason_text(reason: dict) -> str:
     return f"{reason['text']}：{label}" if label else str(reason.get("text") or "")
 
 
-def new_papers(registry: Registry, limit: int = _MAX_NEW) -> list[dict]:
+def new_papers(registry: Registry, limit: int = _MAX_NEW, lens_rows: dict | None = None) -> list[dict]:
     out = []
-    for c in tracking.candidates(registry, "new", limit):
+    rows = tracking.candidates(registry, "new", limit)
+    if lens_rows is None:
+        lens_rows = _lens_scores(registry, [int(c["id"]) for c in rows])[1]
+    for c in rows:
         url = f"https://doi.org/{c['doi']}" if c.get("doi") else (c.get("landing") or "")
         authors = [a.get("name", "") if isinstance(a, dict) else str(a) for a in c.get("authors") or []]
         out.append({
@@ -45,12 +90,17 @@ def new_papers(registry: Registry, limit: int = _MAX_NEW) -> list[dict]:
             "modelNote": _short(c.get("model_reason"), 300),
             "reasons": [t for t in (_reason_text(r) for r in c.get("reasons") or []) if t][:5],
             "sources": c.get("sources") or [],
+            # since desktop 0.2.4: translations, reasons that link into the library, AI screening scores
+            "titleTr": _short(c.get("title_tr"), 400), "abstractTr": _short(c.get("abstract_tr"), 1200),
+            "reasonLinks": [r for r in (_reason(x) for x in c.get("reasons") or []) if r][:5],
+            "ai": lens_rows.get(int(c["id"]), []),
         })
     return out
 
 
 def review_items(registry: Registry, limit: int = _MAX_REVIEW) -> list[dict]:
-    from . import gaps as gapmod, updates as upd, versions
+    from . import gaps as gapmod, translate, translation_audit, trial, updates as upd, versions
+    from .squad import store as squad_store
 
     items: list[dict] = []
 
@@ -77,16 +127,29 @@ def review_items(registry: Registry, limit: int = _MAX_REVIEW) -> list[dict]:
         add("gap", "可能回答了缺口", h.get("paper_title") or "", h.get("gap") or "", h["id"], ("answered", "dismissed"))
     for c in versions.checks(registry, open_only=True):
         add("version", "新版本有改动", c.get("title") or "", c.get("question") or "", c["id"], ("checked",))
+    for g in translation_audit.flagged(registry):
+        add("translation", "译文可能漏译", g.get("title") or "",
+            f"第 {translate.page_ranges(g['pages'])} 页可能漏译；补译请在电脑上操作",
+            g["paper_id"], ("dismissed",))
+    for p in trial.stale(registry):
+        add("trial", "试读区待决定", p.get("title") or "", f"放进试读区已超过 {trial.STALE_DAYS} 天", p["id"],
+            ("keep", "drop"), evidence=trial.evidence_count(registry, p["id"]))
+    for r in squad_store.runs(registry):
+        if r["pending"]:
+            add("squad", "小队提议待确认", r.get("title") or r.get("goal") or f"小队 #{r['id']}",
+                f"{r['pending']} 条提议，请在电脑上确认", r["id"])
     return items
 
 
 def review_total(registry: Registry) -> int:
-    from . import gaps as gapmod, updates as upd, versions
+    from . import gaps as gapmod, translation_audit, trial, updates as upd, versions
+    from .squad.store import pending_count as squad_pending
 
     row = registry.one("SELECT (SELECT count(*) FROM papers WHERE status='doi_unverified') + "
                        "(SELECT count(*) FROM papers WHERE status='done' AND needs_review=1) AS n")
     return (int(row["n"]) if row else 0) + len(registry.pending_fields("open")) + upd.pending_count(registry) \
-        + gapmod.new_count(registry) + versions.open_count(registry)
+        + gapmod.new_count(registry) + versions.open_count(registry) + translation_audit.flagged_count(registry) \
+        + len(trial.stale(registry)) + squad_pending(registry)
 
 
 def overview(registry: Registry, actions: bool = False) -> dict:
@@ -94,7 +157,10 @@ def overview(registry: Registry, actions: bool = False) -> dict:
 
     gapmod.ensure_schema(registry)  # candidates are matched against evidence gaps
     versions.ensure_schema(registry)
-    out = {"v": 1, "newPapers": new_papers(registry), "review": review_items(registry), "actions": actions,
+    rows = tracking.candidates(registry, "new", _MAX_NEW)
+    lenses, lens_rows = _lens_scores(registry, [int(c["id"]) for c in rows])
+    out = {"v": 1, "newPapers": new_papers(registry, lens_rows=lens_rows), "review": review_items(registry),
+           "lenses": lenses, "takeTo": ("library", "trial"), "actions": actions,
            "totals": {"newPapers": int(tracking.counts(registry).get("new", 0)), "review": review_total(registry)}}
     if actions:  # merge targets for new-field candidates
         out["fields"] = [{"slug": f["slug"], "name": f["name_zh"] or f["name_en"] or f["slug"], "axis": f["axis"]}
@@ -102,23 +168,27 @@ def overview(registry: Registry, actions: bool = False) -> dict:
     return out
 
 
-def decide(registry: Registry, candidate_id: int, action: str, pipeline=None) -> dict:
-    """File a suggestion away; with ``pipeline`` (the share allows actions) also take it in."""
+def decide(registry: Registry, candidate_id: int, action: str, pipeline=None, dest: str | None = None) -> dict:
+    """File a suggestion away; with ``pipeline`` (the share allows actions) also take it in.
+
+    ``dest``: "trial" or "library"; None uses the computer's setting (older phones send none)."""
     if action == "take" and pipeline is not None:
-        return _take(pipeline, candidate_id)
+        if dest not in (None, "trial", "library"):
+            raise ValueError("invalid destination")
+        return _take(pipeline, candidate_id, dest=dest)
     if action not in ("later", "dismissed"):
         raise ValueError("invalid action")
     tracking.decide(registry, candidate_id, action)
     return {"ok": True}
 
 
-def _take(pipeline, candidate_id: int, wait: float = 25.0) -> dict:
+def _take(pipeline, candidate_id: int, wait: float = 25.0, dest: str | None = None) -> dict:
     """Look for a legal open-access PDF; a slow publisher site finishes in the background."""
     result: dict = {}
 
     def run():
         try:
-            result.update(tracking.take_in(pipeline, candidate_id))
+            result.update(tracking.take_in(pipeline, candidate_id, dest))
         except ValueError:
             result.update({"ok": False, "error": "not_found"})
         except Exception:  # noqa: BLE001 - network trouble ends in the computer's own log
@@ -133,10 +203,13 @@ def _take(pipeline, candidate_id: int, wait: float = 25.0) -> dict:
         if result.get("error") == "not_found":
             raise LookupError("candidate")
         return {"ok": False, "state": "failed"}
+    where = {"dest": result.get("dest") or ""}
     if result.get("already"):
-        return {"ok": True, "state": "already"}
-    # Without an open-access copy the candidate waits on the computer for a PDF dragged in by hand.
-    return {"ok": True, "state": "importing" if result.get("downloaded") else "needs_pdf"}
+        return {"ok": True, "state": "already", **where}
+    if result.get("downloaded"):
+        return {"ok": True, "state": "importing", **where}
+    # Without an open-access copy the paper is filed as "PDF missing" (older phones read needs_pdf).
+    return {"ok": True, "state": "needs_pdf", "awaiting": bool(result.get("awaiting")), **where}
 
 
 def act(pipeline, field_tasks, body: dict) -> dict:
@@ -174,5 +247,16 @@ def act(pipeline, field_tasks, body: dict) -> dict:
         gapmod.decide_hit(registry, ref, action)
     elif kind == "version":
         versions.decide(registry, ref)
+    elif kind == "translation":
+        from . import translation_audit
+
+        translation_audit.dismiss(registry, [ref])
+    elif kind == "trial":
+        from . import trial
+
+        if action == "keep":
+            trial.keep(pipeline, ref)
+        else:
+            trial.drop(pipeline, ref)
     registry.log("info", f"Phone: {action} on review item {kind} #{ref}")
     return {"ok": True, "state": "done"}
