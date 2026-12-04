@@ -792,6 +792,7 @@ mobile_lan.py 负责网络身份及勾选范围，mobile_sync.py 负责将页码
 
 - 电脑：共享设置里一个「配对模式」开关（默认开）= 允许导入与生成 + 查看新文献和待审核 + 处理待审核；分项勾选只在关掉配对模式时出现。共享开着时可「开启配对模式 / 改为只能查看」（`POST /settings/mobile/mode` → `MobileLan.change`：同一地址、配对和端口重开，手机不用重新扫码）。「允许手机打开电脑上的页面」仍单独勾选。
 - 手机侧边栏顶部选模式（`model/Outbox.ts`）：配对模式下手机自动同步（打开时、每 45 秒、本机改动后），收录 / 稍后看 / 不感兴趣 / 待审核操作立即发给电脑；电脑不在线时记进 `outbox.json`，连上后按顺序补发。独立手机模式下不自动联系电脑，操作都先记下，点「同步」时才发。新文献和待审核列表缓存在 `inbox-<库>.json`，离线也能看和处理。
+- 手机上点到电脑的论文（回顾、新文献理由、电脑页面里的论文链接 `/?id=`、`/reader/`）一律用手机自己的阅读界面打开：没下载就先下载，PDF 存好即打开；只有电脑上还没有 PDF 的论文才显示电脑页面。
 - 补发的结果：电脑上已处理过（`state: already`，或 404）跳过并提示；403（电脑没开配对模式）留着等；没有回应或 5xx 停下下次再试。`mobile_inbox.decide` 不会用手机的「稍后 / 不感兴趣」覆盖电脑上已收录或已拒绝的候选。
 - 测试：`tests/test_mobile_admin.py::test_paired_mode_is_one_switch_on_by_default_and_changes_without_a_new_scan`、`tests/test_mobile_lan.py::test_changing_options_keeps_the_pairing_so_the_phone_needs_no_new_scan`；手机 `tests/outbox.test.mjs`、`tests/folders.test.mjs`（电脑文献按电脑的分组筛选）。
 
