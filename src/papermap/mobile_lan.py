@@ -554,6 +554,12 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if self.path == '/v1/papers' and self.command == 'GET':
             result = []
+            # The desktop's collections (分组), so the phone can show the same folders.
+            member: dict[int, list[int]] = {}
+            for row in server.registry.query('SELECT paper_id, collection_id FROM paper_collections'):
+                member.setdefault(row['paper_id'], []).append(row['collection_id'])
+            collections = [{'id': c['id'], 'name': c['name'], 'parent': c['parent_id']}
+                           for c in server.registry.collections()]
             for pid, revision in sorted(server.revisions.copy().items()):
                 try:
                     paper = mobile_sync.capture(server.config, server.registry, pid)
@@ -561,12 +567,13 @@ class _Handler(BaseHTTPRequestHandler):
                     continue  # Papers removed or replaced during this session may no longer be readable.
                 if paper['revision'] == revision:
                     result.append({key: paper[key] for key in
-                                   ('id', 'title', 'revision', 'pageCount', 'byteSize', 'companionVersion', 'trial')})
+                                   ('id', 'title', 'revision', 'pageCount', 'byteSize', 'companionVersion', 'trial')}
+                                  | {'collections': sorted(member.get(pid, []))})
             from . import appupdate
 
             upd = appupdate.state(server.config)  # cached answer only: the phone never triggers a GitHub request
             self._json(200, {'v': 1, 'libraryId': server.info['libraryId'], 'papers': result,
-                             'processing': server.work is not None, 'inbox': server.inbox,
+                             'collections': collections, 'processing': server.work is not None, 'inbox': server.inbox,
                              'reviewActions': server.actions is not None, 'backups': True, 'web': server.web,
                              'desktop': {'version': upd['current'], 'latestVersion': upd.get('latest') or '',
                                          'updateAvailable': upd['newer'], 'releaseUrl': upd.get('url') or ''}})

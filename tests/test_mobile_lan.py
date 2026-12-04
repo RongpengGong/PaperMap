@@ -59,6 +59,9 @@ def test_the_library_crosses_the_tls_session_except_deleted_papers(lan, pdfs, re
         lan.pairing()
     with pytest.raises(ValueError):
         lan.start('0.0.0.0')
+    folder = registry.create_collection('Liver')
+    sub = registry.create_collection('HCC', folder)
+    registry.add_to_collection(sub, [2])
     pair = lan.start('127.0.0.1')
     assert pair == lan.pairing() and lan.status() == {'active': True, 'address': '127.0.0.1', 'papers': 2}
     port = int(pair['url'].rsplit(':', 1)[1])
@@ -78,6 +81,10 @@ def test_the_library_crosses_the_tls_session_except_deleted_papers(lan, pdfs, re
         listing = web.get('/v1/papers').json()
         assert listing['libraryId'] == pair['libraryId'] and listing['v'] == 1
         assert [p['id'] for p in listing['papers']] == [1, 2]  # the whole library; the phone picks
+        # the desktop's folders come along so the phone can show the same grouping
+        assert [p['collections'] for p in listing['papers']] == [[], [sub]]
+        assert {(c['id'], c['name'], c['parent']) for c in listing['collections']} == {(folder, 'Liver', None),
+                                                                                    (sub, 'HCC', folder)}
         assert listing['desktop']['version'] and 'updateAvailable' in listing['desktop']  # shown on the phone
         revision = listing['papers'][0]['revision']
         base = '/v1/papers/1/' + revision

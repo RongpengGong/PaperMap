@@ -2,11 +2,14 @@
 (function () {
   const csrf = document.body.dataset.csrf;
   const toastEl = document.getElementById("toast");
-  const settingsPage = location.pathname === "/settings" || location.pathname === "/zotero" || location.pathname === "/extensions/guide";
+  // Any page drawn with the settings sidebar (settings, its admin pages, guides) is never a "library" page to return to.
+  const settingsPage = !!document.querySelector(".settings-sidebar") ||
+    location.pathname === "/settings" || location.pathname === "/zotero" || location.pathname === "/extensions/guide";
   const sidebar = document.querySelector(".sidebar, .settings-sidebar");
   const sidebarScrollKey = settingsPage ? "papermap.settingsSidebarScroll" : "papermap.sidebarScroll";
   const libraryPages = new Set(["/", "/search", "/qa", "/evidence", "/map", "/fields", "/handbooks", "/concepts",
-    "/figures", "/resources", "/citations", "/review", "/skills", "/taxonomy", "/costs", "/events", "/compare"]);
+    "/figures", "/resources", "/citations", "/review", "/compare", "/digest", "/notes", "/clips", "/tracking", "/projects",
+    "/write", "/citecheck", "/squads", "/concepts"]);
   function libraryLocation(value) {
     if (!value) return null;
     try {
@@ -15,7 +18,7 @@
       // Older versions saved the embedded preview as the library return URL.
       const reader = url.pathname.match(/^\/reader\/(\d+)$/);
       if (reader && Number(url.searchParams.get("embed"))) return "/?id=" + reader[1];
-      if (!libraryPages.has(url.pathname) && !/^\/(?:field|handbook|concept)\/[a-z0-9-]+$/.test(url.pathname)
+      if (!libraryPages.has(url.pathname) && !/^\/(?:field|handbook|concept|project)\/[a-z0-9-]+$/.test(url.pathname)
           && !/^\/(?:paper|reader)\/\d+$/.test(url.pathname)) return null;
       return url.pathname + url.search + url.hash;
     } catch (_) { return null; }
