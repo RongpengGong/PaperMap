@@ -554,3 +554,53 @@ def test_phone_sees_new_papers_like_the_computer_and_settles_the_newer_review_it
             assert trial.stale(registry) == []
     finally:
         lan.close()
+
+
+def test_phone_first_screen_waiting_done_and_summary(config, registry, pdfs, monkeypatch):
+    """The phone's home: waiting counts only with the inbox allowed, today/week/month/all by project, the
+    newest saved summary, and a summary by the computer's model only when the pairing allows it."""
+    from papermap import notecards, projects, takeaways
+    from papermap.llm import LLMResult
+    from papermap.pipeline import Pipeline
+
+    from .conftest import FakeMetadata
+
+    monkeypatch.setattr(mobile_lan, '_networks', lambda: {'127.0.0.1': ipaddress.IPv4Network('127.0.0.0/8')})
+    pipe = Pipeline(config, registry, metadata=FakeMetadata())
+    proj = projects.create(registry, 'Niches')
+    notecards.add_jot(config.knowledge_dir, f'Plan for [[projects/{proj}|Niches]]: stain CAF markers')
+    registry.create_paper(title='No PDF yet', status='awaiting_pdf')
+
+    class LLM:
+        def chat_text(self, system, user, purpose='', max_tokens=0):
+            return LLMResult(data=None, raw='- stain CAFs next [R1]', model='m', prompt_tokens=1,
+                             completion_tokens=1, cost_usd=0.0)
+
+    pipe.llm = LLM()
+    monkeypatch.setattr(config, 'model_ready', lambda: True)
+    lan = mobile_lan.MobileLan(config, registry, pipe)
+    try:
+        pair = lan.start('127.0.0.1')  # nothing beyond reading
+        with client(pair) as web:
+            home = web.get('/v1/home').json()
+            assert home['scope'] == 'today' and home['pending'] == [] and home['summarize']['available'] is False
+            group = home['done']['groups'][0]
+            assert group['name'] == 'Niches' and group['items'][0]['kind'] == 'jot'
+            assert web.post('/v1/home/summary', json={'scope': 'week'}).status_code == 403
+        lan.stop()
+        pair = lan.start('127.0.0.1', inbox=True, review=True)
+        with client(pair) as web:
+            home = web.get(f'/v1/home?scope=week&project={proj}').json()
+            assert home['projectName'] == 'Niches' and home['summarize'] == {
+                'available': True, 'records': 1, 'cost': home['summarize']['cost'], 'subscription': False}
+            assert any(w['kind'] == 'awaiting_pdf' and w['n'] == 1 for w in home['pending'])
+            made = web.post('/v1/home/summary', json={'scope': 'week', 'project': proj}).json()
+            assert made['ok'] and made['text'].startswith('- stain CAFs next (')
+            assert web.post('/v1/home/summary/save', json={'scope': 'week', 'project': proj,
+                                                          'text': made['text']}).json()['ok']
+            again = web.get(f'/v1/home?scope=week&project={proj}').json()
+            assert again['summary']['text'].startswith('- stain CAFs next') and again['summary']['period']
+            assert takeaways.latest(config, 'week', 'Niches')
+            assert web.get('/v1/home?scope=all').json()['summary'] is None
+    finally:
+        lan.close()

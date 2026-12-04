@@ -2,30 +2,60 @@
 {% block title %}{{ _("回顾 - PaperMap") }}{% endblock %}
 {% macro stance(s) %}<span class="dg-stance {{ s }}">{{ _("支持") if s == 'supports' else (_("相反") if s == 'opposes' else _("待核对")) }}</span>{% endmacro %}
 {% block content %}
-{% set d = v.data %}
-{% set rep = v.report %}
-<div class="digest-page" id="digest" data-kind="{{ v.kind }}" data-period="{{ v.period }}" data-report="{{ rep.id if rep else '' }}">
+{% set d = v.data if v else none %}
+{% set rep = v.report if v else none %}
+{% set qs = ('&project=' ~ project) if project else '' %}
+<div class="digest-page" id="digest" data-scope="{{ scope }}" data-project="{{ project or '' }}" data-kind="{{ v.kind if v else '' }}" data-period="{{ v.period if v else '' }}" data-report="{{ rep.id if rep else '' }}">
   <div class="tr-head">
     <h1>{{ _("回顾") }}</h1>
     <span class="grow"></span>
-    {% if rep and rep.kb_path %}<a class="ghost-btn" href="/digest/{{ rep.id }}.md">{{ _("下载 Markdown") }}</a>{% endif %}
-    <button type="button" id="dg_save">{{ _("更新这份报告") if rep else _("保存这份报告") }}</button>
+    {% if v %}{% if rep and rep.kb_path %}<a class="ghost-btn" href="/digest/{{ rep.id }}.md">{{ _("下载 Markdown") }}</a>{% endif %}
+    <button type="button" id="dg_save">{{ _("更新这份报告") if rep else _("保存这份报告") }}</button>{% endif %}
   </div>
-  <p class="muted small">{{ _("回顾只用你自己的记录：阅读进度、证据摘录、笔记、收藏、缺口和更新卡。「值得追问」每条都写明为什么推给你，并链回原文；你点「已解决」「不相关」后，同类推送会减少。每周、每月结束后自动写一份，存进知识库的 digests 文件夹，只发一条通知。") }}</p>
+  <p class="muted small">{{ _("回顾只用你自己的记录：阅读进度、证据摘录、笔记、随笔、收藏、缺口和更新卡。「等你处理」只列 PaperMap 确实知道在等你的事；「整理」才调用模型，每条都链回原记录，确认后存成一条随笔。") }}</p>
 
   <nav class="tr-tabs" aria-label="{{ _("选择时间段") }}">
-    {% for k, p, label in tabs %}<a class="tr-tab {{ 'on' if k == v.kind and p == v.period }}" href="/digest?kind={{ k }}&amp;period={{ p }}">{{ label }}</a>{% endfor %}
-    {% if history %}<select id="dg_history" class="dg-history" aria-label="{{ _("以前的报告") }}">
-      <option value="">{{ _("以前的报告…") }}</option>
-      {% for h in history %}<option value="/digest?kind={{ h.kind }}&amp;period={{ h.period }}" {{ 'selected' if h.kind == v.kind and h.period == v.period }}>{{ h.period }} · {{ _("周报") if h.kind == 'week' else _("月报") }}{% if h.status == 'empty' %} · {{ _("无记录") }}{% endif %}</option>{% endfor %}
-    </select>{% endif %}
+    {% for k, label in tabs %}<a class="tr-tab {{ 'on' if k == scope and not past }}" href="/digest?scope={{ k }}{{ qs }}">{{ label }}</a>{% endfor %}
+    <select id="dg_history" class="dg-history" aria-label="{{ _("以前的报告") }}">
+      <option value="">{{ _("以前的周报 / 月报…") }}</option>
+      {% for k, p, label in reports %}<option value="/digest?kind={{ k }}&amp;period={{ p }}" {{ 'selected' if past and v.kind == k and v.period == p }}>{{ label }}</option>{% endfor %}
+      {% for h in history %}<option value="/digest?kind={{ h.kind }}&amp;period={{ h.period }}" {{ 'selected' if past and h.kind == v.kind and h.period == v.period }}>{{ h.period }} · {{ _("周报") if h.kind == 'week' else _("月报") }}{% if h.status == 'empty' %} · {{ _("无记录") }}{% endif %}</option>{% endfor %}
+    </select>
   </nav>
 
-  <section class="dg-sec dg-today" id="dg_today">
-    <h3>{{ _("今天") }} <span class="muted small" data-today-count>{{ _("正在统计今天的记录…") }}</span></h3>
+  {% if not past %}
+  {% if done.projects %}<nav class="dg-projects" aria-label="{{ _("按项目") }}">
+    <a class="dg-chip {{ 'on' if not project }}" href="/digest?scope={{ scope }}">{{ _("全部项目") }}</a>
+    {% for p in done.projects %}<a class="dg-chip {{ 'on' if project == p.id }}" href="/digest?scope={{ scope }}&amp;project={{ p.id }}">{{ p.name }}</a>{% endfor %}
+  </nav>{% endif %}
+
+  <section class="dg-sec" aria-labelledby="dg_wait_h">
+    <h3 id="dg_wait_h">{{ _("等你处理") }}</h3>
+    {% if pending %}<ul class="dg-list dg-wait">{% for w in pending %}<li><a href="{{ w.url }}">{{ _(w.text, n=w.n) }}</a></li>{% endfor %}</ul>
+    {% else %}<p class="muted small">{{ _("现在没有等你处理的事。") }}</p>{% endif %}
+  </section>
+
+  {% set kind_names = {"excerpt": _("摘录"), "read": _("在读"), "finished": _("读完"), "note": _("笔记"), "jot": _("随笔"), "annotation": _("批注"), "clip": _("收藏"), "update": _("更新卡"), "gap_closed": _("补上缺口"), "judgment": _("改了判断"), "added": _("新入库")} %}
+  <section class="dg-sec" aria-labelledby="dg_done_h">
+    <h3 id="dg_done_h">{{ _("做了什么") }}{% if project_label %} <span class="muted small">· {{ project_label }}</span>{% endif %}</h3>
+    {% if done.total %}
+    <p class="dg-counts">{% for k, n in done.counts.items() %}<span class="dg-chip static">{{ kind_names.get(k, k) }} <b>{{ n }}</b></span>{% endfor %}</p>
+    {% for g in done.groups %}<div class="dg-group">
+      {% if not project and (done.groups|length > 1 or g.project) %}<h4>{% if g.project %}<a href="/project/{{ g.project }}">{{ g.name }}</a>{% else %}{{ _("不属于任何项目") }}{% endif %}</h4>{% endif %}
+      <ul class="dg-list">{% for i in g["items"] %}<li><span class="dg-kind-tag">{{ kind_names.get(i.kind, i.kind) }}</span> <a href="{{ i.url }}">{{ i.text }}</a>{% if i.extra %} <span class="muted small">{{ i.extra }}</span>{% endif %}</li>{% endfor %}</ul>
+    </div>{% endfor %}
+    {% if done.total > 60 %}<p class="muted small">{{ _("只列出前 60 条，共 {n} 条。", n=done.total) }}</p>{% endif %}
+    {% else %}<p class="muted small">{{ _("这段时间还没有记录。") }}</p>{% endif %}
+  </section>
+
+  {% set go_label = {"today": _("整理今天的笔记"), "week": _("整理本周的笔记"), "month": _("整理本月的笔记"), "all": _("整理所有的笔记")}[scope] %}
+  <section class="dg-sec dg-today" id="dg_today" aria-labelledby="dg_sum_go_h">
+    <h3 id="dg_sum_go_h">{{ _("总结") }}{% if project_label %} <span class="muted small">· {{ project_label }}</span>{% endif %}</h3>
+    {% if saved %}<div class="dg-saved"><p class="muted small">{{ _("上次整理") }} {{ saved.period }} · <a href="{{ saved.url }}">{{ _("打开这条随笔") }}</a></p><div class="md dg-summary">{{ saved_html|safe }}</div></div>{% endif %}
     <div class="row">
-      <button type="button" data-today-go disabled>{{ _("整理今天的笔记") }}</button>
-      <span class="muted small" data-today-hint>{{ _("AI 只读你今天写的笔记卡片、随笔、摘录、批注和收藏，列出今天的所得；每条都链回原记录。确认后才存成一条随笔。") }}</span>
+      <button type="button" data-today-go {{ 'disabled' if not (model_ready and sum_records) }}
+        title="{% if not model_ready %}{{ _("还没有可用的模型：请先在设置里配置。") }}{% elif sum_estimate.subscription %}{{ _("用 1 次订阅额度") }}{% else %}{{ _("预计 1 次调用") }}{% if sum_estimate.cost %} · ~${{ "%.4f"|format(sum_estimate.cost) }}{% endif %}{% endif %}">{{ go_label }}</button>
+      <span class="muted small" data-today-hint>{% if sum_records %}{{ _("会读 {n} 条记录", n=sum_records) }}{% if scope == 'all' and not project and done.projects %}{{ _("，按项目分开整理") }}{% endif %}{% if model_ready and not sum_estimate.subscription and sum_estimate.cost %} · ~${{ "%.4f"|format(sum_estimate.cost) }}{% endif %}{% else %}{{ _("这段时间还没有笔记、随笔或摘录可以整理。") }}{% endif %}</span>
     </div>
     <div data-today-result hidden>
       <div class="md dg-today-preview" data-today-preview></div>
@@ -35,7 +65,9 @@
         <span class="muted small" data-today-note></span></div>
     </div>
   </section>
+  {% endif %}
 
+  {% if v %}
   <h2 class="dg-title">{{ _("周报") if v.kind == 'week' else _("月报") }} · {{ period_label }}
     <span class="muted small">{% if v.live %}{{ _("进行中：内容随你的记录更新") }}{% endif %}{% if rep %}{% if v.live %} · {% endif %}{{ _("已保存") }} {{ rep.updated_at[:16]|replace('T', ' ') }} UTC · <code>knowledge/{{ rep.kb_path }}</code>{% endif %}</span></h2>
 
@@ -161,6 +193,8 @@
     {% else %}<button type="button" id="dg_outline_make">{{ _("生成组会大纲") }}</button>{% endif %}
   </section>
 
+  {% endif %}
+
   <details class="dg-sec dg-settings">
     <summary>{{ _("回顾设置") }}</summary>
     <label class="inline"><input type="checkbox" data-st="daily" {{ 'checked' if st.daily }}> {{ _("首页显示「今天做了什么」（不调用模型）") }}</label>
@@ -186,25 +220,16 @@
     if (!r.ok) { toast(r.message || t("保存失败")); return null; }
     return r;
   }
-  // today's takeaways: count, one model call on click, preview, save as a jot only on click
-  (function today() {
+  // takeaways for the chosen scope / project: one model call on click, preview, save as a jot only on click
+  (function summary() {
     const box = document.getElementById("dg_today"); if (!box) return;
     const $ = s => box.querySelector(s);
-    const go = $("[data-today-go]"), count = $("[data-today-count]"), result = $("[data-today-result]");
+    const go = $("[data-today-go]"), result = $("[data-today-result]");
     const text = $("[data-today-text]"), preview = $("[data-today-preview]"), note = $("[data-today-note]");
-    const names = { note: t("笔记卡片"), jot: t("随笔"), excerpt: t("摘录"), annotation: t("批注"), clip: t("收藏"), read: t("篇在读") };
-    fetch("/api/digest/takeaways").then(r => r.json()).then(j => {
-      const parts = Object.entries(j.kinds || {}).map(([k, n]) => names[k] + " " + n);
-      count.textContent = j.records ? parts.join(" · ") : t("今天还没有笔记、随笔或摘录");
-      if (!j.model_ready) { go.title = t("还没有可用的模型：请先在设置里配置。"); return; }
-      if (!j.records) return;
-      go.disabled = false;
-      const e = j.estimate || {};
-      go.title = e.subscription ? t("用 1 次订阅额度") : t("预计 1 次调用") + (e.cost ? " · ~$" + e.cost.toFixed(4) : "");
-    }).catch(() => { count.textContent = ""; });
+    const scope = root.dataset.scope, project = root.dataset.project || null;
     go.addEventListener("click", async () => {
       go.disabled = true; const label = go.textContent; go.textContent = t("正在整理…");
-      const r = await post("/api/digest/takeaways", {});
+      const r = await post("/api/digest/takeaways", { scope, project });
       go.disabled = false; go.textContent = label;
       if (!r.ok) { toast(r.message || t("整理失败")); return; }
       text.value = r.text; preview.innerHTML = r.html; preview.classList.remove("pre"); result.hidden = false;
@@ -213,15 +238,13 @@
     text.addEventListener("input", () => { preview.textContent = text.value; preview.classList.add("pre"); });
     $("[data-today-cancel]").addEventListener("click", () => { result.hidden = true; });
     $("[data-today-save]").addEventListener("click", async () => {
-      const r = await post("/api/digest/takeaways/save", { text: text.value });
+      const r = await post("/api/digest/takeaways/save", { text: text.value, scope, project });
       if (!r.ok) { toast(r.message || t("保存失败")); return; }
-      result.hidden = true; note.textContent = "";
-      const a = document.createElement("a"); a.className = "small"; a.href = r.url; a.textContent = " " + t("已存成随笔，打开") + " →";
-      count.after(a);
+      location.reload();
     });
   })();
   const save = document.getElementById("dg_save");
-  save.addEventListener("click", async () => { if (await generate(false, save)) location.reload(); });
+  save && save.addEventListener("click", async () => { if (await generate(false, save)) location.reload(); });
   const sum = document.getElementById("dg_summary");
   sum && sum.addEventListener("click", async () => { if (await generate(true, sum)) location.reload(); });
   const hist = document.getElementById("dg_history");

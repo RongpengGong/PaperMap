@@ -444,6 +444,38 @@ class _Handler(BaseHTTPRequestHandler):
         else:
             self._error(404, 'not_available')
 
+    def _home_llm(self):
+        """The computer's model, only when this pairing lets the phone use the computer (processing or review)."""
+        server = self.server
+        pipeline = server.pipeline or (server.actions[0] if server.actions else None)
+        return pipeline.llm if pipeline is not None else None
+
+    def _home(self):
+        from urllib.parse import parse_qs
+
+        from . import mobile_home
+
+        server = self.server
+        parts = urlsplit(self.path)
+        llm = self._home_llm()
+        if parts.path == '/v1/home' and self.command == 'GET':
+            q = {k: v[0] for k, v in parse_qs(parts.query).items()}
+            self._json(200, mobile_home.overview(server.config, server.registry, q.get('scope'), q.get('project'),
+                                                 inbox=bool(server.inbox), model=llm is not None))
+        elif parts.path in ('/v1/home/summary', '/v1/home/summary/save') and self.command == 'POST':
+            if llm is None:
+                self._error(403, 'processing_disabled')
+                return
+            body = self._body()
+            if body is None:
+                return
+            if parts.path.endswith('/save'):
+                self._json(200, mobile_home.save(server.config, server.registry, body))
+            else:
+                self._json(200, mobile_home.summarize(server.config, server.registry, llm, body))
+        else:
+            self._error(404, 'not_available')
+
     def _backups(self):
         config = self.server.config
         if self.path == '/v1/backups' and self.command == 'GET':
@@ -544,6 +576,9 @@ class _Handler(BaseHTTPRequestHandler):
                 self._error(403, 'web_disabled')
             else:
                 self._json(200, {'path': '/web/enter?t=' + server.sessions.ticket()})
+            return
+        if urlsplit(self.path).path.startswith('/v1/home'):
+            self._home()
             return
         if self.path in ('/v1/inbox', '/v1/review') or self.path.startswith('/v1/inbox/'):
             self._inbox()

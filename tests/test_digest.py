@@ -71,7 +71,7 @@ def test_today_week_pushes_feedback_and_page(config, registry, pdfs):
     assert any(f"evidence={sup}" in lk["url"] for lk in kinds["conflict"]["links"])
     assert data["excerpts"][0]["title"] == "Do fibroblast niches drive invasion?"
 
-    page = c.get("/digest").text
+    page = c.get("/digest?scope=week").text
     assert "值得追问" in page and "Are the niches present before invasion?" in page and 'data-key="conflict:' in page
 
     # irrelevant: gone, and other pushes about the same place lose weight

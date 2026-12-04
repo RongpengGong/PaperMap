@@ -44,58 +44,93 @@ def mount_digest(app, config, registry, pipeline, render, json_body, md_html, tr
                            if config.model_ready() else {"calls": 0, "cost": 0.0})
         return out
 
-    @app.get("/digest", response_class=HTMLResponse)
-    def digest_page(request: Request, kind: str = "week", period: str = ""):
-        if kind not in digest.KINDS:
-            kind = "week"
-        period = period or digest.current_period(kind)
+    def _scope(value) -> str:
+        from .. import recap
+
+        return value if value in recap.SCOPES else "today"
+
+    def _project(value) -> int | None:
+        from .. import projects
+
         try:
-            digest.period_range(kind, period)
-        except ValueError:
-            raise HTTPException(404)
-        tabs = [("week", digest.current_period("week"), tr("本周至今")),
-                ("week", digest.previous_period("week"), tr("上周")),
-                ("month", digest.current_period("month"), tr("本月至今")),
-                ("month", digest.previous_period("month"), tr("上月"))]
-        return render(request, "digest.html", v=view(kind, period), tabs=tabs, history=digest.history(registry),
+            pid = int(value)
+        except (TypeError, ValueError):
+            return None
+        return pid if projects.get(registry, pid) is not None else None
+
+    @app.get("/digest", response_class=HTMLResponse)
+    def digest_page(request: Request, scope: str = "", kind: str = "", period: str = "", project: str = ""):
+        from .. import recap, takeaways
+
+        if not scope:  # an old report link (kind/period) opens under its own tab
+            scope = kind if kind in digest.KINDS else "today"
+        scope = _scope(scope)
+        pid = _project(project)
+        report = None
+        if scope in digest.KINDS:
+            kind = scope
+            period = period or digest.current_period(kind)
+            try:
+                digest.period_range(kind, period)
+            except ValueError:
+                raise HTTPException(404)
+            report = view(kind, period)
+        recs = takeaways.records(config, registry, scope=scope, project=pid)
+        est = takeaways.estimate(config, recs, scope) if config.model_ready() else {"calls": 0, "cost": 0.0}
+        index = recap.project_index(registry)
+        name = recap.project_name(index, pid) if pid else ""
+        saved = takeaways.latest(config, scope, name)
+        tabs = [("today", tr("今天")), ("week", tr("本周")), ("month", tr("本月")), ("all", tr("全部"))]
+        reports = [("week", digest.previous_period("week"), tr("上周")),
+                   ("month", digest.previous_period("month"), tr("上月"))]
+        past = bool(report and report["period"] != digest.current_period(report["kind"]))
+        return render(request, "digest.html", scope=scope, project=pid, past=past, project_label=name, tabs=tabs,
+                      pending=recap.pending(registry), done=recap.done(config, registry, scope, pid),
+                      sum_records=len(recs), sum_estimate=est, saved=saved,
+                      saved_html=md_html(saved["text"]) if saved else "",
+                      v=report, reports=reports, history=digest.history(registry),
                       st=digest.settings(config), model_ready=config.model_ready(),
                       push_kinds=digest.PUSH_KINDS, actions=digest.ACTIONS,
-                      period_label=digest.period_label(kind, period))
+                      period_label=digest.period_label(report["kind"], report["period"]) if report else "")
 
-    # ------------------------------------------------------------ today's takeaways
+    # ------------------------------------------------------------ takeaways (today / week / month / all)
     @app.get("/api/digest/takeaways")
-    def api_takeaways_info():
+    def api_takeaways_info(scope: str = "today", project: str = ""):
         from .. import takeaways
 
-        recs = takeaways.records(config, registry)
+        scope = _scope(scope)
+        recs = takeaways.records(config, registry, scope=scope, project=_project(project))
         kinds: dict[str, int] = {}
         for r in recs:
             kinds[r["kind"]] = kinds.get(r["kind"], 0) + 1
-        est = takeaways.estimate(config, recs) if config.model_ready() else {"calls": 0, "cost": 0.0}
+        est = takeaways.estimate(config, recs, scope) if config.model_ready() else {"calls": 0, "cost": 0.0}
         return {"ok": True, "records": len(recs), "kinds": kinds, "estimate": est, "model_ready": config.model_ready()}
 
     @app.post("/api/digest/takeaways")
     async def api_takeaways(request: Request):
-        """One model call over today's own records; nothing is saved until the researcher clicks save."""
+        """One model call over the period's own records; nothing is saved until the researcher clicks save."""
         from .. import takeaways
 
-        await json_body(request)
+        body = await json_body(request)
         if not config.model_ready():
             return {"ok": False, "message": tr("还没有可用的模型：请先在设置里配置。")}
+        scope, pid = _scope(body.get("scope") or "today"), _project(body.get("project"))
         try:
-            recs = await run_in_threadpool(takeaways.records, config, registry)
-            res = await run_in_threadpool(takeaways.generate, config, pipeline.llm, recs)
+            recs = await run_in_threadpool(lambda: takeaways.records(config, registry, scope=scope, project=pid))
+            res = await run_in_threadpool(takeaways.generate, config, pipeline.llm, recs, scope)
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "message": tr(str(exc))}
         return {"ok": True, **res, "html": md_html(res["text"])}
 
     @app.post("/api/digest/takeaways/save")
     async def api_takeaways_save(request: Request):
-        from .. import takeaways
+        from .. import recap, takeaways
 
         body = await json_body(request)
+        scope, pid = _scope(body.get("scope") or "today"), _project(body.get("project"))
+        name = recap.project_name(recap.project_index(registry), pid) if pid else ""
         try:
-            jot = await run_in_threadpool(takeaways.save, config, str(body.get("text") or ""))
+            jot = await run_in_threadpool(lambda: takeaways.save(config, str(body.get("text") or ""), None, scope, name))
         except ValueError as exc:
             return {"ok": False, "message": tr(str(exc))}
         return {"ok": True, "jot": jot["id"], "url": f"/notes#jot-{jot['id']}"}

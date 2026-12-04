@@ -787,3 +787,11 @@ mobile_lan.py 负责网络身份及勾选范围，mobile_sync.py 负责将页码
 - 外观新增「白色」（`themes.WHITE`：纯白底、中性灰线，配色只影响强调色；标题栏用浅色）。`style.css` / `themes.css` 的深色媒体查询同时排除 light 和 white。
 - 设置 → 外观 →「背景图片」：上传 JPG / PNG / WebP / GIF（≤25 MB）存为 `<data>/appearance/background.<ext>`，`GET /theme/background` 提供；`appearance.bg_veil`（30–95%）是侧栏和页面盖在图片上的不透明度。上传 / 移除走 `POST /api/appearance/background`（手机远程拒绝）。
 - 点击区域：带折叠箭头的父项（「全部论文」、分组）点名字也会展开 / 收起，已在该页时不跳转；箭头和星标的点击区域放大到约 20px。以后新增可折叠行沿用 `.caret.has` + `data-toggle`，不要只让箭头可点。测试：`tests/test_appearance.py`。
+
+## 回顾改版与手机首页接口（2026-12-04，用户确认）
+
+- **回顾页**（`/digest`）顶部四个标签：今天 / 本周 / 本月 / 全部（`?scope=`），有研究项目时下面一排项目筛选（`&project=`）。每个标签三块：**等你处理**（`recap.pending`：值得一读的新文献、更新卡、缺口提醒、新版本核对、两周以上的试读、其他待审核、缺 PDF；只列 PaperMap 确实知道在等的事，不猜用户打算）、**做了什么**（`recap.done`：摘录、阅读、笔记、随笔、批注、收藏、更新卡、补缺口、改判断、新入库，按项目分组，一条可在几个项目里；最多列 60 条）、**总结**（「整理今天 / 本周 / 本月 / 所有的笔记」）。本周、本月标签下方仍是原来的周报 / 月报（全库），以前的报告在下拉框里。旧链接 `?kind=&period=` 照常打开。
+- **记录属于哪个项目**（`recap.project_index` / `projects_for`）：论文在项目里、摘录挂在项目的研究问题下，或随笔 / 笔记 / 收藏备注里 `[[` 链接了项目、项目的问题或论文。
+- **整理**（`takeaways.records(scope=, project=)`、`generate(..., scope)`）：每个范围一次调用，费用记为 `today_takeaways` / `week_takeaways` / `month_takeaways` / `all_takeaways`；记录超过上限（80 / 100 / 120 / 150）时保留最新的。「全部」且没选项目时，记录带 `[project: …]`，提示要求按项目分节。存成随笔时标题为「今天的所得 · 日期」「本周的所得 · 2026-W49」「本月的所得 · 2026-12」「笔记总整理 · 日期」，选了项目再加「 · 项目名」；`takeaways.latest(scope, 项目名)` 找最近一份。整理出的随笔不计入之后的整理和「做了什么」。
+- **手机首页接口**（`mobile_home.py`）：`GET /v1/home?scope=&project=` 返回 pending（只有开了「查看新文献和待审核」才给）、done、projects、最近的总结、`summarize.available`；`POST /v1/home/summary` 用电脑的模型生成草稿，`POST /v1/home/summary/save` 存成随笔。用电脑模型的前提是这次共享开了「使用电脑服务生成」或「允许处理待审核」，否则 403。
+- 测试：`tests/test_recap.py`、`tests/test_mobile_lan.py::test_phone_first_screen_waiting_done_and_summary`。

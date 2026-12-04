@@ -1524,3 +1524,12 @@ body.remote-touch .md, body.remote-touch .card-view { font-size:15px; }
 .bg-thumb { width:160px; height:100px; flex:none; border:1px solid var(--line); border-radius:10px; background:var(--toolbar) center / cover no-repeat; display:flex; align-items:center; justify-content:center; }
 .bg-actions { display:flex; flex-direction:column; gap:8px; min-width:0; }
 .bg-veil { display:flex; align-items:center; gap:8px; } .bg-veil input { width:160px; }
+
+.dg-projects { display:flex; flex-wrap:wrap; gap:6px; margin:-4px 0 14px; }
+.dg-chip { display:inline-flex; align-items:center; gap:4px; padding:4px 10px; border:1px solid var(--line); border-radius:999px; font-size:12px; color:var(--fg); background:var(--card); }
+a.dg-chip:hover { text-decoration:none; border-color:var(--line-strong); }
+.dg-chip.on { background:var(--accent-soft); border-color:var(--accent); color:var(--accent); }
+.dg-counts { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 10px; }
+.dg-group h4 { margin:12px 0 4px; font-size:13px; }
+.dg-kind-tag { display:inline-block; min-width:38px; margin-right:4px; font-size:11px; color:var(--muted); }
+.dg-saved { margin-bottom:10px; }
