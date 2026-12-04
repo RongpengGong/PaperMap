@@ -63,3 +63,27 @@ def save(config, registry, body: dict) -> dict:
     except ValueError as exc:
         return {"ok": False, "message": str(exc)}
     return {"ok": True, "id": jot["id"]}
+
+
+ASK_PURPOSES = ("chat", "chat_summary")
+
+
+def ask(registry, llm, body: dict) -> dict:
+    """The phone's question about a paper, answered with this computer's model. The phone builds the prompt
+    from its own copy of the paper (page text, card, notes) and keeps the conversation; the computer only
+    answers and records the cost."""
+    from . import llm as llm_mod
+
+    instruction, text = body.get("instruction"), body.get("input")
+    purpose = body.get("purpose") if body.get("purpose") in ASK_PURPOSES else "chat"
+    if not isinstance(instruction, str) or not isinstance(text, str) or not text.strip():
+        raise ValueError("invalid question")
+    if len(instruction) > 8000 or len(text) > 250_000:
+        raise ValueError("too long")
+    pid = body.get("paperId")
+    paper = pid if type(pid) is int and pid > 0 and registry.get_paper(pid) is not None else None
+    try:
+        res = llm.chat_text(instruction, text, purpose=purpose, paper_id=paper, max_tokens=4096)
+    except llm_mod.BudgetExceeded as exc:
+        return {"ok": False, "message": str(exc)}
+    return {"ok": True, "text": res.raw, "model": res.model}

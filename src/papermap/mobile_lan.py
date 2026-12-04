@@ -584,6 +584,17 @@ class _Handler(BaseHTTPRequestHandler):
             else:
                 self._json(200, {'path': '/web/enter?t=' + server.sessions.ticket()})
             return
+        if self.path == '/v1/ask' and self.command == 'POST':
+            from . import mobile_home
+
+            llm = self._home_llm()
+            if llm is None:
+                self._error(403, 'processing_disabled')
+                return
+            body = self._body(limit=1_100_000)  # the page text of a long paper in UTF-8
+            if body is not None:
+                self._json(200, mobile_home.ask(server.registry, llm, body))
+            return
         if urlsplit(self.path).path.startswith('/v1/home'):
             self._home()
             return

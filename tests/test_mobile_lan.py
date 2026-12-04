@@ -584,10 +584,13 @@ def test_phone_first_screen_waiting_done_and_summary(config, registry, pdfs, mon
     notecards.add_jot(config.knowledge_dir, f'Plan for [[projects/{proj}|Niches]]: stain CAF markers')
     registry.create_paper(title='No PDF yet', status='awaiting_pdf')
 
+    asked = []
+
     class LLM:
-        def chat_text(self, system, user, purpose='', max_tokens=0):
-            return LLMResult(data=None, raw='- stain CAFs next [R1]', model='m', prompt_tokens=1,
-                             completion_tokens=1, cost_usd=0.0)
+        def chat_text(self, system, user, purpose='', max_tokens=0, paper_id=None):
+            asked.append((system, user, purpose, paper_id))
+            raw = 'APOL4 marks CAF-1 [p.3]' if purpose.startswith('chat') else '- stain CAFs next [R1]'
+            return LLMResult(data=None, raw=raw, model='m', prompt_tokens=1, completion_tokens=1, cost_usd=0.0)
 
     pipe.llm = LLM()
     monkeypatch.setattr(config, 'model_ready', lambda: True)
@@ -600,6 +603,7 @@ def test_phone_first_screen_waiting_done_and_summary(config, registry, pdfs, mon
             group = home['done']['groups'][0]
             assert group['name'] == 'Niches' and group['items'][0]['kind'] == 'jot'
             assert web.post('/v1/home/summary', json={'scope': 'week'}).status_code == 403
+            assert web.post('/v1/ask', json={'instruction': 'x', 'input': 'y'}).status_code == 403
         lan.stop()
         pair = lan.start('127.0.0.1', inbox=True, review=True)
         with client(pair) as web:
@@ -615,6 +619,15 @@ def test_phone_first_screen_waiting_done_and_summary(config, registry, pdfs, mon
             assert again['summary']['text'].startswith('- stain CAFs next') and again['summary']['period']
             assert takeaways.latest(config, 'week', 'Niches')
             assert web.get('/v1/home?scope=all').json()['summary'] is None
+            # Paper questions from the phone's reader, answered by the computer's model (cost on the computer).
+            pid = registry.create_paper(title='APOL4', status='done')
+            ans = web.post('/v1/ask', json={'instruction': 'Answer from the paper.', 'input': '[p.3] text\nQ: what?',
+                                            'purpose': 'chat', 'paperId': pid}).json()
+            assert ans == {'ok': True, 'text': 'APOL4 marks CAF-1 [p.3]', 'model': 'm'}
+            assert asked[-1] == ('Answer from the paper.', '[p.3] text\nQ: what?', 'chat', pid)
+            web.post('/v1/ask', json={'instruction': 'Sum up.', 'input': 'talk', 'purpose': 'evil', 'paperId': 999})
+            assert asked[-1][2:] == ('chat', None)
+            assert web.post('/v1/ask', json={'instruction': 'x', 'input': ' '}).status_code == 400
     finally:
         lan.close()
 
