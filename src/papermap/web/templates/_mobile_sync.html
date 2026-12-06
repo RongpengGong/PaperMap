@@ -16,8 +16,8 @@
         <span class="muted small">{{ _("沿用现在的配对，手机不用重新扫码。") }}</span>
       </form>
       {% if code %}
-      <p>{{ _("让手机或平板与电脑连上同一 Wi-Fi，在鸿蒙版文献库点「扫描电脑二维码」。") }}</p>
-      <img src="{{ qr }}" alt="{{ _('手机配对二维码') }}" style="display:block;width:min(100%,390px);background:white">
+      <p>{{ _("让手机或平板与电脑连接同一 Wi-Fi，然后在移动端 PaperMap 点「扫描电脑二维码」。") }}</p>
+      <img class="pairing-qr" src="{{ qr }}" alt="{{ _('手机配对二维码') }}">
       <details><summary>{{ _("复制配对信息") }}</summary><textarea readonly rows="4" style="width:100%" onclick="this.select()" spellcheck="false">{{ code }}</textarea></details>
       {% else %}
       <form action="/settings/mobile/show" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ _("显示配对码") }}</button></form>
@@ -43,7 +43,7 @@
       <label class="inline"><input type="checkbox" name="inbox" value="true" {% if inbox %}checked{% endif %}>
         {{ _("让手机查看「新文献」和「待审核」列表") }}</label>
       <label class="inline" style="margin-left:1.6rem"><input type="checkbox" name="review" value="true" {% if review %}checked{% endif %}>
-        {{ _("同时允许手机处理待审核（分类、新学科、缺口提醒、新版本核对）和把新文献收进来") }}</label>
+        {{ _("允许手机处理待审核、收录新文献；共享电脑页面时也可整理学科和手册、重新框选图片") }}</label>
       <p class="muted" style="margin-left:1.6rem">{{ _("在手机上建立新学科会生成学习手册，收进来的论文会生成卡片，都会使用电脑的模型并产生费用。DOI 核对和更新卡仍需在电脑上处理。") }}</p>
       <label class="inline"><input type="checkbox" name="processing" value="true" {% if processing %}checked{% endif %}>
         {{ _("允许本次配对的设备导入 PDF，并使用电脑服务生成译文和论文卡片") }}</label>

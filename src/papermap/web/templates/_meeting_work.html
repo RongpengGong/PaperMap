@@ -1,0 +1,23 @@
+<section class="card" id="meeting-work">
+{% if work.path %}<nav>{% for p in work.path %}<a href="/meetings/{{ p.id }}">{{ p.title }}</a> › {% endfor %}第 {{ work.depth }} 层</nav>{% endif %}
+{% if not room.owner %}
+{% if room.closed %}<button data-work="resume">{{ _("继续讨论") }}</button>{% endif %}
+<details><summary>{{ _("任务与子会议") }}</summary>
+<div id="meeting-branches">{% for c in work.branches %}<p style="padding-left:{{ (c.depth-1)*12 }}px"><a href="/meetings/{{ c.id }}">{{ c.title }}</a> · 上级 #{{ c.parent_id }} · {{ '已结束' if c.closed else '进行中' }}</p>{% endfor %}</div>
+{% if not room.closed %}
+<label>{{ _("问题或任务") }}<textarea id="work-question" rows="2" maxlength="6000"></textarea></label>
+<fieldset><legend>{{ _("子会议成员") }}</legend>{% for m in room.members %}<label><input data-child-member type="checkbox" value="{{ m.key }}"> {{ m.name }}</label>{% endfor %}</fieldset>
+{% if work.depth < 5 %}<button data-work="child">{{ _("发起子会议") }}</button>{% endif %}
+<label>{{ _("单独交办给") }} <select id="task-member">{% for m in room.members %}<option value="{{ m.key }}">{{ m.name }}</option>{% endfor %}</select></label>
+<button data-work="task">{{ _("1 对 1 交办") }}</button>
+<label>{{ _("添加参会成员") }} <select id="join-member">{% for c in candidates %}<option value="{{ c.key }}">{{ c.name }}</option>{% endfor %}</select></label><button data-work="member">{{ _("加入名单") }}</button>
+{% endif %}
+{% for task in work.tasks %}<details><summary>任务 #{{ task.id }} · {{ task.messages[0].text[:100] if task.messages else task.member }}</summary>
+{% for msg in task.messages %}<p style="white-space:pre-wrap"><b>{{ msg.who }}</b> · {{ msg.text }}</p>{% if msg.who!='交办' and not task.official %}<button data-work="submit" data-task="{{ task.id }}" data-index="{{ loop.index0 }}">{{ _("提交这条回复") }}</button>{% endif %}{% endfor %}
+{% if not room.closed %}<textarea data-followup="{{ task.id }}" aria-label="{{ _('追问') }}"></textarea><button data-work="task" data-task="{{ task.id }}">{{ _("追问") }}</button>{% endif %}</details>{% endfor %}
+{% if room.parent_id %}<button data-work="report">{{ _("向上一级汇报总结") }}</button>{% endif %}
+<button data-work="pause">{{ _("暂停本分支调度") }}</button>
+{% include "_meeting_policy.html" %}
+</details>{% endif %}
+<button class="ghost-btn" data-work="delete">{{ _('删除会议') if room.closed else _('停止并删除') }}</button>
+</section>

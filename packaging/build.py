@@ -1,8 +1,11 @@
 """Build a standalone PaperMap app with PyInstaller.
 
-    python packaging/build.py          # -> dist/PaperMap/ (folder app)
+    python packaging/build.py
 
-macOS: dist/PaperMap.app is also produced. Windows: dist/PaperMap/PaperMap.exe.
+macOS: dist/macos.noindex/PaperMap.app. Keep test builds and staging copies in
+this unindexed directory. Move the final bundle to /Applications/PaperMap.app
+when installing locally and use the same path for each update.
+Windows: dist/PaperMap/PaperMap.exe.
 Build on each target OS (PyInstaller does not cross-compile).
 """
 
@@ -15,6 +18,9 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def main() -> int:
     subprocess.check_call([sys.executable, str(ROOT / "packaging" / "make_icon.py")])
+    dist = ROOT / "dist"
+    if sys.platform == "darwin":
+        dist = dist / "macos.noindex"
     args = [
         sys.executable, "-m", "PyInstaller", str(ROOT / "packaging" / "launcher.py"),
         "--name", "PaperMap", "--noconfirm", "--clean", "--onedir",
@@ -27,7 +33,7 @@ def main() -> int:
         "--hidden-import", "pystray", "--collect-submodules", "pystray",
         "--collect-submodules", "webview", "--collect-data", "webview",
         "--osx-bundle-identifier", "com.papermap.app",
-        "--distpath", str(ROOT / "dist"), "--workpath", str(ROOT / "build"),
+        "--distpath", str(dist), "--workpath", str(ROOT / "build"),
         "--specpath", str(ROOT / "build"),
     ]
     # No console window: the tray icon is the UI (quit, open, autostart).
@@ -38,7 +44,7 @@ def main() -> int:
         args += ["--icon", str(ROOT / "build" / "PaperMap.ico")]
     rc = subprocess.call(args, cwd=ROOT)
     if rc == 0 and sys.platform == "darwin":
-        _patch_info_plist(ROOT / "dist" / "PaperMap.app")
+        _patch_info_plist(dist / "PaperMap.app")
     return rc
 
 
@@ -69,7 +75,7 @@ def _patch_info_plist(app: Path) -> None:
     with open(info, "wb") as fh:
         plistlib.dump(data, fh)
     # the bundle was signed before the plist changed: re-sign ad hoc so macOS accepts it
-    subprocess.call(["codesign", "--force", "--deep", "--sign", "-", str(app)])
+    subprocess.check_call(["codesign", "--force", "--deep", "--sign", "-", str(app)])
 
 
 if __name__ == "__main__":

@@ -124,8 +124,10 @@ def start(pipeline) -> bool:
         finally:
             _lock.release()
 
-    threading.Thread(target=run, daemon=True).start()
-    return True
+    if pipeline.registry.start_worker(run, "candidate-translation"):
+        return True
+    _lock.release()
+    return False
 
 
 def results(registry: Registry, ids: list[int]) -> dict:

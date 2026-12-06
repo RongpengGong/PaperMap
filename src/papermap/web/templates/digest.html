@@ -48,7 +48,7 @@
     {% else %}<p class="muted small">{{ _("这段时间还没有记录。") }}</p>{% endif %}
   </section>
 
-  {% set go_label = {"today": _("整理今天的笔记"), "week": _("整理本周的笔记"), "month": _("整理本月的笔记"), "all": _("整理所有的笔记")}[scope] %}
+  {% set go_label = {"yesterday": _("整理昨天的笔记"), "today": _("整理今天的笔记"), "week": _("整理本周的笔记"), "month": _("整理本月的笔记"), "all": _("整理所有的笔记")}[scope] %}
   <section class="dg-sec dg-today" id="dg_today" aria-labelledby="dg_sum_go_h">
     <h3 id="dg_sum_go_h">{{ _("总结") }}{% if project_label %} <span class="muted small">· {{ project_label }}</span>{% endif %}</h3>
     {% if saved %}<div class="dg-saved"><p class="muted small">{{ _("上次整理") }} {{ saved.period }} · <a href="{{ saved.url }}">{{ _("打开这条随笔") }}</a></p><div class="md dg-summary">{{ saved_html|safe }}</div></div>{% endif %}
@@ -268,7 +268,7 @@
     }
     const mk = e.target.closest("#dg_outline_make");
     if (mk) {
-      if (mk.dataset.overwrite && !confirm(t("重新生成会覆盖你对大纲的修改，继续吗？"))) return;
+      if (mk.dataset.overwrite && !await window.pmConfirm(t("重新生成会覆盖你对大纲的修改，继续吗？"))) return;
       mk.disabled = true;
       let rid = root.dataset.report;
       if (!rid) { const r = await generate(false, null); if (!r) { mk.disabled = false; return; } rid = r.id; }

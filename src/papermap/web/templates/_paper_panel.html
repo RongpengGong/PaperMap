@@ -49,6 +49,14 @@
     <div class="chips-row">
       {% for l in plabels %}<a class="label {{ l.status }} {{ l.axis }}" href="/field/{{ l.slug }}" title="{{ l.reason or '' }}">{{ fname(l) }}<small>{{ "%.0f"|format(100 * l.confidence) }}%{% if l.status == 'suggested' %} {{ _("· 待审核") }}{% endif %}{% if l.is_primary and l.axis == 'method' %} {{ _("· 主要") }}{% endif %}</small></a>{% endfor %}
       {% for t in ptags[:12] %}<a class="tag-chip" href="/?q={{ t|urlencode }}" title="{{ _("Zotero 标签") }}">#{{ t }}</a>{% endfor %}
+      <span class="groups paper-view">
+        <label>{{ _("视角") }} <select data-paper-view data-selected="{{ paper_view.selected }}">
+          <option value="0">{{ _("无视角") }}</option>
+          {% for topic in paper_view.topics %}<option value="{{ topic.id }}" {{ 'selected' if topic.id == paper_view.selected }}>{{ topic.name }}</option>{% endfor %}
+        </select></label>
+        <span class="paper-view-score" role="status" data-view-score>{{ (_("AI 评分") ~ " " ~ "%.1f"|format(paper_view.rating.score) ~ " / 10") if paper_view.rating else (_("待评分") if paper_view.selected else "") }}</span>
+        <small data-view-reason>{{ paper_view.rating.reason if paper_view.rating else "" }}</small>
+      </span>
       <span class="groups">
         <span class="muted small">{{ _("分组") }}</span>
         {% for g in pcollections %}<span class="group-chip">{{ g.path }}<button type="button" data-remove-group="{{ g.id }}" title="{{ _("从这个分组移出") }}">×</button></span>{% endfor %}
@@ -71,11 +79,13 @@
     </div>
     <div class="purpose-row" data-purposes>
       <span class="muted small" title="{{ _("这篇论文对你有什么用；只用于整理和导出，不影响证据判断") }}">{{ _("用途") }}</span>
-      {% for u in all_purposes %}<button type="button" class="purpose-chip {{ 'on' if u.tag in ppurposes }}" data-purpose="{{ u.tag }}">{{ u.label }}</button>{% endfor %}
+      {% if not request.state.remote %}<div class="purpose-options">{% endif %}
+      {% for u in all_purposes %}<button type="button" class="purpose-chip {{ 'on' if u.tag in ppurposes }}" data-purpose="{{ u.tag }}" aria-pressed="{{ 'true' if u.tag in ppurposes else 'false' }}">{{ u.label }}</button>{% endfor %}
       <button type="button" class="purpose-chip add" data-purpose-add title="{{ _("自定义用途") }}">＋</button>
+      {% if not request.state.remote %}</div>{% endif %}
     </div>
     <div class="action-row">
-      {% if p.status == 'done' %}<span class="seg" data-read>{% for k, v in [('unread',_('未读')),('reading',_('在读')),('read',_('已读'))] %}<button type="button" data-rs-val="{{ k }}" class="{{ 'on' if p.read_status == k }}">{{ v }}</button>{% endfor %}</span>{% endif %}
+      {% if p.status == 'done' %}<span class="seg" data-read>{% for k, v in [('unread',_('未读')),('reading',_('在读')),('read',_('已读'))] %}<button type="button" data-rs-val="{{ k }}" aria-pressed="{{ 'true' if p.read_status == k else 'false' }}" class="{{ 'on' if p.read_status == k }}">{{ v }}</button>{% endfor %}</span>{% endif %}
       {% if p.status == 'done' and has_pdf %}
       <select class="ghost-select" data-translate title="{{ _("全文翻译（段落对照）") }}">
         <option value="">{{ _('重新翻译') if translation else _('翻译全文') }}…</option>
@@ -180,7 +190,12 @@
     {% if supplements %}<ul class="files">{% for item in supplements %}<li><a href="/reader/{{ p.id }}?pv={{ -item.id }}">{{ item.name|keep }}</a></li>{% endfor %}</ul>{% endif %}
     <form data-supplement-upload action="/paper/{{ p.id }}/supplements" method="post" enctype="multipart/form-data">
       <input type="hidden" name="csrf" value="{{ csrf }}">
+      {% if not request.state.remote %}
+      {% from "_file_picker.html" import file_picker %}
+      {{ file_picker("supp-file-" ~ p.id, _("选择 PDF 文件…"), ".pdf,application/pdf", "file", true, _("选择补充 PDF")) }}
+      {% else %}
       <input type="file" name="file" required accept=".pdf,application/pdf" aria-label="{{ _('选择补充 PDF') }}">
+      {% endif %}
       <button class="secondary" type="submit">{{ _("添加并阅读") }}</button>
       <span role="status" class="muted small" data-upload-status></span>
     </form>

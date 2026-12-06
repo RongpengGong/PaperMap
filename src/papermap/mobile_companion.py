@@ -41,7 +41,7 @@ def _stamp(path):
     return None
 
 
-def version(config, row, revision):
+def version(config, row, revision, figures=()):
     card, translation = _paths(config, row)
     stamp = _stamp(translation)
     cache_time = None
@@ -54,7 +54,7 @@ def version(config, row, revision):
             pass
     notes = card.with_name(f"{card.stem}.notes.md") if card is not None else None
     # v2: the companion also carries note cards
-    identity = ["reading-materials-v2", revision, _stamp(card), stamp, cache_time, _stamp(notes)]
+    identity = ["reading-materials-v3", figures, revision, _stamp(card), stamp, cache_time, _stamp(notes)]
     return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
 
 
@@ -135,10 +135,10 @@ def _note_cards(text: str) -> list[dict]:
             for c in drafts + done]
 
 
-def read(config, row, revision, pdf, page_count):
+def read(config, row, revision, pdf, page_count, figures=()):
     card, translation = _paths(config, row)
     # If a desktop edit lands during the read, the next catalog advertises the newer version.
-    original_version = version(config, row, revision)
+    original_version = version(config, row, revision, figures)
     try:
         text = _read(card, _CARD_BYTES * 2)
         first, _, rest = text.partition("\n")
@@ -158,5 +158,5 @@ def read(config, row, revision, pdf, page_count):
         notes = ""
     return {"id": row["id"], "revision": revision, "version": original_version, "card": body,
             "notes": notecards.plain(notes) if notes else "",  # older phones show this text
-            "noteCards": _note_cards(notes),
+            "noteCards": _note_cards(notes), **({"figures": list(figures)} if figures else {}),
             "translation": _translation(translation, config, row["id"], revision, pdf, page_count)}

@@ -10,6 +10,8 @@
   {% if n_papers >= 2 %}<form method="post" action="/field/{{ f.slug }}/consolidate"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary" title="{{ _("让模型对比本学科的论文，重写概述、进展小结和争议（每条都带出处）") }}">{{ _("立即整合") }}</button></form>{% endif %}
   {% if n_papers %}<form method="post" action="/handbook/{{ f.slug }}/generate"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary" {{ 'disabled' if hb_started }}>{{ _('重新生成学习手册') if has_handbook else _('生成学习手册') }}</button></form>{% endif %}
 </div>
+{% for book,title in books if book != f.slug %}<p><a href="/handbook/{{ book }}">📘 {{ title }}</a></p>{% endfor %}
+{% for key,note in merged_notes if note %}<details class="card"><summary>{{ key }} · 个人笔记</summary><p style="white-space:pre-wrap">{{ note }}</p></details>{% endfor %}
 <section class="card field-questions" data-field="{{ f.slug }}">
   <div class="row"><h3 class="grow">{{ _("研究问题") }}</h3>
     {% if n_papers >= 2 %}<button type="button" class="secondary" data-suggest-questions {{ 'disabled' if suggest_busy }} title="{{ _("让模型根据本学科记录的争议和各论文的研究问题，提议最多 3 个跨论文的问题；需要你确认才会生效") }}">{{ _('正在提议…') if suggest_busy else _('提议研究问题') }}</button>{% endif %}

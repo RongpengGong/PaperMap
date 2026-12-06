@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% block title %}{{ _("会议室") }} · PaperMap{% endblock %}
+{% block content %}
+<section class="meetings" id="meeting" {% if room %}data-closed="{{ 1 if room.closed else 0 }}" data-id="{{ room.id }}" data-after="{{ turns[-1].id if turns else 0 }}"{% endif %}>
+{% if not room %}
+<header class="meeting-heading"><h2>{{ _("会议室") }}</h2>
+{% if not request.state.remote and not space %}<a class="button meeting-primary" href="/meetings?space=general{% if paper %}&amp;paper={{ paper }}{% endif %}#create-meeting">{{ _("AI 按议题选人") }}</a>{% endif %}</header>
+<details class="card" {% if accounts %}open{% endif %}><summary>{{ _("电脑订阅与授权") }}</summary>
+<p>Antigravity · Google 账号 · 通过此电脑使用</p>
+<button type="button" data-account="login">在电脑上登录 Google</button>
+<button type="button" data-account="status">查看连接状态</button><span id="account-state" role="status"></span>
+{% if not request.state.remote %}<p><a href="/settings">电脑模型设置与 ChatGPT 授权</a></p>{% endif %}</details>
+{% if not space %}
+<div class="meeting-spaces">{% for key, details in spaces.items() %}
+<a class="card meeting-space" href="/meetings?space={{ key }}{% if paper %}&amp;paper={{ paper }}{% endif %}">{% if not request.state.remote %}<span class="space-icon" aria-hidden="true">{{ icon({'general':'qa','group':'squads','design':'projects','writing':'write','weekly':'digest','seminar':'papers'}[key]) }}</span>{% endif %}<strong>{{ _(details[0]) }}</strong><p>{{ _(details[1]) }}</p><small>{{ _("{n} 场会议", n=counts.get(key,0)) }}</small></a>
+{% endfor %}</div>
+{% else %}
+<a href="/meetings{% if paper %}?paper={{ paper }}{% endif %}">‹ {{ _("全部会议室") }}</a><h2>{{ _(spaces[space][0]) }}</h2>
+{% macro history() %}
+<h3>{{ _("会议记录") }}</h3><div class="card">
+{% for r in meeting_rows %}<p><a href="/meetings/{{ r.id }}">{{ r.title }}</a> · <time datetime="{{ r.created }}">{{ r.created }}</time> · {{ _("已结束") if r.closed else _("进行中") }}</p>
+{% if not request.state.remote %}<button type="button" class="ghost-btn" data-work="delete" data-room="{{ r.id }}">{{ _("删除会议") }}</button>{% endif %}
+{% else %}<p>{{ _("还没有会议记录") }}</p>{% endfor %}</div>
+{% if trash %}<details class="card"><summary>最近删除</summary>{% for r in trash %}<p>{{ r.title }} <button data-room="{{ r.id }}" data-work="restore">恢复</button></p>{% endfor %}</details>{% endif %}
+{% endmacro %}
+{% if request.state.remote %}{{ history() }}{% endif %}
+<form id="create-meeting" class="card"{% if not request.state.remote %} data-desktop-planner{% endif %}>
+<h3>{{ _("发起会议") }}</h3>
+<input type="hidden" name="space" value="{{ space }}">
+<label>{{ _("议题") }}<input name="title" required maxlength="500" placeholder="{{ _('这次想讨论什么？') }}"></label>
+{% if request.state.remote %}
+<label>{{ _("论文资料") }}<select name="paper"><option value="">{{ _("仅讨论议题") }}</option>
+{% for p in papers %}<option value="{{ p.id }}" {% if paper==p.id %}selected{% endif %}>{{ p.title }}</option>{% endfor %}</select></label>
+{% else %}{% include "_meeting_materials.html" %}{% endif %}
+{% if not request.state.remote %}
+<fieldset class="meeting-modes"><legend>{{ _("参会方式") }}</legend><div class="mode-switch">
+<label><input type="radio" name="mode" value="auto" checked><span>{{ _("AI 按议题选人") }}</span></label>
+<label><input type="radio" name="mode" value="manual"><span>{{ _("手动点名") }}</span></label>
+</div></fieldset>
+<div class="meeting-chair-controls">
+<label id="chair-field">{{ _("主持模型") }}<select name="chair" disabled></select></label>
+<label id="chair-effort-field" hidden>{{ _("推理强度") }}<select name="chair_effort"></select></label>
+</div>
+<p id="roster-status" class="muted small" role="status">{{ _("正在加载可用模型…") }}</p>
+<button type="button" id="roster-retry" class="secondary" hidden>{{ _("重新加载模型") }}</button>
+<p id="plan-hint" class="muted">{{ _("主持会按议题决定人数并分配任务，需要时可设临时角色。确认名单后开始讨论。") }}</p>
+<label>{{ _("与队长商量") }}<textarea id="prep-note" rows="2" placeholder="{{ _('希望几位成员参加？需要哪种分工？') }}"></textarea></label>
+<div id="prep-history" style="white-space:pre-wrap"></div>
+<section id="meeting-preview" hidden><h4>{{ _("推荐名单与分工") }}</h4><ol class="assignment-list"></ol>
+<button type="button" id="discuss-plan" class="secondary">{{ _("继续和队长讨论") }}</button>
+<select id="extra-member" aria-label="候选成员">{% for m in members %}<option value="{{ m.key }}" data-duty="{{ m.brief }}">{{ m.name }}</option>{% endfor %}</select>
+<button type="button" id="add-plan-member" class="secondary">{{ _("添加成员") }}</button></section>
+{% include "_meeting_policy.html" %}
+{% else %}
+<label>会议主持<select name="chair"><option value="">手动点名</option>{% for o in options %}<option value="{{ o.key }}">AI 主持 · {{ o.label }}</option>{% endfor %}</select></label>
+{% endif %}
+<fieldset id="manual-members"{% if not request.state.remote %} hidden{% endif %}><legend>{{ _("参会成员") }}</legend>
+{% for m in members %}<div class="meeting-member">
+<label><input type="checkbox" data-key="{{ m.key }}" {% if m.key in spaces[space][2] %}checked{% endif %}> {{ m.name }}</label>
+<select data-preferred="{{ m.model }}" aria-label="{{ m.name }} · {{ _('模型') }}">{% for o in options %}<option value="{{ o.key }}" {% if o.key==m.model %}selected{% endif %}>{{ o.label }} · {{ _("电脑") }} · {{ _("订阅") if o.billing in ('subscription','plan') or o.provider in ('antigravity_acp','minimax_mplan','chatgpt_plan','ollama_cloud') else _("API") }}</option>{% endfor %}</select></div>{% endfor %}
+</fieldset>
+{% if not request.state.remote %}<p><a data-prep-exit href="/squads#members">{{ _("管理成员") }}</a> · <a data-prep-exit href="/settings">{{ _("电脑模型服务") }}</a></p>{% endif %}
+<div class="meeting-actions"><button type="submit" class="meeting-primary" {% if not options %}disabled{% endif %}>{{ _("按议题推荐成员") if not request.state.remote else _("开始会议") }}</button>
+{% if not request.state.remote %}<button type="button" id="plan-again" class="secondary" hidden>{{ _("重新推荐") }}</button><span id="plan-status" role="status"></span>{% endif %}</div>
+{% if request.state.remote and not options %}<p>{{ _("请先在电脑配置一个可用模型。") }}</p>{% endif %}
+</form>
+{% if not request.state.remote %}{{ history() }}{% endif %}
+{% endif %}
+{% else %}
+<a href="/meetings?space={{ room.space }}">‹ {{ _(spaces[room.space][0]) }}</a><h2>{{ room.title }}</h2>
+{% if not request.state.remote %}{% include "_meeting_work.html" %}{% endif %}
+{% if room.material_refs %}<details class="card" id="meeting-sources"><summary>{{ _("会议资料") }} · {{ room.material_refs|length }}</summary>
+<ol>{% for ref in room.material_refs %}<li><a href="{{ ref.url }}" data-source-index="{{ loop.index }}">{{ ref.title }}</a></li>{% endfor %}</ol></details>{% endif %}
+<p>{{ _('手机处理') if room.owner else _('电脑处理') }} · <span id="attendees">{{ room.members|map(attribute='name')|join(' · ') }}</span></p>
+{% if not request.state.remote %}
+<details class="card meeting-duties"{% if not room.closed %} open{% endif %}><summary>{{ _("参会分工") }}</summary>
+<ol class="assignment-list" id="room-assignments">{% for m in room.members %}<li><strong>{{ m.name }}</strong><p>{{ m.task or m.duty }}</p></li>{% endfor %}</ol></details>
+{% endif %}
+<p><time datetime="{{ room.created }}">{{ room.created }}</time> {{ _("开始") }}{% if room.ended %} · <time datetime="{{ room.ended }}">{{ room.ended }}</time> {{ _("结束") }}{% endif %}</p>
+<section class="card meeting-summary"><h3>{{ _("会议总结") }}</h3><p id="summary-text">{{ summary or _("尚未填写会议总结") }}</p>
+<details id="summary-editor"><summary>{{ _("填写或编辑总结") }}</summary>
+<textarea id="manual-summary" maxlength="12000" rows="4">{{ summary }}</textarea>
+<button id="save-summary" type="button">{{ _("保存总结") }}</button></details>
+<details id="summary-history" hidden><summary>{{ _("历史总结") }}</summary><div></div></details></section>
+<h3>{{ _("发言记录") }}</h3>
+<div id="meeting-log" aria-live="polite">{% for t in turns if t.kind!='summary' %}<article class="card"><strong>{{ t.speaker }}</strong> <small>{{ t.model }} · <time datetime="{{ t.created }}">{{ t.created }}</time></small><p>{{ t.text }}</p></article>{% endfor %}</div>
+{% if not room.closed %}
+<div class="card"><label>{{ _("主持人发言") }}<textarea id="host-note" maxlength="4000" rows="2"></textarea></label>
+{% if not room.owner %}<button data-op="chair">启动 AI 主持</button><button data-op="pause">暂停主持</button>{% endif %}
+<button data-op="host">{{ _("发送发言") }}</button>
+<label>{{ _("点名") }}<select id="speaker">{% for m in room.members %}<option value="{{ m.key }}">{{ m.name }}</option>{% endfor %}</select></label>
+<div class="row"><button data-op="speak">{{ _("请这位发言") }}</button><button data-op="round">{{ _("全员一轮") }}</button>
+<button data-op="minutes">{{ _("生成会议总结") }}</button><button data-op="finish" {% if summary or not turns %}hidden{% endif %}>{{ _("生成总结并结束") }}</button><button data-op="close">{{ _("结束会议") }}</button></div></div>
+{% else %}<p>{{ _("会议已结束") }}</p>{% endif %}
+{% endif %}
+<p id="meeting-status" role="status"></p></section>
+{% endblock %}
+{% block scripts %}<script src="/static/meeting-work.js?v={{ static_v }}" defer></script>{% if space and not room and not request.state.remote %}<script src="/static/meeting-materials.js?v={{ static_v }}" defer></script>{% endif %}<script src="/static/meetings.js?v={{ static_v }}" defer></script>{% endblock %}

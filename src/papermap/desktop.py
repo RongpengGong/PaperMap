@@ -220,6 +220,11 @@ def run(cfg, reg, pipe, background: bool, start_page: str = "/") -> int:
     app = create_app(cfg, reg, pipe)
     app.state.show_window = show_window
     app.state.native_glass = sys.platform == "darwin"
+    if app.state.native_glass:
+        from AppKit import NSWorkspace
+
+        app.state.reduce_glass = NSWorkspace.sharedWorkspace().accessibilityDisplayShouldReduceTransparency
+
     server = uvicorn.Server(uvicorn.Config(app, host=cfg.web["host"], port=int(cfg.web["port"]), log_level="warning"))
     threading.Thread(target=server.run, name="web", daemon=True).start()
     _wait_for(base + "/static/style.css")
@@ -237,12 +242,13 @@ def run(cfg, reg, pipe, background: bool, start_page: str = "/") -> int:
     _state["window"] = window
     if sys.platform == "darwin":
         from . import mac_titlebar
-        from .mac_titlebar import apply_titlebar
+        from .mac_titlebar import apply_titlebar, install_sidebar_button
         from .themes import normalize
 
         mac_titlebar.THEME.update(normalize(cfg.raw.get("appearance")))
 
         window.events.before_show += apply_titlebar
+        window.events.before_show += install_sidebar_button
 
     def on_closing():
         if _state["quitting"]:

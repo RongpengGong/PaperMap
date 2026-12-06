@@ -28,3 +28,34 @@ def test_white_mode_and_background_picture(config, registry):
     gone = c.post("/api/appearance/background", data={"csrf": tok}).json()
     assert gone["bg"] == "" and c.get("/theme/background").status_code == 404
     assert c.post("/api/appearance/background", data={"csrf": "nope"}).status_code in (400, 403)
+
+
+def test_glass_level_survives_other_appearance_changes(config, registry):
+    pipe, _ = make_pipeline(config, registry)
+    web = TestClient(create_app(config, registry, pipe), base_url="http://127.0.0.1:8765")
+    token = _token(web)
+    assert 'data-glass="clear"' in web.get("/").text
+    for level in ("mist", "balanced", "clear", "crystal"):
+        assert web.post("/api/appearance", json={"csrf": token, "glass": level}).json()["glass"] == level
+    assert web.post("/api/appearance", json={"csrf": token, "mode": "dark"}).json()["glass"] == "crystal"
+    assert 'data-glass="crystal"' in web.get("/settings?section=appearance").text
+    assert themes.normalize({"glass": "unknown"})["glass"] == "clear"
+
+
+def test_desktop_gradient_presets_persist_and_share_titlebar_colors(config, registry):
+    pipe, _ = make_pipeline(config, registry)
+    web = TestClient(create_app(config, registry, pipe), base_url="http://127.0.0.1:8765")
+    csrf = _token(web)
+    page = web.get("/settings?section=appearance").text
+    assert page.count('data-gradient-pick') == len(themes.GRADIENTS) == 12
+    assert len(themes.PALETTES) == 25
+    for key in themes.GRADIENTS:
+        assert f'data-palette-pick="{key}"' in page
+        assert themes.normalize({"palette": key})["palette"] == key
+        for dark in (True, False):
+            assert all(color in themes.css() for color in themes.cap_colors(key, dark))
+    assert web.post("/api/appearance", json={"csrf": csrf, "palette": "aurora"}).json()["palette"] == "aurora"
+    home = web.get("/").text
+    assert 'data-palette="aurora"' in home and 'data-resize-pane="papers"' in home
+    group = home.split('data-nav-group="research"', 1)[1].split('</details>', 1)[0]
+    assert all(f'href="{path}"' in group for path in ('/review','/tracking','/projects'))

@@ -651,7 +651,7 @@ def _profile(registry: Registry) -> str:
             "\nOPEN EVIDENCE GAPS: " + " | ".join(gaps) + "\nRECENT / STARRED PAPERS IN THE LIBRARY:\n- " + "\n- ".join(titles))
 
 
-def model_rank(llm, registry: Registry, top: int = 30) -> int:
+def model_rank(llm, registry: Registry, top: int = 30, language="Chinese") -> int:
     """Re-rank the best-scoring unranked candidates with the main model (one call)."""
     rows = registry.query("SELECT id, title, abstract, journal, year FROM track_candidates WHERE status='new' "
                           "AND model_score IS NULL ORDER BY score DESC, id DESC LIMIT ?", (top,))
@@ -664,7 +664,7 @@ def model_rank(llm, registry: Registry, top: int = 30) -> int:
               "rate 0-10 how worth reading it is for THIS researcher (10 = directly answers one of their questions or "
               "gaps; 0 = unrelated). Do not reward novelty or journal prestige by themselves. Return JSON "
               "{\"ranks\": [{\"id\": \"C12\", \"score\": 7, \"reason\": \"one short sentence\"}]}. "
-              "Write the reason in the same language as the research questions.")
+              f"Write each reason in {language}.")
 
     def validate(data):
         ok = [x for x in (data.get("ranks") or []) if isinstance(x, dict) and x.get("id") in refs
@@ -703,6 +703,7 @@ def run(pipeline, force: bool = False) -> dict:
         st = settings(config)
         today = date.today()
         lib = _library_keys(registry)
+        discovered = set()
         found_new, errors, touched = 0, [], []
         srcs = sources(pipeline)  # once per run: bioRxiv reuses one download for every watch
         for w in registry.query("SELECT * FROM track_watches WHERE enabled=1"):
@@ -729,6 +730,8 @@ def run(pipeline, force: bool = False) -> dict:
                     cid, new = upsert(registry, rec, w["id"], name, lib)
                     if cid:
                         touched.append(cid)
+                        if new:
+                            discovered.add(cid)
                         n_new += new
                 found_new += n_new
                 registry.execute(
@@ -741,13 +744,14 @@ def run(pipeline, force: bool = False) -> dict:
         ranked = 0
         if st["model_rank"] and st["model_top"] and config.model_ready():
             try:
-                ranked = model_rank(pipeline.llm, registry, st["model_top"])
+                from .i18n import prose_language
+                ranked = model_rank(pipeline.llm, registry, st["model_top"], prose_language(config))
             except Exception as exc:  # noqa: BLE001
                 errors.append(f"模型精排：{str(exc)[:200]}")
         try:
             from . import screening
 
-            screening.after_run(pipeline)
+            screening.after_run(pipeline, discovered)
         except Exception as exc:  # noqa: BLE001 - a lens failing never stops the run
             errors.append(f"AI 筛选：{str(exc)[:200]}")
         prune(registry)
@@ -897,7 +901,7 @@ def sync_library(registry: Registry) -> None:
 
 # ------------------------------------------------------------------ reading the list
 def candidates(registry: Registry, status: str = "new", limit: int = 200, lens: dict | None = None,
-               min_score: float | None = None) -> list[dict]:
+               min_score: float | None = None, offset: int = 0) -> list[dict]:
     """Candidates of one tab. With an AI screening ``lens``, sorted by that lens's score (unscored last);
     ``min_score`` then keeps only candidates scored at least that high under the lens."""
     ensure_schema(registry)
@@ -905,7 +909,7 @@ def candidates(registry: Registry, status: str = "new", limit: int = 200, lens: 
     where, params = ("", []) if status == "all" else ("WHERE c.status=?", [status])
     if lens is None:
         rows = registry.query(f"SELECT c.* FROM track_candidates c {where} ORDER BY c.score DESC, c.pub_date DESC, "
-                              "c.id DESC LIMIT ?", (*params, limit))
+                              "c.id DESC LIMIT ? OFFSET ?", (*params, limit, offset))
     else:
         from . import screening
 
@@ -913,8 +917,8 @@ def candidates(registry: Registry, status: str = "new", limit: int = 200, lens: 
         cond = "" if min_score is None else (" AND " if where else "WHERE ") + "s.score >= ? AND s.sig = ?"
         rows = registry.query(
             "SELECT c.* FROM track_candidates c LEFT JOIN track_lens_scores s ON s.candidate_id=c.id AND s.lens_id=? "
-            f"{where}{cond} ORDER BY (s.score IS NULL), (s.sig != ?), s.score DESC, c.score DESC, c.id DESC LIMIT ?",
-            (lens["id"], *params, *([min_score, sig] if min_score is not None else []), sig, limit))
+            f"{where}{cond} ORDER BY (s.score IS NULL), (s.sig != ?), s.score DESC, c.score DESC, c.id DESC LIMIT ? OFFSET ?",
+            (lens["id"], *params, *([min_score, sig] if min_score is not None else []), sig, limit, offset))
     watch = {r["id"]: r for r in registry.query("SELECT * FROM track_watches")}
     lib_by_oa = {r["openalex_id"]: r for r in registry.query(
         "SELECT id, openalex_id, first_author, year FROM papers WHERE openalex_id IS NOT NULL")}

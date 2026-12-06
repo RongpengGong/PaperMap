@@ -15,17 +15,19 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
+import re
 import sqlite3
 import threading
 
+from . import i18n
 from .i18n import L
 from .registry import Registry, now_iso
 
 log = logging.getLogger(__name__)
 
-PROMPT_VERSION = "screen_v1"
+PROMPT_VERSION = "screen_v2"
 BATCH = 30
-AUTO_LIMIT = 300          # new candidates scored per lens after one tracking run
 ACTIVE = ("new", "later")  # candidates waiting for a decision
 TOKENS_PER_CALL = (12000, 1600)  # first estimate, before there are calls to average
 
@@ -40,6 +42,10 @@ CREATE TABLE IF NOT EXISTS track_lenses (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS paper_screen_lens (
+    paper_id INTEGER PRIMARY KEY REFERENCES papers(id) ON DELETE CASCADE,
+    lens_id INTEGER REFERENCES track_lenses(id) ON DELETE SET NULL
+);
 CREATE TABLE IF NOT EXISTS track_lens_scores (
     lens_id INTEGER NOT NULL,
     candidate_id INTEGER NOT NULL,
@@ -50,6 +56,7 @@ CREATE TABLE IF NOT EXISTS track_lens_scores (
     scored_at TEXT NOT NULL,
     PRIMARY KEY (lens_id, candidate_id)
 );
+CREATE INDEX IF NOT EXISTS track_lens_scores_signature ON track_lens_scores(lens_id, sig);
 CREATE INDEX IF NOT EXISTS track_lens_scores_cand ON track_lens_scores(candidate_id);
 """
 
@@ -83,7 +90,7 @@ def save_settings(config, body: dict) -> dict:
 
 
 # ------------------------------------------------------------------ lenses
-def lenses(registry: Registry) -> list[dict]:
+def lenses(registry: Registry, config=None) -> list[dict]:
     ensure_schema(registry)
     from . import projects
 
@@ -96,7 +103,7 @@ def lenses(registry: Registry) -> list[dict]:
             d["broken"] = p is None
         else:
             d["source"], d["broken"] = "", False
-        d["sig"] = signature(registry, d)
+        d["sig"] = signature(registry, d, config)
         d["pending"] = len(pending_ids(registry, d))
         out.append(d)
     return out
@@ -201,9 +208,18 @@ def profile(registry: Registry, lens: dict) -> tuple[str, dict[str, str]]:
     return "\n\n".join(parts), qmap
 
 
-def signature(registry: Registry, lens: dict) -> str:
+def signature(registry: Registry, lens: dict, config=None) -> str:
     text, _ = profile(registry, lens)
-    return hashlib.sha1((PROMPT_VERSION + "\n" + text).encode()).hexdigest()[:16]
+    language = i18n.content_language(config) if config is not None else "zh"
+    sig = hashlib.sha1((PROMPT_VERSION + "\n" + language + "\n" + text).encode()).hexdigest()[:16]
+    # The original signature covered the topic but omitted the output language.
+    # Preserve its Chinese feedback when the topic still matches the active one.
+    if config is not None and language == "zh":
+        old = hashlib.sha1(("screen_v1\n" + text).encode()).hexdigest()[:16]
+        match = "lens_id=? AND sig=? AND score BETWEEN 0 AND 10 AND reason GLOB '*[㐀-鿿]*'"
+        if registry.one("SELECT 1 FROM track_lens_scores WHERE " + match + " LIMIT 1", (lens["id"], old)):
+            registry.execute("UPDATE track_lens_scores SET sig=? WHERE " + match, (sig, lens["id"], old))
+    return sig
 
 
 def examples(registry: Registry) -> str:
@@ -244,14 +260,14 @@ def _eff(pipeline):
         return None  # the chosen model is gone: the main model screens
 
 
-def pending_ids(registry: Registry, lens: dict, limit: int | None = None) -> list[int]:
+def pending_ids(registry: Registry, lens: dict, limit: int | None = None, *, statuses=ACTIVE, newest=False) -> list[int]:
     """Candidates waiting for a decision that have no current score under this lens (best free score first)."""
     sig = lens.get("sig") or signature(registry, lens)
     rows = registry.query(
         f"SELECT c.id FROM track_candidates c LEFT JOIN track_lens_scores s ON s.candidate_id=c.id AND s.lens_id=? "
-        f"AND s.sig=? WHERE c.status IN ({','.join('?' * len(ACTIVE))}) AND s.candidate_id IS NULL "
-        "ORDER BY c.score DESC, c.created_at DESC" + (" LIMIT ?" if limit else ""),
-        (lens["id"], sig, *ACTIVE, *([limit] if limit else [])))
+        f"AND s.sig=? WHERE c.status IN ({','.join('?' * len(statuses))}) AND s.candidate_id IS NULL "
+        "ORDER BY " + ("c.created_at DESC, c.id DESC" if newest else "c.score DESC, c.created_at DESC, c.id DESC") + (" LIMIT ?" if limit else ""),
+        (lens["id"], sig, *statuses, *([limit] if limit else [])))
     return [r["id"] for r in rows]
 
 
@@ -281,7 +297,8 @@ def score(pipeline, lens_id: int, ids: list[int], should_stop=lambda: False, pro
     if lens is None:
         raise ValueError("这个视角不存在。")
     text, qmap = profile(registry, lens)
-    sig = hashlib.sha1((PROMPT_VERSION + "\n" + text).encode()).hexdigest()[:16]
+    sig = signature(registry, lens, pipeline.config)
+    language = i18n.content_language(pipeline.config)
     ex = examples(registry)
     system = SYSTEM.replace("{lang}", i18n.prose_language(pipeline.config))
     eff = _eff(pipeline)
@@ -299,11 +316,20 @@ def score(pipeline, lens_id: int, ids: list[int], should_stop=lambda: False, pro
                             f"{(r['abstract'] or '(no abstract)')[:900]}" for r in chunk)
 
         def validate(data, refs=refs):
-            ok = [x for x in (data.get("ranks") or []) if isinstance(x, dict) and x.get("id") in refs
-                  and isinstance(x.get("score"), (int, float))]
-            if len(ok) < max(1, len(refs) // 2):
-                return ["'ranks' must give a numeric score for every candidate"]
-            data["ranks"] = ok
+            rows = data.get("ranks") if isinstance(data, dict) else None
+            if not isinstance(rows, list) or len(rows) != len(refs):
+                return ["Return exactly one ranked entry for every supplied candidate id."]
+            seen = set()
+            for row in rows:
+                if not isinstance(row, dict):
+                    return ["Each rank must be an object."]
+                cid, value, reason = row.get("id"), row.get("score"), row.get("reason")
+                if (not isinstance(cid, str) or cid not in refs or cid in seen or type(value) not in (int,float)
+                        or not math.isfinite(value) or not 0 <= value <= 10 or not isinstance(reason,str) or not reason.strip()):
+                    return ["Each candidate needs its own id, a 0-10 score and a reason."]
+                if language in ("zh","zh-TW","bilingual") and not re.search(r"[\u3400-\u9fff]",reason):
+                    return ["Write each scoring explanation in the requested Chinese language, retaining technical names."]
+                seen.add(cid)
             return []
 
         user = "LENS:\n" + text + ("\n\n" + ex if ex else "") + "\n\nCANDIDATES:\n" + items
@@ -325,7 +351,7 @@ def score(pipeline, lens_id: int, ids: list[int], should_stop=lambda: False, pro
 
 # ------------------------------------------------------------------ background runs
 _runs: dict[int, dict] = {}
-_runs_lock = threading.Lock()
+_runs_lock = threading.Condition()
 
 
 def status(lens_id: int) -> dict:
@@ -333,28 +359,48 @@ def status(lens_id: int) -> dict:
         return dict(_runs.get(lens_id) or {"running": False})
 
 
-def start(pipeline, lens_id: int, n: int) -> dict:
+def start(pipeline, lens_id: int, n: int, *, statuses=ACTIVE, newest=False, discovered=None, wait=False) -> dict:
     lens = get(pipeline.registry, lens_id)
     if lens is None:
         raise ValueError("这个视角不存在。")
     if not pipeline.config.model_ready():
         raise ValueError("还没有设置模型，无法打分。")
-    ids = pending_ids(pipeline.registry, lens, n if n > 0 else None)
+    lens["sig"] = signature(pipeline.registry, lens, pipeline.config)
     with _runs_lock:
+        if wait:
+            _runs_lock.wait_for(lambda: not (_runs.get(lens_id) or {}).get("running"))
+            prefs = settings(pipeline.config)
+            if not (prefs["enabled"] and prefs["auto"]):
+                return {"ok": True, "done": 0, "total": 0}
         if (_runs.get(lens_id) or {}).get("running"):
             return {"ok": True, "already": True}
+        ids = pending_ids(pipeline.registry, lens, n if n > 0 else None, statuses=statuses, newest=newest)
+        if discovered is not None:
+            ids = [cid for cid in ids if cid in discovered]
         st = _runs[lens_id] = {"running": True, "done": 0, "total": len(ids), "error": "", "stop": False}
 
     def work() -> None:
         try:
-            score(pipeline, lens_id, ids, should_stop=lambda: st["stop"], progress=lambda k: st.update(done=k))
+            score(pipeline, lens_id, ids, should_stop=lambda: st["stop"] or not settings(pipeline.config)["enabled"], progress=lambda k: st.update(done=k))
         except Exception as exc:  # noqa: BLE001 - shown on the page
             st["error"] = str(exc)[:300]
             pipeline.registry.log("warning", f"AI screening stopped: {exc}")
         finally:
-            st["running"] = False
+            with _runs_lock:
+                st["running"] = False
+                _runs_lock.notify_all()
 
-    threading.Thread(target=work, daemon=True, name=f"screen-{lens_id}").start()
+    if wait:
+        work()
+        if st["error"]:
+            raise ValueError(st["error"])
+        return {"ok": True, "done": st["done"], "total": len(ids)}
+    if ids:
+        threading.Thread(target=work, daemon=True, name=f"screen-{lens_id}").start()
+    else:
+        with _runs_lock:
+            st["running"] = False
+            _runs_lock.notify_all()
     return {"ok": True, "total": len(ids)}
 
 
@@ -364,19 +410,96 @@ def stop(lens_id: int) -> None:
             _runs[lens_id]["stop"] = True
 
 
-def after_run(pipeline) -> int:
-    """After a tracking run: score the new candidates under every lens (when switched on)."""
+def start_round(pipeline, lens_id=None):
+    """Kick off one fresh batch per selected topic, without pulling the historical backlog."""
+    if not pipeline.config.model_ready():
+        return
+    for lens in lenses(pipeline.registry, pipeline.config):
+        if not lens["broken"] and (not lens_id or lens_id == lens["id"]):
+            start(pipeline, lens["id"], BATCH, statuses=("new",), newest=True)
+
+
+def apply_settings(pipeline, body):
+    before = settings(pipeline.config)
+    current = save_settings(pipeline.config, body)
+    if current["enabled"] and current["auto"] and not (before["enabled"] and before["auto"]):
+        start_round(pipeline, body.get("lens"))
+    return current
+
+
+def after_run(pipeline, discovered=None) -> int:
     s = settings(pipeline.config)
     if not (s["enabled"] and s["auto"]) or not pipeline.config.model_ready():
         return 0
-    total = 0
-    for lens in lenses(pipeline.registry):
-        if lens["broken"] or status(lens["id"]).get("running"):
-            continue
-        ids = pending_ids(pipeline.registry, lens, AUTO_LIMIT)
-        if ids:
-            total += score(pipeline, lens["id"], ids)
-    return total
+    done = 0
+    for lens in lenses(pipeline.registry, pipeline.config):
+        if not lens["broken"]:
+            run = start(pipeline, lens["id"], 0 if discovered else BATCH, statuses=("new",),
+                        newest=True, discovered=discovered or None, wait=True)
+            done += run.get("done", 0)
+    return done
+
+
+def paper_view(registry, config, paper_id):
+    """Reuse the candidate's existing scores for both trial and library copies."""
+    ensure_schema(registry)
+    paper = registry.get_paper(paper_id)
+    if not paper:
+        raise ValueError("论文不存在。")
+    topics = [dict(r) for r in registry.query("SELECT * FROM track_lenses ORDER BY id")]
+    linked = registry.query("""SELECT c.id FROM track_candidates c WHERE c.paper_id=?
+        OR c.doi=lower(?) OR c.openalex_id=? OR c.doi IN (SELECT lower(doi) FROM paper_dois WHERE paper_id=?)""",
+        (paper_id, paper["doi"] or None, paper["openalex_id"] or None, paper_id))
+    ids = [r["id"] for r in linked]
+    choice = registry.one("SELECT lens_id FROM paper_screen_lens WHERE paper_id=?", (paper_id,))
+    results = {}
+    if ids:
+        for lens in topics:
+            lens["sig"] = signature(registry, lens, config)
+            matches = [sc for sc in scores(registry, lens, ids).values() if not sc["stale"]]
+            if matches:
+                results[lens["id"]] = max(matches, key=lambda sc: sc["score"])
+    selected = (choice["lens_id"] or 0) if choice else max(results, key=lambda key: results[key]["score"], default=0)
+    return {"topics": topics, "selected": selected, "rating": results.get(selected)}
+
+
+def select_paper_lens(registry, config, paper_id, lens_id):
+    ensure_schema(registry)
+    if type(lens_id) is not int or lens_id < 0 or (lens_id and not get(registry, lens_id)):
+        raise ValueError("这个视角不存在。")
+    if not registry.get_paper(paper_id):
+        raise ValueError("论文不存在。")
+    registry.execute("INSERT INTO paper_screen_lens(paper_id,lens_id) VALUES(?,?) ON CONFLICT(paper_id) "
+                     "DO UPDATE SET lens_id=excluded.lens_id", (paper_id, lens_id or None))
+    return paper_view(registry, config, paper_id)
+
+
+def low_scores(registry, config, lens_id, threshold, preview=None):
+    """Preview or file exactly the current new-paper selection for this topic."""
+    from . import tracking
+
+    if type(threshold) not in (int, float) or not math.isfinite(threshold) or not 0 < threshold <= 10:
+        raise ValueError("请输入大于 0 且不超过 10 的分数。")
+    lens = get(registry, lens_id)
+    if not lens:
+        raise ValueError("这个视角不存在。")
+    tracking.sync_library(registry)
+    sig = signature(registry, lens, config)
+    query = """SELECT c.id FROM track_candidates c JOIN track_lens_scores s ON s.candidate_id=c.id
+               WHERE c.status='new' AND s.lens_id=? AND s.sig=? AND s.score<?"""
+    params = (lens_id, sig, threshold)
+    with registry._lock, registry.conn:
+        if preview is not None:
+            registry.conn.execute("BEGIN IMMEDIATE")
+        ids = [row[0] for row in registry.conn.execute(query + " ORDER BY c.id", params)]
+        stamp = hashlib.sha256(f"{lens_id}:{sig}:{float(threshold)}:{ids}".encode()).hexdigest()
+        if preview is None:
+            return {"count": len(ids), "preview": stamp}
+        if preview != stamp:
+            raise ValueError("候选已变化，请重新预览。")
+        registry.conn.execute("UPDATE track_candidates SET status='dismissed', decided_at=? WHERE id IN ("
+                              + query + ")", (now_iso(), *params))
+    return {"count": len(ids)}
 
 
 def scores(registry: Registry, lens: dict, cand_ids: list[int]) -> dict[int, dict]:

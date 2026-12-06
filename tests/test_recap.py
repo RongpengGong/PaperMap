@@ -24,7 +24,7 @@ def test_scopes_pending_done_by_project_and_summaries(config, registry, pdfs, mo
     now = datetime.now().astimezone()
     for scope in recap.SCOPES:
         start, end = recap.span(scope, now)
-        assert start <= now < end
+        assert start <= (now - timedelta(days=1) if scope == "yesterday" else now) < end
     assert recap.span("week", now)[0].weekday() == 0 and recap.span("month", now)[0].day == 1
 
     proj = projects.create(registry, "Fibroblast niches")
@@ -77,3 +77,12 @@ def test_scopes_pending_done_by_project_and_summaries(config, registry, pdfs, mo
     assert r["ok"] and llm.calls[-1][2] == "month_takeaways"
     s = c.post("/api/digest/takeaways/save", json={"csrf": tok, "scope": "month", "project": proj, "text": r["text"]}).json()
     assert s["ok"] and takeaways.latest(config, "month", "Fibroblast niches")
+
+
+def test_yesterday_ends_at_local_midnight():
+    from datetime import date, datetime
+    from papermap import recap
+    now = datetime(2026, 12, 1, 8)
+    start, end = recap.span("yesterday", now)
+    assert (start.date(), end.date()) == (date(2026, 11, 30), date(2026, 12, 1))
+    assert recap.period_key("yesterday", now) == "2026-11-30"

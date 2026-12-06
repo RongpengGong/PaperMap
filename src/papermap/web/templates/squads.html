@@ -1,5 +1,16 @@
 {% extends "base.html" %}
 {% block title %}{{ _("智能体小队 - PaperMap") }}{% endblock %}
+{% macro model_picker(members, group) %}
+  {% if phone_can_run or not request.state.remote %}
+  <fieldset class="phone-squad-models" data-model-group="{{ group }}"><legend>{{ _("本次小队的模型") }}</legend>
+    {% for key, name in [('lead', _('队长'))] + members %}
+      <label>{{ name }} <select data-role-model="{{ key }}"><option value="">{{ _("按小队设置") }}</option>
+        {% for m in phone_models %}<option value="{{ m.key }}">{{ m.label }} · {{ _("电脑") }} · {{ _("订阅") if m.billing == "subscription" else _("API") }}</option>{% endfor %}
+      </select></label>
+    {% endfor %}
+  </fieldset>
+  {% endif %}
+{% endmacro %}
 {% block content %}
 <div class="squads">
   <div class="row squad-head"><h2>{{ _("智能体小队") }}</h2><span class="grow"></span>
@@ -8,6 +19,7 @@
     <a class="ghost-btn" href="/squads/settings">{{ _("小队设置") }}</a></div>
   <p class="muted small">{{ _("小队是成员的集合，成员也可以单独对话。队长把任务拆开、写上任务板，成员并行完成；你可以随时追加指令或停止。成员只读你的文献库，所有改动（摘录、判断、缺口、收录）都作为提议交给你确认。论文文字会发送到你配置的模型服务。") }}</p>
 
+  {% if request.state.remote and not phone_can_run %}<p>{{ _("如需从手机运行电脑小队，请在电脑的手机共享中开启生成授权。") }}</p>{% endif %}
   <h3>{{ _("我的小队") }}</h3>
   {% if my_teams %}
   <div class="sq-grid">
@@ -17,9 +29,10 @@
       <p class="small">{{ tm.description or _("没有简介") }}</p>
       <div class="squad-members small"><i>{{ _("队长") }}</i>{% for l in tm.member_labels %}<i>{{ l }}</i>{% endfor %}</div>
       {% if tm.scope_label %}<div class="muted small">{{ _("范围") }}：{{ tm.scope_label }}</div>{% endif %}
-      {% if not request.state.remote %}
+      {% if not request.state.remote or phone_can_run %}
       <details class="sq-run" data-run-team="{{ tm.id }}">
         <summary class="ghost-btn">{{ _("运行") }}</summary>
+        {{ model_picker(tm.role_options, "team-" ~ tm.id) }}
         <label class="small">{{ _("这次要它做什么") }}<textarea rows="3" maxlength="2000"></textarea></label>
         <div class="row small"><label>{{ _("费用上限（美元，0 = 不限）") }} <input type="number" data-cap min="0" max="50" step="0.1" value="{{ squad_defaults.default_cap_usd }}" style="width:5em"></label></div>
         <div class="muted small" data-est></div>
@@ -33,7 +46,7 @@
   <p class="muted small">{{ _("还没有自己的小队。点「新建小队」从成员库里挑人组队，或者从下面的内置小队复制一个再改。") }}</p>
   {% endif %}
 
-  <h3>{{ _("成员库") }}</h3>
+  <h3 id="members">{{ _("成员库") }}</h3>
   <div class="sq-grid">
     {% for m in my_members + builtin_members %}
     <article class="card sq-card">
@@ -54,10 +67,10 @@
     {% endfor %}
   </div>
 
-  {% if not request.state.remote %}
+  {% if not request.state.remote or phone_can_run %}
   <h3>{{ _("内置小队") }}</h3>
-  <p class="muted small">{{ _("直接用，或者「复制为我的小队」后改成员、范围和分工。") }}
-    {% for t in squad_templates %}<a class="small" href="/squads/team/new?template={{ t.key }}">{{ _("复制「{name}」", name=t.label) }}</a>{{ ' · ' if not loop.last }}{% endfor %}</p>
+  {% if not request.state.remote %}<p class="muted small">{{ _("直接用，或者「复制为我的小队」后改成员、范围和分工。") }}
+    {% for t in squad_templates %}<a class="small" href="/squads/team/new?template={{ t.key }}">{{ _("复制「{name}」", name=t.label) }}</a>{{ ' · ' if not loop.last }}{% endfor %}</p>{% endif %}
   <section class="card squad-start">
     <div class="squad-types" role="radiogroup" aria-label="{{ _("小队类型") }}">
       {% for t in squad_templates %}
@@ -70,6 +83,7 @@
       {% endfor %}
     </div>
 
+    {% if phone_can_run or not request.state.remote %}{% for t in squad_templates %}<div class="squad-form" data-for="{{ t.key }}" {% if not loop.first %}hidden{% endif %}>{{ model_picker(builtin_roles[t.key], t.key) }}</div>{% endfor %}{% endif %}
     <div class="squad-form" data-for="review">
       <label>{{ _("综述题目") }}<textarea id="sq_goal_review" rows="2" placeholder="{{ _("例如：肝癌中癌症相关成纤维细胞的空间分布与功能") }}"></textarea></label>
       <div class="row">
@@ -136,6 +150,8 @@
     if (k === "check") Object.assign(b, { goal: ($("sq_goal_check") || {}).value || "", max_papers: +(($("sq_max_check") || {}).value || 6),
       question_ids: [...document.querySelectorAll('input[name="sq_q"]:checked')].map(x => +x.value) });
     if (k === "triage") Object.assign(b, { goal: $("sq_goal_triage").value, limit: +$("sq_limit").value });
+    const group = document.querySelector('.squad-start [data-model-group="' + k + '"]');
+    if (group) b.run_models = window.pmRunModels(group);
     return b;
   }
   async function post(url, b) {

@@ -38,7 +38,7 @@ def _reason(reason: dict) -> dict | None:
     return out
 
 
-def _lens_scores(registry: Registry, ids: list[int]) -> tuple[list[dict], dict[int, list[dict]]]:
+def _lens_scores(registry: Registry, ids: list[int], config=None) -> tuple[list[dict], dict[int, list[dict]]]:
     """The AI screening lenses and each candidate's current (not stale) score under them."""
     from . import screening
 
@@ -53,7 +53,7 @@ def _lens_scores(registry: Registry, ids: list[int]) -> tuple[list[dict], dict[i
     listed = []
     for lens in lenses:
         try:
-            sig = screening.signature(registry, lens)
+            sig = screening.signature(registry, lens, config)
         except Exception:  # noqa: BLE001 - e.g. a lens whose project was deleted
             continue
         listed.append({"id": int(lens["id"]), "name": _short(lens.get("name"), 60)})
@@ -74,9 +74,11 @@ def _reason_text(reason: dict) -> str:
     return f"{reason['text']}：{label}" if label else str(reason.get("text") or "")
 
 
-def new_papers(registry: Registry, limit: int = _MAX_NEW, lens_rows: dict | None = None) -> list[dict]:
+def new_papers(registry: Registry, limit: int = _MAX_NEW, lens_rows: dict | None = None, *, rows=None) -> list[dict]:
     out = []
-    rows = tracking.candidates(registry, "new", limit)
+    from .journal_metrics import impact_label
+    if rows is None:
+        rows = tracking.candidates(registry, "new", limit)
     if lens_rows is None:
         lens_rows = _lens_scores(registry, [int(c["id"]) for c in rows])[1]
     for c in rows:
@@ -84,6 +86,7 @@ def new_papers(registry: Registry, limit: int = _MAX_NEW, lens_rows: dict | None
         authors = [a.get("name", "") if isinstance(a, dict) else str(a) for a in c.get("authors") or []]
         out.append({
             "id": int(c["id"]), "title": _short(c["title"], 400), "journal": _short(c.get("journal"), 120),
+            "impact": impact_label(c.get("journal"), c.get("is_preprint")),
             "year": c.get("year"), "date": c.get("pub_date") or "", "doi": c.get("doi") or "", "url": url,
             "authors": [a for a in authors if a][:3], "preprint": bool(c.get("is_preprint")),
             "score": round(float(c.get("score") or 0), 1), "abstract": _short(c.get("abstract"), 900),
@@ -129,8 +132,8 @@ def review_items(registry: Registry, limit: int = _MAX_REVIEW) -> list[dict]:
         add("version", "新版本有改动", c.get("title") or "", c.get("question") or "", c["id"], ("checked",))
     for g in translation_audit.flagged(registry):
         add("translation", "译文可能漏译", g.get("title") or "",
-            f"第 {translate.page_ranges(g['pages'])} 页可能漏译；补译请在电脑上操作",
-            g["paper_id"], ("dismissed",))
+            f"第 {translate.page_ranges(g['pages'])} 页可能漏译",
+            g["paper_id"], ("patch", "dismissed"))
     for p in trial.stale(registry):
         add("trial", "试读区待决定", p.get("title") or "", f"放进试读区已超过 {trial.STALE_DAYS} 天", p["id"],
             ("keep", "drop"), evidence=trial.evidence_count(registry, p["id"]))
@@ -152,13 +155,13 @@ def review_total(registry: Registry) -> int:
         + len(trial.stale(registry)) + squad_pending(registry)
 
 
-def overview(registry: Registry, actions: bool = False) -> dict:
+def overview(registry: Registry, actions: bool = False, config=None) -> dict:
     from . import gaps as gapmod, versions
 
     gapmod.ensure_schema(registry)  # candidates are matched against evidence gaps
     versions.ensure_schema(registry)
     rows = tracking.candidates(registry, "new", _MAX_NEW)
-    lenses, lens_rows = _lens_scores(registry, [int(c["id"]) for c in rows])
+    lenses, lens_rows = _lens_scores(registry, [int(c["id"]) for c in rows], config)
     out = {"v": 1, "newPapers": new_papers(registry, lens_rows=lens_rows), "review": review_items(registry),
            "lenses": lenses, "takeTo": ("library", "trial"), "actions": actions,
            "totals": {"newPapers": int(tracking.counts(registry).get("new", 0)), "review": review_total(registry)}}
@@ -256,6 +259,11 @@ def act(pipeline, field_tasks, body: dict) -> dict:
     elif kind == "translation":
         from . import translation_audit
 
+        if action == "patch":
+            if body.get("confirm") is not True:
+                raise ValueError("需确认使用电脑的翻译服务")
+            pipeline.submit_translation(ref, "", reuse=True)
+            return {"ok": True, "state": "working"}
         translation_audit.dismiss(registry, [ref])
     elif kind == "trial":
         from . import trial

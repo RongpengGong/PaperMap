@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pymupdf
 
-from . import evidence, library, mobile_companion, mobile_marks, ocr, versions
+from . import evidence, library, mobile_companion, mobile_figures, mobile_marks, ocr, versions
 from .registry import now_iso
 
 
@@ -181,7 +181,7 @@ def capture(config, registry, paper_id, marks=False) -> dict:
                 "pageCount": count, "byteSize": size, "progress": _progress(row, count),
                 "notes": _notes(db, paper_id, revision),
                 **(mobile_marks.listing(db, paper_id, where) if marks else {}),
-                "companionVersion": mobile_companion.version(config, row, revision),
+                "companionVersion": mobile_companion.version(config, row, revision, mobile_figures.manifest(registry, paper_id, revision)),
                 "trial": bool(row["trial"]) if "trial" in row.keys() else False}
 
 
@@ -189,7 +189,7 @@ def read_companion(config, registry, paper_id, revision):
     path = pdf_path(config, registry, paper_id, revision)
     with _document(path) as doc:
         count = doc.page_count
-    result = mobile_companion.read(config, _paper(registry, paper_id), revision, path, count)
+    result = mobile_companion.read(config, _paper(registry, paper_id), revision, path, count, mobile_figures.manifest(registry, paper_id, revision))
     pdf_path(config, registry, paper_id, revision)
     return result
 

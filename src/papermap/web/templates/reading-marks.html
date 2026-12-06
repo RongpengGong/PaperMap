@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block title %}{{ _("阅读标记") }} · PaperMap{% endblock %}
+{% block content %}
+<h1>{{ _("阅读标记") }}</h1>
+{% for doc in documents %}<details class="section" data-mark-scope="{{ doc.scope }}"><summary>{{ doc.title or _("已标记的段落") }}</summary></details>
+{% else %}<p>{{ _("在学科、手册或工具正文中打开「阅读标记」，也可以在已配对手机上选中文字添加标记。") }}</p>{% endfor %}
+{% endblock %}

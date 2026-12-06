@@ -1,8 +1,7 @@
 // Edit the "我的笔记" block of tool, field and handbook pages in place, Typora-style:
 // click the block and it becomes a live Markdown editor (typing "# ", "- ", "**bold**", "> " formats
 // as you type), saved automatically as Markdown. Only that block is written back.
-(function () {
-  const box = document.querySelector("[data-kb-notes]"); if (!box) return;
+document.querySelectorAll("[data-kb-notes]").forEach(function (box) {
   const rel = box.dataset.kbNotes, csrf = document.body.dataset.csrf;
   const head = [...box.querySelectorAll("h2")].find(h => /^(我的笔记|My notes)$/.test(h.textContent.trim()));
   if (!head) return;
@@ -84,4 +83,4 @@
     if (editor && e.key === "Escape") close();
   });
   window.addEventListener("beforeunload", e => { if (editor && tidy(editor.getMarkdown()) !== saved) { save(); e.preventDefault(); } });
-})();
+});

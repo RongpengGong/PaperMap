@@ -7,7 +7,9 @@
     <h2>{{ _("引用核对") }}</h2>
     <p class="muted small">{{ _("上传你的稿件（Word .docx）。PaperMap 读出每句话后面的引用（[3]、[1–4]、上标数字、(Smith et al., 2020)），通过稿件末尾的参考文献表对上文献库里的论文，再让模型对照那篇论文的原文判断：支持、部分支持、没找到、还是相反。每条判断都要给出原文里逐字存在的句子和页码，给不出就标「无法确认」。稿件本身不会被修改。") }}</p>
     <form id="cc_form" class="cc-drop">
-      <input type="file" id="cc_file" accept=".docx">
+      {% if request.state.remote %}<input type="file" id="cc_file" accept=".docx">
+      {% else %}{% from "_file_picker.html" import file_picker %}
+      {{ file_picker("cc_file", _("选择 Word 稿件…"), ".docx") }}{% endif %}
       <span class="muted small">{{ _("或者在「写作」页把草稿直接送来核对") }}</span>
     </form>
     {% if current %}

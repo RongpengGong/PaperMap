@@ -126,7 +126,7 @@
     openProject(state.project.id);
   });
   $("[data-delete]", panel).addEventListener("click", async () => {
-    if (!confirm(t("删除这个工作台项目和它的对话、快照？文件夹里的文件不会被删除。"))) return;
+    if (!await window.pmConfirm(t("删除这个工作台项目和它的对话、快照？文件夹里的文件不会被删除。"))) return;
     await api("/api/workbench/projects/" + state.project.id + "/delete", {});
     location.href = "/workbench" + (document.body.classList.contains("wb-standalone") ? "?win=1" : "");
   });
@@ -176,7 +176,7 @@
     const del = e.target.closest("[data-del]");
     if (del) {
       e.stopPropagation();
-      if (!confirm(t("删除这段对话和它的快照？已经改过的文件保持现状。"))) return;
+      if (!await window.pmConfirm(t("删除这段对话和它的快照？已经改过的文件保持现状。"))) return;
       await api(`/api/workbench/sessions/${del.dataset.del}/delete`, {});
       if (state.session === +del.dataset.del) clearSession();
       return openProject(state.project.id);
@@ -233,7 +233,7 @@
     const s = e.target.closest("[data-option]");
     if (!s) return;
     const r = await api(`/api/workbench/sessions/${state.session}/option`, { config_id: s.dataset.option, value: s.value });
-    if (!r.ok) alert(r.message || t("没有成功，请再试一次"));
+    if (!r.ok) await window.pmAlert(r.message || t("没有成功，请再试一次"));
     else drawOptions(r.options.config);
   });
 
@@ -321,7 +321,7 @@
     if (!text || state.running) return;
     sendBtn.disabled = true;
     const r = await api(`/api/workbench/sessions/${state.session}/send`, { text });
-    if (!r.ok) { alert(r.message || t("没有成功，请再试一次")); sendBtn.disabled = false; return; }
+    if (!r.ok) { await window.pmAlert(r.message || t("没有成功，请再试一次")); sendBtn.disabled = false; return; }
     box.value = "";
     log.querySelector(".wb-hint")?.remove();
     setRunning(true);
@@ -368,15 +368,15 @@
     const uf = e.target.closest("[data-undo-file]");
     if (uf) {
       const [folder, rel] = uf.dataset.undoFile.split(/\|(.*)/s);
-      if (!confirm(t("把 {f} 恢复到这一轮之前？").replace("{f}", rel))) return;
+      if (!await window.pmConfirm(t("把 {f} 恢复到这一轮之前？").replace("{f}", rel))) return;
       const r = await api(`/api/workbench/turns/${tid}/undo`, { files: [[+folder, rel]] });
-      if (!r.ok) alert(r.message); else { turnsEl.dataset.sig = ""; poll(); drawFiles(); }
+      if (!r.ok) await window.pmAlert(r.message); else { turnsEl.dataset.sig = ""; poll(); drawFiles(); }
       return;
     }
     if (e.target.closest("[data-undo-turn]")) {
-      if (!confirm(t("把项目文件夹恢复到这一轮开始之前的样子？之后各轮的改动也会一起撤销。新建的文件会移到快照旁边保存。"))) return;
+      if (!await window.pmConfirm(t("把项目文件夹恢复到这一轮开始之前的样子？之后各轮的改动也会一起撤销。新建的文件会移到快照旁边保存。"))) return;
       const r = await api(`/api/workbench/turns/${tid}/undo`, {});
-      if (!r.ok) alert(r.message); else { turnsEl.dataset.sig = ""; poll(); drawFiles(); }
+      if (!r.ok) await window.pmAlert(r.message); else { turnsEl.dataset.sig = ""; poll(); drawFiles(); }
     }
   });
   $("[data-diff-close]", diffEl).addEventListener("click", () => { diffEl.hidden = true; });

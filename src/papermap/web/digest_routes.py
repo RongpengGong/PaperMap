@@ -80,7 +80,7 @@ def mount_digest(app, config, registry, pipeline, render, json_body, md_html, tr
         index = recap.project_index(registry)
         name = recap.project_name(index, pid) if pid else ""
         saved = takeaways.latest(config, scope, name)
-        tabs = [("today", tr("今天")), ("week", tr("本周")), ("month", tr("本月")), ("all", tr("全部"))]
+        tabs = [("today", tr("今天")), ("yesterday", tr("昨天")), ("week", tr("本周")), ("month", tr("本月")), ("all", tr("全部"))]
         reports = [("week", digest.previous_period("week"), tr("上周")),
                    ("month", digest.previous_period("month"), tr("上月"))]
         past = bool(report and report["period"] != digest.current_period(report["kind"]))

@@ -12,11 +12,12 @@ from . import notecards
 from .registry import Registry
 
 PURPOSE = "today_takeaways"
-PURPOSES = {"today": "today_takeaways", "week": "week_takeaways", "month": "month_takeaways", "all": "all_takeaways"}
+PURPOSES = {"yesterday": "yesterday_takeaways", "today": "today_takeaways", "week": "week_takeaways", "month": "month_takeaways", "all": "all_takeaways"}
 MIN_RECORDS = 1
 MAX_RECORDS = 80
-LIMITS = {"today": 80, "week": 100, "month": 120, "all": 150}
+LIMITS = {"yesterday": 80, "today": 80, "week": 100, "month": 120, "all": 150}
 HEADS = {  # scope -> {language: heading}
+    "yesterday": {"zh": "## 昨天的所得", "zh-TW": "## 昨天的所得", "en": "## Yesterday's takeaways", "de": "## Gestrige Erkenntnisse"},
     "today": {"zh": "## 今天的所得", "zh-TW": "## 今天的所得", "en": "## Today's takeaways", "de": "## Heutige Erkenntnisse"},
     "week": {"zh": "## 本周的所得", "zh-TW": "## 本週的所得", "en": "## This week's takeaways", "de": "## Erkenntnisse dieser Woche"},
     "month": {"zh": "## 本月的所得", "zh-TW": "## 本月的所得", "en": "## This month's takeaways", "de": "## Erkenntnisse dieses Monats"},
@@ -146,7 +147,7 @@ def records(config, registry: Registry, day: date | None = None, scope: str = "t
     return out
 
 
-SPANS = {"today": "today", "week": "this week", "month": "this month", "all": "so far, across all their notes"}
+SPANS = {"yesterday": "yesterday", "today": "today", "week": "this week", "month": "this month", "all": "so far, across all their notes"}
 
 
 def system(config, scope: str = "today", grouped: bool = False) -> str:

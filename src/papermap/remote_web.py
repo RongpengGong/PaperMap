@@ -19,6 +19,8 @@ from urllib.parse import parse_qs, urlsplit
 
 HEADER = "X-PaperMap-Remote"
 SECRET = secrets.token_urlsafe(32)  # never leaves this process
+MEMBER_HEADER = "X-PaperMap-Assistant"
+MEMBER_SECRET = secrets.token_urlsafe(32)
 COOKIE = "pm_phone"
 TICKET_SECONDS = 60
 SESSION_SECONDS = 12 * 3600
@@ -60,13 +62,16 @@ class Sessions:
 
     def __init__(self):
         self._lock = threading.Lock()
+        self._member_until: dict[str, float] = {}
         self._tickets: dict[str, float] = {}
         self._sessions: dict[str, float] = {}
 
-    def ticket(self) -> str:
+    def ticket(self, member_until: float = 0) -> str:
         value = secrets.token_urlsafe(32)
         with self._lock:
             self._prune()
+            if member_until > time.time():
+                self._member_until[value] = min(member_until, time.time() + SESSION_SECONDS)
             self._tickets[value] = time.monotonic() + TICKET_SECONDS
         return value
 
@@ -76,6 +81,8 @@ class Sessions:
             if self._tickets.pop(ticket, None) is None:
                 return None
             session = secrets.token_urlsafe(32)
+            if ticket in self._member_until:
+                self._member_until[session] = self._member_until.pop(ticket)
             self._sessions[session] = time.monotonic() + SESSION_SECONDS
             return session
 
@@ -86,8 +93,14 @@ class Sessions:
             self._prune()
             return session in self._sessions
 
+    def assistant(self, session: str | None) -> bool:
+        with self._lock:
+            self._prune()
+            return self._member_until.get(session, 0) > time.time()
+
     def clear(self) -> None:
         with self._lock:
+            self._member_until.clear()
             self._tickets.clear()
             self._sessions.clear()
 
@@ -96,6 +109,7 @@ class Sessions:
         for store in (self._tickets, self._sessions):
             for key in [k for k, until in store.items() if until < now]:
                 del store[key]
+                self._member_until.pop(key, None)
 
 
 def cookie_value(header: str | None) -> str | None:
@@ -108,10 +122,14 @@ def cookie_value(header: str | None) -> str | None:
 
 def ticket_from(path: str) -> tuple[str, str]:
     query = parse_qs(urlsplit(path).query)
-    return (query.get("t") or [""])[0], safe_next((query.get("next") or ["/"])[0])
+    target = safe_next((query.get("next") or ["/"])[0])
+    theme = [query.get(k, [""])[0] for k in ("palette", "mode", "glass")]
+    if all(re.fullmatch(r"[a-z]{1,16}", v) for v in theme):
+        target += ("&" if "?" in target else "?") + "phoneTheme=" + ".".join(theme)
+    return (query.get("t") or [""])[0], target
 
 
-def forward(handler, port: int) -> None:
+def forward(handler, port: int, assistant: bool = False) -> None:
     """Relay one request from the phone's web view to the loopback web app and stream the answer back."""
     path = handler.path
     if denied(urlsplit(path).path):
@@ -135,6 +153,8 @@ def forward(handler, port: int) -> None:
     origin = f"http://127.0.0.1:{port}"
     headers = {k: v for k, v in handler.headers.items() if k.lower() not in _HOP}
     headers.update({"Host": f"127.0.0.1:{port}", HEADER: SECRET})
+    if assistant:
+        headers[MEMBER_HEADER] = MEMBER_SECRET
     if handler.headers.get("Origin"):
         headers["Origin"] = origin  # the web view's own pages, already authenticated by the session cookie
     upstream = http.client.HTTPConnection("127.0.0.1", port, timeout=600)

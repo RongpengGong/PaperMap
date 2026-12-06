@@ -16,7 +16,39 @@
   let activeEvidence = null;
   const measure = document.createElement("canvas").getContext("2d");
   measure.font = "100px sans-serif";  // widths scale with the size, so one font serves every word
+  const cropId = Number(new URLSearchParams(location.search).get('crop'));
+  let crop = null, cropMark = null, saveCrop;
+  function showCrop(page, rect) {
+    crop = {page, rect};
+    cropMark?.remove(); cropMark=document.createElement('div');
+    const size=info.pages[page], [l,top,r,b]=rect;
+    cropMark.className='region-drag';
+    Object.assign(cropMark.style,{position:'absolute',left:l/size.w*100+'%',top:top/size.h*100+'%',width:(r-l)/size.w*100+'%',height:(b-top)/size.h*100+'%',pointerEvents:'none',zIndex:4});
+    for(const [x,y] of [[0,0],[1,0],[0,1],[1,1]]){
+      const handle=document.createElement('span');
+      Object.assign(handle.style,{position:'absolute',left:(x*100)+'%',top:(y*100)+'%',width:'14px',height:'14px',background:'var(--accent,#2563eb)',border:'2px solid white',borderRadius:'50%',transform:'translate(-50%,-50%)',pointerEvents:'auto',cursor:x===y?'nwse-resize':'nesw-resize',touchAction:'none'});
+      handle.onpointerdown=event=>{
+        event.preventDefault();event.stopPropagation();handle.setPointerCapture(event.pointerId);
+        const box=pageEls[page].getBoundingClientRect(),original=[...crop.rect];
+        handle.onpointermove=e=>{
+          const px=Math.max(0,Math.min(size.w,(e.clientX-box.left)*size.w/box.width));
+          const py=Math.max(0,Math.min(size.h,(e.clientY-box.top)*size.h/box.height));
+          const next=[...original];
+          next[x?2:0]=x?Math.max(original[0]+2,px):Math.min(original[2]-2,px);
+          next[y?3:1]=y?Math.max(original[1]+2,py):Math.min(original[3]-2,py);
+          crop.rect=next;
+          Object.assign(cropMark.style,{left:next[0]/size.w*100+'%',top:next[1]/size.h*100+'%',width:(next[2]-next[0])/size.w*100+'%',height:(next[3]-next[1])/size.h*100+'%'});
+        };
+        handle.onlostpointercapture=()=>{handle.onpointermove=null};
+      };
+      cropMark.append(handle);
+    }
+    pageEls[page].append(cropMark);
+    const btn=document.querySelector('#capture-region');
+    if(btn.getAttribute('aria-pressed')!=='true') btn.click();
+  }
   window.pmRegionTool(pagesEl, (page, rect, preview) => {
+    if(cropId) { showCrop(page,rect); return; }
     window.pmEvidence.capture({paper: pid, revision: info.revision, page, rects: [rect], preview, source: "region", quote: ""});
   });
   const progress = window.pmReadingProgress(root, pagesEl, pageEls, csrf);
@@ -193,7 +225,23 @@
     const find = (root.dataset.find || "").replace(/"/g, "").trim();
     const params = new URLSearchParams(location.search);
     const evidenceId = params.get("evidence"), updateId = params.get("update");
-    if (updateId) {
+    if (cropId) {
+      const btn=document.querySelector('#capture-region');
+      const figures=await (await fetch('/api/figures/'+pid)).json();
+      const f=figures.find(item=>item.id===cropId && item.revision===info.revision && item.revision===params.get('revision'));
+      if (!f) { toast(t('图表已更新，请刷新页面后重新打开。')); return; }
+      btn.textContent=f.label+' · '+t('重新框选');
+      saveCrop=document.createElement('button');saveCrop.id='use-figure-crop';saveCrop.textContent=t('使用此选区');btn.after(saveCrop);
+      goto(f.page);showCrop(f.page,f.rect);
+      saveCrop.onclick=async()=>{
+        saveCrop.disabled=true;
+        try {
+          const result=await post('/api/figure/'+cropId+'/crop',{...crop,revision:f.revision});
+          if(!result.ok) throw Error(result.message || t('保存失败'));
+          parent.postMessage({crop:cropId},location.origin);
+        } catch(error){toast(error.message)} finally {saveCrop.disabled=false}
+      };
+    } else if (updateId) {
       await openEvidence(`u${updateId}`, start - 1, `/api/reader/${pid}/update/${encodeURIComponent(updateId)}/${encodeURIComponent(params.get("anchor") || "0")}`);
     } else if (evidenceId) {
       await openEvidence(evidenceId, start - 1);

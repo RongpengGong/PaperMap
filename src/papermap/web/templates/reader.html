@@ -51,6 +51,7 @@
         {% for item in supplements %}<option value="{{ -item.id }}" {{ 'selected' if shown_version == -item.id }}>{{ _("补充材料") }} · {{ item.name|keep }}</option>{% endfor %}
       </select>{% endif %}
       <span class="grow"></span>
+      {% if p.status == 'done' %}<a class="ghost-btn" target="_top" href="/meetings?paper={{ p.id }}">{{ _("讨论这篇论文") }}</a>{% endif %}
       <button type="button" class="ghost-btn" id="capture-region" aria-pressed="false" title="{{ _("在一页内拖动框选图或表") }}">{{ _("框选图表") }}</button>
       <button type="button" class="ghost-btn" id="reader_ocr" hidden title="{{ _("用 Mac 本机文字识别处理当前页") }}">{{ _("识别本页") }}</button>
       <span class="page-ind"><input type="number" id="page_no" min="1" value="1"> / <span id="page_total">–</span></span>

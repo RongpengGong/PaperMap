@@ -14,13 +14,25 @@
   const show = (el, msg) => { if (!el) return; el.textContent = msg || ""; el.hidden = !msg; };
 
   // ------------------------------------------------------------ overview page: run a team, talk to a member
+  window.pmRunModels = group => Object.fromEntries([...group.querySelectorAll("[data-role-model]")]
+    .filter(select => select.value).map(select => [select.dataset.roleModel, select.value]));
+  document.querySelectorAll("[data-model-group]").forEach(group => {
+    for (const select of group.querySelectorAll("[data-role-model]")) {
+      const key = "papermap.squad.pc." + group.dataset.modelGroup + "." + select.dataset.roleModel;
+      try {
+        const previous = localStorage.getItem(key);
+        if ([...select.options].some(option => option.value === previous)) select.value = previous;
+      } catch (_) {}
+      select.addEventListener("change", () => { try { localStorage.setItem(key, select.value); } catch (_) {} });
+    }
+  });
   document.querySelectorAll("[data-run-team], [data-chat-member]").forEach(box => {
     const team = box.dataset.runTeam, member = box.dataset.chatMember;
     const goal = box.querySelector("textarea"), cap = box.querySelector("[data-cap]"), est = box.querySelector("[data-est]");
     const scope = box.querySelector("[data-scope]"), err = box.querySelector("[data-err]"), go = box.querySelector("[data-go]");
     const url = team ? `/api/squads/teams/${team}` : `/api/squads/members/${member}/chat`;
     const body = extra => Object.assign(team ? { goal: goal.value } : { text: goal.value || "-", scope: scope ? scope.value : "" },
-      { cap_usd: cap.value }, extra || {});
+      { cap_usd: cap.value }, extra || {}, { run_models: window.pmRunModels(box) });
     let timer = null;
     async function estimate() {
       try {
@@ -164,7 +176,7 @@
   });
 
   if ($("sqt_delete")) $("sqt_delete").addEventListener("click", async () => {
-    if (!confirm(kind === "team" ? t("删除这个小队？运行记录会保留。") : t("删除这个成员？"))) return;
+    if (!await window.pmConfirm(kind === "team" ? t("删除这个小队？运行记录会保留。") : t("删除这个成员？"))) return;
     try {
       const r = await post(kind === "team" ? `/api/squads/teams/${root.dataset.id}/delete` : `/api/squads/members/${root.dataset.key}/delete`, {});
       location.href = r.url;

@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from .i18n import L
 from .registry import Registry
 
-SCOPES = ("today", "week", "month", "all")
+SCOPES = ("today", "yesterday", "week", "month", "all")
 MAX_DONE = 60
 
 
@@ -23,6 +23,8 @@ def span(scope: str, now: datetime | None = None) -> tuple[datetime, datetime]:
     now = now or digest._local_now()  # noqa: SLF001
     today = now.date()
     end = digest._at(today + timedelta(days=1))  # noqa: SLF001
+    if scope == "yesterday":
+        return digest._at(today - timedelta(days=1)), digest._at(today)
     if scope == "today":
         return digest._at(today), end  # noqa: SLF001
     if scope == "week":
@@ -41,7 +43,7 @@ def period_key(scope: str, now: datetime | None = None) -> str:
         return digest.week_key(now.date())
     if scope == "month":
         return now.strftime("%Y-%m")
-    return now.date().isoformat()
+    return (now.date() - timedelta(days=1) if scope == "yesterday" else now.date()).isoformat()
 
 
 # ------------------------------------------------------------------ projects

@@ -93,17 +93,33 @@ def _finish_keep(pipeline, paper_id: int) -> None:
         pipeline.registry.log("warning", f"Kept paper, but classification did not finish: {exc}", paper_id)
 
 
-def keep(pipeline, paper_id: int, *, wait: bool = False) -> dict:
+def organize(registry: Registry, paper_id: int, collection: int | None, *, promote: bool) -> bool:
+    """Assign the selected group and promote in one transaction. Other memberships stay intact."""
+    with registry.transaction() as db:
+        row = db.execute("SELECT trial, status FROM papers WHERE id=?", (paper_id,)).fetchone()
+        if row is None or row["status"] == "ignored":
+            raise LookupError("找不到这篇论文")
+        if collection is not None:
+            if type(collection) is not int or not db.execute("SELECT 1 FROM collections WHERE id=?", (collection,)).fetchone():
+                raise ValueError("找不到该分组")
+            db.execute("INSERT OR IGNORE INTO paper_collections(paper_id, collection_id, added_at) VALUES (?,?,?)",
+                       (paper_id, collection, now_iso()))
+        if promote and row["trial"]:
+            db.execute("UPDATE papers SET trial=0 WHERE id=?", (paper_id,))
+            return True
+        return False
+
+
+def keep(pipeline, paper_id: int, *, wait: bool = False, collection: int | None = None) -> dict:
     """Move a trial paper into the library; classification etc. runs in the background."""
     reg = pipeline.registry
-    row = reg.get_paper(paper_id)
-    if row is None:
-        raise ValueError("找不到这篇论文")
-    if not row["trial"]:
+    try:
+        changed = organize(reg, paper_id, collection, promote=True)
+    except LookupError as exc:
+        raise ValueError(str(exc)) from exc
+    if not changed:
         return {"ok": True, "already": True}
-    if row["status"] == "ignored":
-        raise ValueError("这篇论文已经删除了")
-    reg.update_paper(paper_id, trial=0)
+    row = reg.get_paper(paper_id)
     reg.log("info", "Kept from the trial area: now in the library", paper_id)
     if wait:
         _finish_keep(pipeline, paper_id)

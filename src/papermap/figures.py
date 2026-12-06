@@ -23,6 +23,10 @@ CREATE TABLE IF NOT EXISTS figures (
     x0 REAL, y0 REAL, x1 REAL, y1 REAL, legend TEXT, explanation TEXT, model TEXT, created_at TEXT,
     UNIQUE (paper_id, label)
 );
+CREATE TABLE IF NOT EXISTS figure_crops (
+ paper_id INTEGER, revision TEXT, label TEXT, page INTEGER, x0 REAL,y0 REAL,x1 REAL,y1 REAL,
+ PRIMARY KEY(paper_id,revision,label)
+);
 CREATE TABLE IF NOT EXISTS figures_state (paper_id INTEGER PRIMARY KEY, signature TEXT);
 -- The user's drawing references. Keyed by paper and figure label, so a new PDF version keeps them.
 CREATE TABLE IF NOT EXISTS figure_refs (
@@ -236,6 +240,10 @@ def sync(registry: Registry, paper_id: int, pdf: Path) -> int:
                                                       (paper_id, revision))}
         db.execute("DELETE FROM figures WHERE paper_id=?", (paper_id,))
         for f in figs:
+            crop = db.execute("SELECT * FROM figure_crops WHERE paper_id=? AND revision=? AND label=?",
+                              (paper_id, revision, f["label"])).fetchone()
+            if crop:
+                f.update(page=crop["page"], rect=[crop[k] for k in ("x0","y0","x1","y1")])
             old = previous.get(f["label"])
             if old is None:
                 last_id += 1
@@ -251,7 +259,10 @@ def image(pdf: Path, fig, cache_dir: Path, scale: float = 2.0) -> Path:
     revision = fig["revision"]
     if document_revision(pdf) != revision:
         raise ValueError(STALE_FIGURE)
-    out = cache_dir / str(fig["paper_id"]) / revision / f"{fig['id']}-{scale}.png"
+    import hashlib
+    bounds = tuple(fig[k] for k in ("page", "x0", "y0", "x1", "y1"))
+    crop_key = hashlib.sha256(repr(bounds).encode()).hexdigest()[:16]
+    out = cache_dir / str(fig["paper_id"]) / revision / f"{fig['id']}-{scale}-{crop_key}.png"
     if out.exists():
         return out
     with pymupdf.open(pdf) as doc:
@@ -264,6 +275,27 @@ def image(pdf: Path, fig, cache_dir: Path, scale: float = 2.0) -> Path:
         tmp.write_bytes(data)
         tmp.replace(out)
     return out
+
+
+def replace_crop(registry, pdf, fig, page, rect):
+    from .evidence import validate_rects
+    with pymupdf.open(pdf) as doc:
+        if type(page) is not int or not 0 <= page < len(doc):
+            raise ValueError("页码无效。")
+        bounds = doc[page].rect
+        region = validate_rects([rect], bounds.width, bounds.height)[0]
+        if min(region[2]-region[0], region[3]-region[1]) < 2:
+            raise ValueError("请重新框选图表区域。")
+    with registry.transaction() as conn:
+        if document_revision(pdf) != fig["revision"]:
+            raise ValueError(STALE_FIGURE)
+        changed = conn.execute("UPDATE figures SET page=?,x0=?,y0=?,x1=?,y1=?,explanation=NULL,model=NULL WHERE id=? "
+                               "AND EXISTS(SELECT 1 FROM figures_state WHERE paper_id=? AND signature=?)",
+                               (page,*region,fig["id"],fig["paper_id"],fig["revision"]))
+        if not changed.rowcount:
+            raise ValueError(STALE_FIGURE)
+        conn.execute("INSERT OR REPLACE INTO figure_crops VALUES(?,?,?,?,?,?,?,?)",
+                     (fig["paper_id"],fig["revision"],fig["label"],page,*region))
 
 
 def chat_attachment(registry: Registry, paper_id: int, pdf: Path | None, figure_id: int, revision: str,
@@ -293,9 +325,9 @@ def explain(config: Config, registry: Registry, llm: LLMClient, fig, png: bytes)
     p = registry.get_paper(fig["paper_id"])
     user = f"Paper: {p['title']}\nFigure: {fig['label']}\nLegend: {fig['legend']}"
     res = llm.chat_text(EXPLAIN, user, purpose="figure", paper_id=fig["paper_id"], max_tokens=2500, images=[png])
-    updated = registry.execute("UPDATE figures SET explanation=?, model=? WHERE id=? AND paper_id=? AND "
-                               "EXISTS (SELECT 1 FROM figures_state WHERE paper_id=? AND signature=?)",
-                               (res.raw, res.model, fig["id"], fig["paper_id"], fig["paper_id"], fig["revision"]))
+    updated = registry.execute("UPDATE figures SET explanation=?, model=? WHERE id=? AND paper_id=? AND page=? "
+                               "AND x0=? AND y0=? AND x1=? AND y1=? AND EXISTS (SELECT 1 FROM figures_state WHERE paper_id=? AND signature=?)",
+                               (res.raw, res.model, fig["id"], fig["paper_id"], fig["page"], *(fig[k] for k in ("x0","y0","x1","y1")), fig["paper_id"], fig["revision"]))
     if not updated.rowcount:
         raise ValueError(STALE_FIGURE)
     return res.raw

@@ -14,6 +14,12 @@ from typing import Any, Iterator
 from .extension_events import SCHEMA as EXTENSION_SCHEMA
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS library_merges (
+    kind TEXT NOT NULL, source TEXT NOT NULL, target TEXT NOT NULL, journal TEXT NOT NULL,
+    PRIMARY KEY(kind,source)
+);
+CREATE TABLE IF NOT EXISTS handbook_fields (slug TEXT PRIMARY KEY, field TEXT NOT NULL);
+
 CREATE TABLE IF NOT EXISTS papers (
     id INTEGER PRIMARY KEY,
     doi TEXT UNIQUE,
@@ -310,6 +316,8 @@ class Registry:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        self._workers = set()
+        self._closing = False
         self.conn = sqlite3.connect(self.db_path, check_same_thread=False, timeout=30)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA journal_mode=WAL")
@@ -330,7 +338,30 @@ class Registry:
                 if col not in have:
                     self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
 
+    def start_worker(self, target, name):
+        """Keep the connection open until its background writer has finished."""
+        def run():
+            try:
+                target()
+            finally:
+                with self._lock:
+                    self._workers.discard(threading.current_thread())
+
+        with self._lock:
+            if self._closing:
+                return False
+            worker = threading.Thread(target=run, daemon=True, name=name)
+            self._workers.add(worker)
+            worker.start()
+            return True
+
     def close(self) -> None:
+        with self._lock:
+            self._closing = True
+            workers = list(self._workers)
+        for worker in workers:
+            if worker is not threading.current_thread():
+                worker.join()
         with self._lock:
             self.conn.close()
 

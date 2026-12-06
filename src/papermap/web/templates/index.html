@@ -45,6 +45,7 @@
       <div id="paper_list" data-selected="{{ selected or '' }}" data-c="{{ c }}">{% include "_paper_list.html" %}</div>
     </div>
   </section>
+  {% if not request.state.remote %}<div class="desk-divider" data-resize-pane="papers" tabindex="0" role="separator" aria-orientation="vertical" aria-controls="paper-list-pane" aria-label="{{ _('调整论文列表宽度') }}"></div>{% endif %}
   <section class="detail-pane" id="detail">
     {% if p is defined and p %}{% include "_paper_panel.html" %}
     {% else %}

@@ -78,9 +78,9 @@ function toolbar(editor, opts) {
   btn("&lt;/&gt;", "行内代码", () => c().toggleCode().run(), () => editor.isActive("code"));
   btn("{ }", "代码块", () => c().toggleCodeBlock().run(), () => editor.isActive("codeBlock"));
   sep();
-  btn("🔗", "链接", () => {
+  btn("🔗", "链接", async () => {
     const prev = editor.getAttributes("link").href || "";
-    const url = prompt(tr("链接地址（留空则移除链接）"), prev);
+    const url = await window.pmPrompt(tr("链接地址（留空则移除链接）"), prev);
     if (url === null) return;
     if (!url.trim()) c().unsetLink().run(); else c().extendMarkRange("link").setLink({ href: url.trim() }).run();
   }, () => editor.isActive("link"));

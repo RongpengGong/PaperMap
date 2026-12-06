@@ -12,6 +12,8 @@
     <span class="grow"></span>
     {% if not request.state.remote %}
     <label class="small">{{ _("费用上限") }} $<input type="number" id="sq_cap" min="0" max="50" step="0.1" value="{{ run.cap_usd }}" style="width:5em"></label>
+    {% endif %}
+    {% if not request.state.remote or phone_stop %}
     <button type="button" class="secondary" id="sq_stop">{{ _("停止") }}</button>
     {% endif %}
   </div>

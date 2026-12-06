@@ -1,0 +1,4 @@
+<details class="card" data-policy><summary>{{ _("队长调度授权") }}</summary>
+{% for key,label,value,lo,hi in [('depth','自主拆会深度',2,0,5),('groups','子会议总数',12,1,1000),('parallel','同时运行组数',2,1,100),('budget','模型调用额度',80,1,10000)] %}
+<label>{{ _(label) }} <input type="number" data-limit="{{ key }}" value="{{ work.policy[key] if work else value }}" min="{{ lo }}" max="{{ hi }}"></label>{% endfor %}
+{% if room %}<span>已用 {{ work.calls }} 次</span> <button type="button" data-work="policy">{{ _("保存授权") }}</button>{% endif %}</details>

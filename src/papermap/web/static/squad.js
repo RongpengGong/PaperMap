@@ -227,13 +227,13 @@
       if (!text) return;
       $("sq_send").disabled = true;
       try { await post(`/api/squads/${id}/message`, { to: $("sq_to").value, text }); $("sq_text").value = ""; poll(); }
-      catch (err) { alert(err.message); }
+      catch (err) { await window.pmAlert(err.message); }
       $("sq_send").disabled = false;
     };
     $("sq_send").addEventListener("click", send);
     $("sq_text").addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); send(); } });
-    $("sq_stop").addEventListener("click", async () => { try { await post(`/api/squads/${id}/stop`, {}); poll(); } catch (err) { alert(err.message); } });
-    $("sq_cap").addEventListener("change", async () => { try { await post(`/api/squads/${id}/cap`, { cap_usd: $("sq_cap").value }); poll(); } catch (err) { alert(err.message); } });
+    $("sq_cap").addEventListener("change", async () => { try { await post(`/api/squads/${id}/cap`, { cap_usd: $("sq_cap").value }); poll(); } catch (err) { await window.pmAlert(err.message); } });
   }
+  $("sq_stop")?.addEventListener("click", async () => { try { await post(`/api/squads/${id}/stop`, {}); poll(); } catch (err) { await window.pmAlert(err.message); } });
   poll();
 })();

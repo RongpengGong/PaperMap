@@ -1,0 +1,650 @@
+"""User-chaired discussions that reuse the computer's squad members and model roster."""
+
+from __future__ import annotations
+
+import json
+import socket
+import threading
+
+import pymupdf
+from fastapi import HTTPException, Request
+from starlette.concurrency import run_in_threadpool
+
+from uuid import uuid4
+from . import meeting_materials
+from .. import meeting_sync
+from .. import chat
+from ..registry import now_iso
+from ..squad import models, teams
+
+
+SPACES = {
+    "weekly": ("周常复盘", "回顾本周进展，排定下周优先事项。", ("reader", "minutes")),
+    "group": (
+        "Group Meeting · 课题组会",
+        "讨论课题进度、关键结果和下一步决策。",
+        ("critic", "minutes"),
+    ),
+    "seminar": (
+        "文献 Seminar",
+        "围绕论文主张、主图和证据展开讨论。",
+        ("reader", "figures", "opposition"),
+    ),
+    "design": ("实验设计讨论", "推敲对照、样本量和可行性。", ("replication", "critic")),
+    "writing": (
+        "论文写作会",
+        "梳理论证、图序和待修改的段落。",
+        ("writer", "comparison", "critic"),
+    ),
+    "general": ("自由讨论", "自定议题和参会成员。", ()),
+}
+
+
+def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_status):
+    db.execute("""CREATE TABLE IF NOT EXISTS meetings(
+        id INTEGER PRIMARY KEY, title TEXT NOT NULL, source TEXT NOT NULL, members TEXT NOT NULL,
+        closed INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS meeting_turns(
+        id INTEGER PRIMARY KEY, room INTEGER NOT NULL REFERENCES meetings(id), speaker TEXT NOT NULL,
+        model TEXT NOT NULL, text TEXT NOT NULL, created TEXT NOT NULL)""")
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS meeting_turns_room ON meeting_turns(room,id)"
+    )
+    with db.transaction() as conn:
+        meeting_columns = {
+            row["name"] for row in conn.execute("PRAGMA table_info(meetings)")
+        }
+        if "space" not in meeting_columns:
+            conn.execute(
+                "ALTER TABLE meetings ADD COLUMN space TEXT NOT NULL DEFAULT 'general'"
+            )
+        for column in ("chair_model", "chair_effort"):
+            if column not in meeting_columns:
+                conn.execute(f"ALTER TABLE meetings ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+        if "material_refs" not in meeting_columns:
+            conn.execute("ALTER TABLE meetings ADD COLUMN material_refs TEXT NOT NULL DEFAULT '[]'")
+        if "ended" not in meeting_columns:
+            conn.execute(
+                "ALTER TABLE meetings ADD COLUMN ended TEXT NOT NULL DEFAULT ''"
+            )
+        if "kind" not in {
+            row["name"] for row in conn.execute("PRAGMA table_info(meeting_turns)")
+        }:
+            conn.execute(
+                "ALTER TABLE meeting_turns ADD COLUMN kind TEXT NOT NULL DEFAULT 'speech'"
+            )
+            conn.execute(
+                "UPDATE meeting_turns SET kind='summary' WHERE speaker='会议纪要'"
+            )
+    meeting_sync.migrate(db)
+    writing = set()
+    closing = set()
+    lock = threading.RLock()
+
+    def access(request):
+        if request.state.remote:
+            share = share_status()
+            if not (share.get("web") and share.get("processing")):
+                raise HTTPException(403, "请在电脑上开启页面共享与生成授权。")
+
+    roster_lock = threading.Lock()
+
+    def roster(remote):
+        with roster_lock:
+            return models.roster(config, probe=True)
+
+    def library():
+        settings = models.settings(config)
+        rows = [
+            teams.member_view(db, k, settings, tr) for k in teams.builtin_members()
+        ] + teams.agents(db)
+        for row in rows:
+            candidates = (
+                row["models"]
+                or (settings["roles"].get(row["base"]) or {}).get("candidates")
+                or []
+            )
+            row["model"] = candidates[0]["model"] if candidates else "main"
+        return rows
+
+    def room_data(rid):
+        if not 0 < rid < 2**63:
+            raise HTTPException(404, "找不到会议。")
+        row = db.one("SELECT * FROM meetings WHERE id=?", (rid,))
+        if not row or row["deleted"]:
+            raise HTTPException(404, "找不到会议。")
+        return {**dict(row), "members": json.loads(row["members"]), "material_refs": json.loads(row["material_refs"])}
+
+    def turns(rid):
+        return [
+            dict(t)
+            for t in db.query(
+                "SELECT * FROM meeting_turns WHERE room=? ORDER BY id", (rid,)
+            )
+        ]
+
+    def append(rid, speaker, model, text, kind="speech"):
+        db.execute(
+            "INSERT INTO meeting_turns(room,speaker,model,text,created,kind) VALUES(?,?,?,?,?,?)",
+            (rid, speaker, model, text, now_iso(), kind),
+        )
+
+    from ..meeting_chair import Chair, CITATIONS
+    chair = Chair(config, db, pipeline, library, roster, room_data, turns, append, lock)
+    chair.authorized = lambda: bool(share_status().get("processing") and share_status().get("web"))
+
+    from ..meeting_work import MeetingWork
+    work = MeetingWork(db, chair, room_data, turns, append, library, lock)
+    chair.work = work
+
+    @app.get("/api/meetings/{rid}/children")
+    def child_count(request: Request, rid: int):
+        if request.state.remote:
+            raise HTTPException(403)
+        room_data(rid)
+        return {"children": bool(db.one("SELECT 1 FROM meetings WHERE parent_id=? AND deleted=''", (rid,)))}
+
+    @app.post("/api/meetings/{rid}/work/{action}")
+    async def meeting_work(request: Request, rid: int, action: str):
+        if request.state.remote:
+            raise HTTPException(403)
+        data = await json_body(request)
+        try:
+            return await run_in_threadpool(work.action, rid, action, data)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.post("/api/meeting-account/{action}")
+    async def computer_account(request: Request, action: str):
+        access(request)
+        await json_body(request)
+        from ..antigravity_cli import get_cli
+
+        client = get_cli(config.data_dir)
+        if action == "status":
+            state = await run_in_threadpool(client.status, refresh=True)
+            models.forget()
+        elif action == "login":
+            state = await run_in_threadpool(client.start_login)
+        else:
+            raise HTTPException(404)
+        return {
+            "ready": bool(state.get("ready")),
+            "computer": socket.gethostname(),
+            "message": state.get("message", ""),
+            "ok": state.get("ok", True),
+        }
+
+    @app.get("/meetings")
+    async def meetings_page(
+        request: Request, paper: int = 0, accounts: bool = False, space: str = ""
+    ):
+        access(request)
+        if space and space not in SPACES:
+            raise HTTPException(404, "会议室不存在。")
+        selected_paper = db.get_paper(paper) if 0 < paper < 2**63 else None
+        return render(
+            request,
+            "meetings.html",
+            room=None,
+            spaces=SPACES,
+            space=space,
+            counts={
+                r["space"]: r["n"]
+                for r in db.query(
+                    "SELECT space,count(*) AS n FROM meetings WHERE deleted='' AND parent_id IS NULL GROUP BY space"
+                )
+            },
+            meeting_rows=db.query(
+                "SELECT id,title,closed,created FROM meetings WHERE space=? AND deleted='' AND parent_id IS NULL ORDER BY created DESC,id DESC",
+                (space,),
+            ),
+            trash=db.query("SELECT id,title FROM meetings WHERE space=? AND deleted!='' AND NOT EXISTS "
+                           "(SELECT 1 FROM meetings p WHERE p.id=meetings.parent_id AND p.deleted=meetings.deleted)", (space,)) if not request.state.remote else [],
+            members=library() if space else [],
+            accounts=accounts,
+            options=await run_in_threadpool(roster, request.state.remote)
+            if space and request.state.remote
+            else [],
+            paper=paper,
+            initial_material=meeting_materials.paper_ref(selected_paper) if selected_paper and selected_paper["status"] != "ignored" else None,
+            papers=db.query(
+                "SELECT id,title FROM papers WHERE status='done' ORDER BY id DESC"
+            )
+            if space and request.state.remote
+            else [],
+        )
+
+    @app.get("/api/meetings/materials")
+    def materials(request: Request, kind: str, q: str = "", group: str = "", offset: int = 0):
+        if request.state.remote:
+            raise HTTPException(403)
+        return meeting_materials.search(config, db, kind, q, group, offset)
+
+    @app.get("/api/meetings/models")
+    def meeting_models(request: Request):
+        access(request)
+        return [{"key": m["key"], "label": m["label"], "efforts": m.get("efforts") or [],
+                 "billing": m["billing"], "provider": m["provider"]} for m in roster(request.state.remote)]
+
+    @app.get("/meetings/{rid}")
+    def meeting_page(request: Request, rid: int):
+        access(request)
+        room = room_data(rid)
+        history = turns(rid)
+        summary = next(
+            (t["text"] for t in reversed(history) if t["kind"] == "summary"), ""
+        )
+        return render(
+            request,
+            "meetings.html",
+            room=room,
+            work=work.view(rid) if not request.state.remote else {},
+            candidates=library() if not request.state.remote else [],
+            turns=history,
+            summary=summary,
+            spaces=SPACES,
+        )
+
+    @app.get("/api/meetings/{rid}/updates")
+    def updates(request: Request, rid: int, after: int = 0):
+        access(request)
+        room = room_data(rid)
+        changes = [
+            dict(t)
+            for t in db.query(
+                "SELECT * FROM meeting_turns WHERE room=? AND id>? ORDER BY id",
+                (rid, after),
+            )
+        ]
+        jobs = db.query(
+            "SELECT done,error FROM meeting_requests WHERE room=? ORDER BY done,rowid DESC LIMIT 1",
+            (rid,),
+        )
+        return {
+            "turns": changes,
+            "closed": bool(room["closed"]),
+            "members": [(m["key"],m["name"]) for m in room["members"]],
+            **({"assignments": [{"name": m["name"], "task": m.get("task") or m.get("duty", "")} for m in room["members"]],
+                "chairActive": rid in chair.running,
+                "branches": work.branches(work.lineage(rid)[-1]["id"])} if not request.state.remote else {}),
+            "processing": (
+                "等待承办手机打开会议室处理"
+                if not jobs[0]["done"]
+                else jobs[0]["error"]
+            )
+            if jobs
+            else "",
+        }
+
+    def paper_source(paper_id):
+        try:
+            pid = int(paper_id)
+            row = db.get_paper(pid)
+            if not row or row["status"] == "ignored":
+                raise ValueError("paper unavailable")
+            parts = []
+            if row["kb_path"]:
+                card = config.knowledge_dir / row["kb_path"]
+                if card.is_file() and card.resolve().is_relative_to(config.knowledge_dir.resolve()):
+                    with card.open(encoding="utf-8") as stream:
+                        parts.append(stream.read(6000))
+            pdf = pipeline.pdf_for(pid)
+            if pdf:
+                with pymupdf.open(pdf) as document:
+                    remaining = 24000
+                    for i, page in enumerate(document):
+                        excerpt = page.get_text()[:min(6000, remaining)].strip()
+                        if excerpt:
+                            parts.append(f"[p.{i + 1}] {excerpt}")
+                            remaining -= len(excerpt)
+                        if not remaining:
+                            break
+            if not any(parts):
+                raise ValueError("no readable text")
+            return "\n".join(parts)
+        except (TypeError, ValueError, OverflowError, OSError, RuntimeError) as err:
+            raise HTTPException(400, "这篇论文的材料暂时无法读取。") from err
+
+    async def prepare_materials(data, remote):
+        if "materials" in data:
+            if remote:
+                raise HTTPException(403)
+            return await run_in_threadpool(meeting_materials.source_packet, config, db, pipeline, data["materials"], paper_source)
+        if data.get("paper"):
+            return [], await run_in_threadpool(paper_source, data["paper"])
+        return [], meeting_sync.field(data, "source", 32000)
+
+    @app.post("/api/meetings/recommend")
+    async def recommend(request: Request):
+        if request.state.remote:
+            raise HTTPException(403)
+        data = await json_body(request)
+        return await recommend_plan(data, False)
+
+    async def recommend_plan(data, paired):
+        title = data.get("title")
+        model = data.get("chair")
+        if not isinstance(title, str) or not 0 < len(title.strip()) <= 500 or not isinstance(model, str) or not model:
+            raise HTTPException(400, "请填写议题并选择主持模型。")
+        _, source = await prepare_materials(data, False)
+        try:
+            plan = await run_in_threadpool(chair.recommend, model, title.strip(), source, str(data.get("discussion") or "")[-20000:], paired, data.get("chair_effort", ""))
+            reply = ""
+            if isinstance(plan, dict):
+                reply = str(plan.get("reply") or "")[:4000]
+                plan = plan.get("plan")
+            members = chair.assignments(plan, model, {})
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(502, "主持模型未能完成推荐，请检查模型连接后重试。") from exc
+        return {**({"reply":reply} if reply else {}), "plan": [{"id": "" if m["key"].startswith("guest-") else m["key"],
+                          "name": m["name"], "task": m["task"]} for m in members]}
+
+    @app.post("/api/meetings")
+    async def create(request: Request):
+        access(request)
+        data = await json_body(request)
+        confirmed = data.get("plan") if not request.state.remote else None
+        return await create_room(data, request.state.remote, confirmed=confirmed)
+
+    async def create_room(data, remote, sync_id=None, *, confirmed=None):
+        title = str(data.get("title") or "").strip()
+        space = data.get("space", "general")
+        if not isinstance(space, str) or space not in SPACES:
+            raise HTTPException(400, "请选择会议室。")
+        picks = data.get("members")
+        if (
+            not 0 < len(title) <= 500
+            or not isinstance(picks, dict)
+            or (not picks and not data.get("chair"))
+        ):
+            raise HTTPException(400, "请填写议题并选择参会成员。")
+        available = {r["key"]: r for r in await run_in_threadpool(roster, remote)}
+        chair_model = data.get("chair")
+        if chair_model is not None and (not isinstance(chair_model, str) or (chair_model and chair_model not in available)):
+            raise HTTPException(400, "请选择可用的主持模型。")
+        effort = data.get("chair_effort", "")
+        if not isinstance(effort, str) or (effort and effort not in available.get(chair_model, {}).get("efforts", [])):
+            raise HTTPException(400, "这个模型不支持所选的推理强度")
+        members = []
+        for m in library():
+            if m["key"] in picks:
+                key = picks[m["key"]] or m["model"]
+                if not isinstance(key, str) or key not in available:
+                    raise HTTPException(400, "请为每位成员选择可用的模型。")
+                members.append(
+                    {
+                        "key": m["key"],
+                        "name": m["name"],
+                        "duty": m["brief"] + "\n" + m.get("extra", ""),
+                        "model": key,
+                    }
+                )
+        if len(members) != len(picks):
+            raise HTTPException(400, "成员已变更，请重新选择。")
+        if confirmed is not None:
+            if not chair_model or picks:
+                raise HTTPException(400, "请重新确认主持模型与推荐名单。")
+            try:
+                members = chair.assignments(confirmed, chair_model, {})
+                if sync_id:
+                    for submitted, member in zip(confirmed, members):
+                        chosen = submitted.get("model", chair_model)
+                        if not isinstance(chosen, str) or chosen not in available:
+                            raise ValueError("请选择可用的成员模型。")
+                        member["model"] = chosen
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from exc
+        policy = work.policy(data["policy"]) if "policy" in data and (not remote or sync_id) else {}
+        refs, source = await prepare_materials(data, remote and not sync_id)
+        rid = db.execute(
+            "INSERT INTO meetings(title,source,members,created,space,sync_id,chair_model,chair_effort,material_refs,policy,closed) VALUES(?,?,?,?,?,?,?,?,?,?,0) ON CONFLICT(sync_id) DO NOTHING",
+            (
+                title,
+                source,
+                json.dumps(members, ensure_ascii=False),
+                now_iso(),
+                space,
+                sync_id or uuid4().hex,
+                chair_model or "",
+                effort,
+                json.dumps(refs, ensure_ascii=False),
+                json.dumps(policy),
+            ),
+        )
+        inserted = rid.rowcount > 0
+        rid = rid.lastrowid
+        if sync_id:
+            rid = db.one("SELECT id FROM meetings WHERE sync_id=?", (sync_id,))["id"]
+        if chair_model and inserted:
+            with lock:
+                chair.start(rid, chair_model, remote, confirmed=confirmed is not None)
+        return {"url": f"/meetings/{rid}"}
+
+    @app.post("/api/meetings/{rid}/turn")
+    async def turn(request: Request, rid: int):
+        access(request)
+        return await apply_turn(rid, await json_body(request), request.state.remote)
+
+    async def apply_turn(rid, body, remote):
+        action = body.get("action")
+        with lock:
+            room = room_data(rid)
+            history = turns(rid)
+            if (room["closed"] and action != "summary") or (action not in ("host","pause") or rid not in chair.running) and body.get("after") != (
+                history[-1]["id"] if history else 0
+            ):
+                raise HTTPException(409, "会议已有更新，请刷新后继续。")
+            if action == "summary":
+                if rid in writing:
+                    raise HTTPException(409, "请等当前成员完成发言。")
+                msg = str(body.get("text") or "").strip()
+                if not 0 < len(msg) <= 12000:
+                    raise HTTPException(400, "会议总结需为 1 至 12000 字。")
+                append(rid, "主持人", "", msg, "summary")
+                work.report(rid)
+                return {"turns": turns(rid)}
+            if rid in closing:
+                raise HTTPException(409, "正在生成本场最终总结。")
+            if action == "host":
+                msg = str(body.get("text") or "").strip()
+                if not 0 < len(msg) <= 4000:
+                    raise HTTPException(400, "请输入 1 至 4000 字。")
+                append(rid, "主持人", "", msg)
+                return {"turns": turns(rid)}
+            if action == "pause" and rid in chair.running:
+                chair.running.pop(rid)
+                append(rid, "AI 主持", "", "主持已暂停。", "chair")
+                return {"turns": turns(rid)}
+            if rid in writing or rid in chair.running:
+                raise HTTPException(409, "请等待当前发言或暂停 AI 主持。")
+            if action == "chair" and not room.get("owner"):
+                model = next((m["model"] for m in room["members"] if m["key"] == body.get("key")), None)
+                model = model or next((t["model"] for t in history if t["kind"] == "chair" and t["model"]), "main")
+                chair.start(rid, room["chair_model"] or model, remote, confirmed=bool(room["policy"] != "{}" and room["members"]))
+                return {"turns": turns(rid)}
+            if action == "close":
+                db.execute(
+                    "UPDATE meetings SET closed=1,ended=? WHERE id=?", (now_iso(), rid)
+                )
+                work.report(rid)
+                return {"closed": True}
+            member = next(
+                (m for m in room["members"] if m["key"] == body.get("key")), None
+            )
+            if not member or action not in ("speak", "minutes", "finish"):
+                raise HTTPException(400, "请选择参会成员。")
+            if room.get("owner"):
+                return meeting_sync.enqueue(db, rid, action, member["key"])
+            if action == "finish":
+                if not any(t["kind"] == "speech" for t in history):
+                    raise HTTPException(400, "请先添加发言。")
+                closing.add(rid)
+            writing.add(rid)
+        try:
+
+            def generate():
+                if member["model"] not in {r["key"] for r in roster(remote)}:
+                    raise ValueError("所选模型暂不可用，请检查电脑模型服务。")
+                eff = chat.resolve(
+                    config, member["model"], choices=models.choices(config)
+                )
+                brief = (
+                    "根据已有发言撰写会议纪要，列出共识、分歧与待办。"
+                    if action in ("minutes", "finish")
+                    else member["duty"]
+                    + "\n回应主持人最新问题，联系其他成员已表达的观点。"
+                )
+                log = "\n".join(t["speaker"] + "：" + t["text"] for t in history)
+                context = f"会议室：{SPACES[room['space']][0]}\n议题：{room['title']}\n会议资料：{room['source']}\n会议发言：\n{log[-48000:]}"
+                if room["policy"] != "{}":
+                    return work.generate(rid, member["model"], "你是" + member["name"] + "。" + brief, context, remote=remote)
+                return pipeline.llm.chat_text(
+                    "你是"
+                    + member["name"]
+                    + "。仅依据提供的材料，用中文回答。\n"
+                    + brief + "\n" + CITATIONS,
+                    context,
+                    purpose="meeting",
+                    eff=eff,
+                )
+
+            result = await run_in_threadpool(generate)
+            if not result.raw.strip():
+                raise ValueError("模型返回了空内容。")
+            with lock:
+                current = room_data(rid)
+                if current["generation"] != room["generation"]:
+                    raise HTTPException(409, "会议已变更，请重试。")
+                if action == "finish":
+                    stamp = now_iso()
+                    with db.transaction() as conn:
+                        conn.execute(
+                            "INSERT INTO meeting_turns(room,speaker,model,text,created,kind) VALUES(?,?,?,?,?,'summary')",
+                            (rid, member["name"], result.model, result.raw.strip(), stamp),
+                        )
+                        conn.execute(
+                            "UPDATE meetings SET closed=1,ended=? WHERE id=?", (stamp, rid)
+                        )
+                    work.report(rid)
+                    return {"closed": True}
+                append(
+                    rid,
+                    member["name"],
+                    result.model,
+                    result.raw.strip(),
+                    "summary" if action == "minutes" else "speech",
+                )
+                return {"turns": turns(rid)}
+        except (ValueError, RuntimeError) as err:
+            raise HTTPException(400, str(err)) from err
+        finally:
+            with lock:
+                writing.discard(rid)
+                closing.discard(rid)
+
+    async def paired(body):
+        op = body.get("op")
+        owner = meeting_sync.key(body.get("device"))
+        if owner == "desktop":
+            raise HTTPException(400, "手机标识无效。")
+        if op == "index":
+            return {"rooms": meeting_sync.index(db), "deleted": [r[0] for r in db.query("SELECT sync_id FROM meetings WHERE deleted!=''")] }
+        if op == "roster":
+            options = await run_in_threadpool(roster, True)
+            available = {r["key"] for r in options}
+            return {
+                "options": [
+                    dict(
+                        key=r["key"], label=r["label"], model=r["model"], slot="desktop", efforts=r.get("efforts", [])
+                    )
+                    for r in options
+                ],
+                "members": [
+                    dict(
+                        id=m["key"],
+                        name=m["name"],
+                        duty=m["brief"],
+                        enabled=False,
+                        model=m["model"]
+                        if m["model"] in available
+                        else (options[0]["key"] if options else ""),
+                    )
+                    for m in library()
+                ],
+            }
+        if op == "materials":
+            kind = meeting_sync.field(body, "kind", 16)
+            q = meeting_sync.field(body, "query", 200)
+            group = meeting_sync.field(body, "group", 40)
+            offset = body.get("offset", 0)
+            if type(offset) != int or not 0 <= offset < 2**31:
+                raise HTTPException(400, "资料页码无效。")
+            return meeting_materials.search(config, db, kind, q, group, offset)
+        if op == "sources":
+            refs, text = await prepare_materials(body, False)
+            return {"refs": refs, "text": text}
+        if op == "recommend":
+            return await recommend_plan(body, True)
+        since = body.get("cursor", 0)
+        if type(since) is not int or not 0 <= since < 2**63:
+            raise HTTPException(400, "会议游标无效。")
+        sid = meeting_sync.key(body.get("id"))
+        if op == "push":
+            if not isinstance(body.get("room"), dict) or body["room"].get("id") != sid:
+                raise HTTPException(400, "会议编号不一致。")
+            rid = meeting_sync.push(db, body["room"], owner, SPACES)
+        else:
+            row = db.one("SELECT id,owner FROM meetings WHERE sync_id=?", (sid,))
+            if op == "create" and not row:
+                await create_room({**body, "paper": None}, True, sid, confirmed=body.get("plan"))
+                row = db.one("SELECT id,owner FROM meetings WHERE sync_id=?", (sid,))
+            if not row:
+                raise HTTPException(404, "找不到会议。")
+            rid = row["id"]
+            if op == "work":
+                action = body.get("action")
+                data = body.get("data", {})
+                if not isinstance(data, dict) or not isinstance(action, str):
+                    raise HTTPException(400, "会议任务无效。")
+                if row["owner"] and row["owner"] != owner:
+                    raise HTTPException(403, "请从承办设备处理。")
+                if row["owner"] and action == "resume":
+                    db.execute("UPDATE meetings SET closed=0,ended='' WHERE id=? AND deleted=''", (rid,))
+                    return {"ok": True}
+                try:
+                    result = await run_in_threadpool(work.action, rid, action, data, remote=True)
+                except ValueError as exc:
+                    raise HTTPException(400, str(exc)) from exc
+                if result.get("url"):
+                    cid = int(result["url"].rsplit("/", 1)[1])
+                    result["id"] = db.one("SELECT sync_id FROM meetings WHERE id=?", (cid,))[0]
+                return result
+            if op == "details":
+                r = room_data(rid)
+                view = work.view(rid)
+                ids = {x["id"]: x["sync_id"] for x in db.query("SELECT id,sync_id FROM meetings")}
+                return {"hasChildren":bool(db.one("SELECT 1 FROM meetings WHERE parent_id=? AND deleted=''", (rid,))),"depth":view["depth"], "policy":view["policy"], "calls":view["calls"],
+                        "refs":r["material_refs"], "parent":ids.get(r["parent_id"], ""),
+                        "branches":[{"id":ids[c["id"]], "title":c["title"], "depth":c["depth"]} for c in view["branches"]],
+                        "tasks":[{"id":t["id"], "member":t["member"], "official":bool(t["official"]), "messages":t["messages"]} for t in view["tasks"]]}
+            if op == "turn":
+                await apply_turn(rid, body, True)
+            elif op == "ack":
+                if row["owner"] != owner:
+                    raise HTTPException(403, "请从承办手机确认。")
+                db.execute(
+                    "UPDATE meeting_requests SET done=1,error=? WHERE id=? AND room=?",
+                    (
+                        meeting_sync.field(body, "error", 1000),
+                        meeting_sync.key(body.get("job")),
+                        rid,
+                    ),
+                )
+            elif op not in ("read", "create"):
+                raise HTTPException(400, "会议操作无效。")
+        return meeting_sync.snapshot(db, rid, since)
+
+    return paired

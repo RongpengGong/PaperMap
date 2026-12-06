@@ -3,6 +3,7 @@
 {% block content %}
 <p><a href="/">{{ _("← 返回列表") }}</a> · <span class="chip {{ p.status }}">{{ p.status }}</span>
 {% if p.status_detail %}<span class="muted">{{ p.status_detail }}</span>{% endif %}</p>
+{% if p.status == 'done' %}<p><a class="ghost-btn" href="/meetings?paper={{ p.id }}">{{ _("讨论这篇论文") }}</a></p>{% endif %}
 {% if labels %}<div class="labels">{% for l in labels %}<a class="label {{ l.status }} {{ l.axis }}" href="/field/{{ l.slug }}" title="{{ l.reason or '' }}">{{ fname(l) }} <small>{{ "%.0f"|format(100 * l.confidence) }}%{% if l.status == 'suggested' %} {{ _("· 待审核") }}{% endif %}{% if l.is_primary and l.axis == 'method' %} {{ _("· 主要") }}{% endif %}</small></a>{% endfor %}</div>{% endif %}
 {% if body_html %}
 <div class="card md">{{ body_html|safe }}</div>

@@ -1,0 +1,22 @@
+/* Paired editing surfaces share the palette of the content being edited. */
+:root { --touch-surface:var(--rim-wash),color-mix(in srgb,var(--card) var(--glass-fill),transparent); }
+body :is(dialog,.ctx-menu,.lb-box,.sel-toolbar,.tr-popup,.jump-box,.menu-pop,#toast) {
+  color:var(--fg);background:var(--touch-surface);border:1px solid var(--line);border-radius:16px;
+  box-shadow:var(--popover-shadow);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);
+}
+dialog::backdrop {background:rgb(17 24 39 / .28)}
+.figure-crop-dialog {width:96vw;height:94dvh;padding:8px;box-sizing:border-box}
+.figure-crop-dialog[open] {display:flex;flex-direction:column;gap:6px}
+.figure-crop-dialog button {align-self:flex-start;margin:0}
+.figure-crop-dialog iframe {flex:1;min-height:0;width:100%;border:0;border-radius:12px}
+.field-tile { -webkit-touch-callout:none; }
+.field-tile.merge-target {outline:3px solid var(--accent)}
+@media (prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active) {
+  body :is(dialog,.ctx-menu,.lb-box,.sel-toolbar,.tr-popup,.jump-box,.menu-pop,#toast) {
+    background:var(--card);-webkit-backdrop-filter:none;backdrop-filter:none;
+  }
+}
+html[data-reduce-glass] {--touch-surface:var(--card)}
+html[data-reduce-glass] body :is(dialog,.ctx-menu,.lb-box,.sel-toolbar,.tr-popup,.jump-box,.menu-pop,#toast) {
+  -webkit-backdrop-filter:none;backdrop-filter:none;
+}

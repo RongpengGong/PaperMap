@@ -560,6 +560,50 @@ window.pmSquadLive = (() => {
       try { localStorage.setItem("pm_ai_drawer", on ? "1" : "0"); } catch (e) { /* private mode */ }
       if (on) { init(drawer); box._pmLoad(); setTimeout(() => drawer.querySelector("[data-chat-text]").focus(), 50); }
     };
+    if (!document.body.classList.contains("remote-touch")) {
+      let position, drag, suppressClick = false;
+      const clamp = value => Math.max(0, Math.min(1, value));
+      try {
+        const saved = JSON.parse(localStorage.getItem("pm_ai_position"));
+        if (Number.isFinite(saved?.x) && Number.isFinite(saved?.y)) position = saved;
+      } catch { /* Storage is optional. */ }
+      function place(x, y) {
+        const width = Math.max(1, innerWidth - fab.offsetWidth - 16);
+        const height = Math.max(1, innerHeight - fab.offsetHeight - 16);
+        if (x !== undefined) position = {x: clamp((x - 8) / width), y: clamp((y - 8) / height)};
+        if (position && !fab.hidden) Object.assign(fab.style, {
+          left: (8 + width * clamp(position.x)) + "px", top: (8 + height * clamp(position.y)) + "px",
+          right: "auto", bottom: "auto"
+        });
+      }
+      place();
+      window.addEventListener("resize", () => place());
+      fab.addEventListener("pointerdown", event => {
+        if (event.button !== 0 || !event.isPrimary) return;
+        const rect = fab.getBoundingClientRect();
+        drag = {id:event.pointerId, x:event.clientX, y:event.clientY, left:rect.left, top:rect.top};
+        suppressClick = false;
+        fab.setPointerCapture(event.pointerId);
+      });
+      fab.addEventListener("pointermove", event => {
+        if (drag?.id !== event.pointerId) return;
+        const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+        if (!suppressClick && Math.hypot(dx, dy) < 6) return;
+        suppressClick = true;
+        place(drag.left + dx, drag.top + dy);
+      });
+      fab.addEventListener("lostpointercapture", () => {
+        if (drag && suppressClick) {
+          try { localStorage.setItem("pm_ai_position", JSON.stringify(position)); } catch {}
+        }
+        drag = null;
+      });
+      fab.addEventListener("click", event => {
+        if (suppressClick && event.detail) event.stopImmediatePropagation();
+        suppressClick = false;
+      });
+      new ResizeObserver(() => place()).observe(fab);
+    }
     fab.addEventListener("click", () => open(true));
     document.getElementById("ai_drawer_close").addEventListener("click", () => open(false));
     let again = false;

@@ -85,6 +85,7 @@ def test_the_whole_library_is_shared_and_the_secret_lifetime(phone_controls, reg
     nav = page.all(lambda n: n.attrs.get("data-settings-link") == "mobile")[0]
     assert nav.attrs["aria-current"] == "page"
     mobile = page.all(lambda n: n.attrs.get("data-settings-panel") == "mobile")[0]
+    assert nav.text().strip() == mobile.attrs["aria-label"] == "手机配对"
     assert "hidden" not in mobile.attrs
     assert not mobile.all(lambda n: n.attrs.get("name") == "paper_id")  # the phone picks, not the computer
     assert "共享整个文献库（现在 2 篇" in mobile.text()
@@ -94,6 +95,7 @@ def test_the_whole_library_is_shared_and_the_secret_lifetime(phone_controls, reg
     start = web.post("/settings/mobile/start", headers=FRAGMENT, data={"csrf": tok, "address": controls.ips[0]})
     assert start.status_code == 200 and "no-store" in start.headers["cache-control"]
     assert controls.shared and "整个文献库" in start.text and "「我的笔记」（手机上只读）" in start.text
+    assert "扫描电脑二维码" in start.text and "鸿蒙" not in start.text
     assert "Selected work" not in start.text  # no title list on the share page
     qr = nodes(start.text).all(lambda n: n.tag == "textarea")[0].text()
     assert json.loads(qr) == controls.code

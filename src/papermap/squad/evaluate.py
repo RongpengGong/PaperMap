@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS squad_model_reviews (
 );
 """
 ROLE_JOBS = {
+    **{key: duty for key, (_, duty) in models.ADDITIONAL_MEMBERS.items()},
     "lead": "plans the work as a task board and decides when the team is done (few calls, needs judgement)",
     "searcher": "runs many library and literature searches and ranks hits (many calls, little reasoning)",
     "screener": "screens new paper candidates against the researcher's questions (many calls, little reasoning)",

@@ -300,16 +300,24 @@
     const samePaper = old?.dataset.paper === String(id);
     const drawer = samePaper && old.querySelector("[data-paper-chat-drawer]");
     const freshDrawer = next.querySelector("[data-paper-chat-drawer]");
+    const preserveUpload = () => {
+      const picked = samePaper && old.querySelector("[data-supplement-upload] input[type=file]");
+      if (picked?.files?.length) next.querySelector("[data-supplement-upload]")?.replaceWith(picked.form);
+    };
     if (samePaper && old.querySelector(".pdf-col iframe[src]") && next.querySelector(".pdf-col")) {
       // Keep the live PDF and conversation while updating the paper's metadata.
       // never take away a note that is being written (focused or not)
       const typing = (document.activeElement && document.activeElement.closest(".side-col .ProseMirror, .side-col textarea"))
         || old.querySelector(".note-compose.writing, .note-card.editing, .card-editing");
       old.querySelector(".panel-head").replaceWith(next.querySelector(".panel-head"));
-      if (!typing) old.querySelector(".side-col").replaceWith(next.querySelector(".side-col"));
+      if (!typing) {
+        preserveUpload();
+        old.querySelector(".side-col").replaceWith(next.querySelector(".side-col"));
+      }
       if (!drawer && freshDrawer) old.querySelector(".paper-workbench").append(freshDrawer);
       if (drawer && !freshDrawer) drawer.remove();
     } else {
+      preserveUpload();
       old?._pmNotes?.leave();  // save the note being written before the panel goes
       if (drawer && freshDrawer) freshDrawer.replaceWith(drawer);
       detail.replaceChildren(next);
@@ -483,12 +491,26 @@
         document.addEventListener("pointermove", move); document.addEventListener("pointerup", up);
       });
     }
+    const view = panel.querySelector("[data-paper-view]");
+    view?.addEventListener("change", async () => {
+      view.disabled = true;
+      try {
+        const result = await api(`/api/papers/${id}/screen-lens`, {lens: Number(view.value)});
+        if (!result.ok) throw Error(result.message || t("保存失败"));
+        view.dataset.selected = String(result.selected);
+        panel.querySelector("[data-view-score]").textContent = result.rating ?
+          t("AI 评分") + " " + result.rating.score.toFixed(1) + " / 10" : result.selected ? t("待评分") : "";
+        panel.querySelector("[data-view-reason]").textContent = result.rating?.reason || "";
+      } catch (error) {
+        view.value = view.dataset.selected; window.pmToast(error.message || t("保存失败"));
+      } finally {view.disabled = false;}
+    });
     const purposeBox = panel.querySelector("[data-purposes]");
     purposeBox && purposeBox.addEventListener("click", async e => {
       const chip = e.target.closest("[data-purpose]"), add = e.target.closest("[data-purpose-add]");
       if (chip) {
         const on = !chip.classList.contains("on");
-        if ((await api("/api/purposes", { paper_ids: [id], tag: chip.dataset.purpose, on })).ok) { chip.classList.toggle("on", on); refreshSidebarCounts(); }
+        if ((await api("/api/purposes", { paper_ids: [id], tag: chip.dataset.purpose, on })).ok) { chip.classList.toggle("on", on); chip.setAttribute("aria-pressed", String(on)); refreshSidebarCounts(); }
       } else if (add) {
         const tag = await dialog(t("自定义用途（例如：基金申请、综述第 3 节）："), { input: true, okText: t("添加") });
         if (tag && (await api("/api/purposes", { paper_ids: [id], tag, on: true })).ok) openPaper(id, false), refreshSidebarCounts();
@@ -590,20 +612,73 @@
 
   // ------------------------------------------------------- groups (collections)
   const modal = document.getElementById("modal");
-  function dialog(msg, { input = false, value = "", okText = t("确定"), danger = false } = {}) {
+  const desktopDialog = modal?.tagName === "DIALOG";
+  let dialogQueue = Promise.resolve();
+  function dialog(msg, { input = false, value = "", okText = t("确定"), danger = false, notice = false, allowEmpty = false } = {}) {
     if (!modal) return Promise.resolve(null);
-    return new Promise(resolve => {
+    const show = () => new Promise(resolve => {
       const inp = document.getElementById("modal_input"), ok = document.getElementById("modal_ok");
-      document.getElementById("modal_msg").textContent = msg;
-      inp.hidden = !input; inp.value = value; ok.textContent = okText; ok.className = danger ? "ghost" : "";
-      modal.hidden = false; (input ? inp : ok).focus(); if (input) inp.select();
-      const done = v => { modal.hidden = true; ok.onclick = cancel.onclick = inp.onkeydown = null; resolve(v); };
       const cancel = document.getElementById("modal_cancel");
-      ok.onclick = () => done(input ? inp.value.trim() || null : true);
-      cancel.onclick = () => done(input ? null : false);
-      inp.onkeydown = e => { if (e.key === "Enter") ok.click(); if (e.key === "Escape") cancel.click(); };
+      document.getElementById("modal_msg").textContent = msg;
+      inp.hidden = !input;
+      inp.value = value;
+      cancel.hidden = notice;
+      ok.textContent = okText;
+      ok.className = danger ? "ghost" : "";
+      const finish = accepted => {
+        ok.onclick = cancel.onclick = inp.onkeydown = modal.onclose = null;
+        if (!desktopDialog) modal.hidden = true;
+        if (!input) resolve(accepted);
+        else if (!accepted) resolve(null);
+        else resolve(allowEmpty ? inp.value : inp.value.trim() || null);
+      };
+      const close = accepted => {
+        if (desktopDialog) modal.close(accepted ? "ok" : "");
+        else finish(accepted);
+      };
+      ok.onclick = () => close(true);
+      cancel.onclick = () => close(false);
+      inp.onkeydown = e => {
+        if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); ok.click(); }
+        if (!desktopDialog && e.key === "Escape") cancel.click();
+      };
+      if (desktopDialog) {
+        modal.returnValue = "";
+        modal.onclose = () => finish(modal.returnValue === "ok");
+        modal.showModal();
+      } else modal.hidden = false;
+      (input ? inp : ok).focus();
+      if (input) inp.select();
     });
+    const answer = dialogQueue.then(show);
+    dialogQueue = answer.catch(() => {});
+    return answer;
   }
+  window.pmConfirm = msg => desktopDialog ? dialog(msg) : window.confirm(msg);
+  window.pmPrompt = (msg, value) => desktopDialog ? dialog(msg, { input: true, value, allowEmpty: true }) : window.prompt(msg, value);
+  window.pmAlert = msg => desktopDialog ? dialog(msg, { notice: true }) : window.alert(msg);
+
+  // Replay only the approved submission, with its original submitter and action.
+  const pendingForms = new WeakSet(), approvedForms = new WeakSet();
+  document.addEventListener("submit", async event => {
+    const form = event.target, button = event.submitter;
+    const message = button?.dataset.confirmMessage || form.dataset.confirmMessage;
+    if (!message || approvedForms.has(form)) return;
+    if (!desktopDialog && window.confirm(message)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (!desktopDialog || pendingForms.has(form)) return;
+    pendingForms.add(form);
+    try {
+      if (await dialog(message) && form.isConnected && (!button || button.form === form)) {
+        approvedForms.add(form);
+        form.requestSubmit(button || undefined);
+      }
+    } finally {
+      pendingForms.delete(form);
+      approvedForms.delete(form);
+    }
+  }, true);
   window.pmDeletePapers = async ids => {
     const msg = ids.length > 1 ? `${t("删除所选的")} ${ids.length} ${t("篇论文？")}` : t("删除这篇论文？");
     const ok = await dialog(msg + "\n\n" + t("它的 PDF 副本、卡片、笔记和译文会移到 PaperMap 的回收站文件夹，并从列表、学科页和知识地图里去掉。入口文件夹里的原文件不动，以后也不会被重新导入。在论文列表的筛选里选「已删除 / 已忽略」可以恢复。"), { okText: t("删除"), danger: true });
@@ -691,7 +766,7 @@
   const lbExplain = document.getElementById("lb_explain"), lbClose = document.getElementById("lb_close");
   let lbFig = null, lbOpener = null, detailsRequest = null, verifiedFigure = null;
   const hasRevision = f => typeof f.revision === "string" && /^[a-f0-9]{64}$/i.test(f.revision);
-  const figureImage = (f, scale) => `/api/figure/${f.id}.png?scale=${scale}`
+  const figureImage = (f, scale) => `/api/figure/${f.id}.png?scale=${scale}&crop=1`
     + (hasRevision(f) ? "&revision=" + encodeURIComponent(f.revision) : "");
   function paintFigure(f) {
     document.getElementById("lb_title").textContent = f.label + (f.paper ? " · " + f.paper : "");
@@ -761,7 +836,7 @@
     const request = fetch(`/api/figures/${f.paper_id}`).then(async response => {
       if (!response.ok) throw new Error(t("网络错误"));
       const figures = await response.json();
-      const found = figures.find(item => item.id === f.id && item.label === f.label && item.page === f.page);
+      const found = figures.find(item => item.id === f.id && item.label === f.label);
       if (!found || !hasRevision(found) || (hasRevision(f) && f.revision !== found.revision))
         throw new Error(t("图表已更新，请刷新页面后重新打开。"));
       if (f === lbFig) { Object.assign(f, found); verifiedFigure = f; paintFigure(f); }
@@ -799,6 +874,57 @@
     else { lbAsk.focus({ preventScroll: true }); fullFigure(lbFig).catch(() => {}); }
   }
   window.pmOpenFigure = openFigure;
+  function refreshCrop(row) {
+    if(lbFig?.id===row.id && (!lbFig.revision || lbFig.revision===row.revision)){
+      Object.assign(lbFig,row);
+      verifiedFigure=lbFig;
+      paintFigure(lbFig);
+    }
+    for (const box of document.querySelectorAll('[data-figures]')) {
+      const match=box._figures?.find(f=>f.id===row.id);
+      if(match) Object.assign(match,row);
+    }
+    for(const img of document.querySelectorAll('img[src*="/api/figure/'+row.id+'.png"]')) {
+      const u=new URL(img.src); u.searchParams.set('refresh',Date.now()); img.src=u;
+      const card=img.closest('[data-fig]');
+      if(card) card.dataset.fig=JSON.stringify({...JSON.parse(card.dataset.fig), ...row});
+    }
+  }
+  window.addEventListener('storage',async event=>{
+    if(event.key!=='pm-figure-replaced' || !event.newValue)return;
+    try {
+      const {paper,id}=JSON.parse(event.newValue);
+      const rows=await (await fetch('/api/figures/'+paper)).json();
+      const row=rows.find(f=>f.id===id);
+      if(row) refreshCrop(row);
+    } catch { /* Reopening the figure also resolves the current revision. */ }
+  });
+  const recrop = document.querySelector('#lb_recrop');
+  if (recrop) recrop.onclick = async () => {
+    try {
+      const f = await fullFigure(lbFig);
+      const dialog = document.createElement('dialog'), frame = document.createElement('iframe');
+      dialog.className='figure-crop-dialog';
+      dialog.setAttribute('aria-label',t('重新框选'));
+      const close = document.createElement('button'); close.textContent=t('关闭');
+      frame.title=t('重新框选');
+      frame.src='/reader/'+f.paper_id+'?embed=1&page='+(f.page+1)+'&crop='+f.id+'&revision='+f.revision;
+      dialog.append(close,frame); document.body.append(dialog); dialog.showModal();
+      close.onclick=()=>dialog.close();
+      async function receive(event) {
+        if(event.origin!==location.origin || event.source!==frame.contentWindow || event.data?.crop!==f.id) return;
+        dialog.close();
+        const latest=await (await fetch('/api/figures/'+f.paper_id)).json();
+        const row=latest.find(item=>item.id===f.id);
+        if (!row) return location.reload();
+        refreshCrop(row);
+        localStorage.setItem('pm-figure-replaced',JSON.stringify({id:f.id,paper:f.paper_id,at:Date.now()}));
+        window.pmToast(t('图片已更正，可重新解读。'));
+      }
+      window.addEventListener('message',receive);
+      dialog.onclose=()=>{window.removeEventListener('message',receive);dialog.remove()};
+    } catch (error) { window.pmToast(error.message); }
+  };
   function closeFigure() {
     if (!lb || lb.hidden) return;
     figureChat(false);
@@ -809,7 +935,7 @@
   if (lbAsk) lbAsk.onclick = () => { if (lbChat.hidden) askFigure(); else figureChat(false); };
   if (lbClose) lbClose.onclick = closeFigure;
   lb?.addEventListener("click", e => { if (e.target === lb) closeFigure(); });
-  document.addEventListener("keydown", e => { if (e.key === "Escape") closeFigure(); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && !document.querySelector("dialog[open]")) closeFigure(); });
   if (lbExplain) lbExplain.onclick = async () => {
     const f = lbFig;
     if (!f) return;
@@ -840,6 +966,7 @@
     if (box.dataset.loaded) return; box.dataset.loaded = "1";
     const pid = box.dataset.figures;
     const figs = await (await fetch(`/api/figures/${pid}`)).json();
+    box._figures = figs;
     box.innerHTML = figs.length ? figs.map((f, i) => `<a href="#" class="fig-card" data-i="${i}"><img loading="lazy" src="${figureImage(f, 1)}" alt=""><span>${f.label}${f.explanation_html ? " · 已讲解" : ""}</span></a>`).join("")
       : `<p class="muted small">${t("没有找到带图注的图（扫描版或排版特殊的 PDF 可能识别不到）。")}</p>`;
     box.addEventListener("click", e => { const a = e.target.closest(".fig-card"); if (!a) return; e.preventDefault(); openFigure({ ...figs[+a.dataset.i], paper_id: +pid }); });

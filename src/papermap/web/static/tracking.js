@@ -92,7 +92,7 @@
       const box = w.closest("[data-watch]"), id = box.dataset.watch;
       const body = w.dataset.wact === "save" ? { query: box.querySelector("[data-wquery]").value }
         : { delete: true };
-      if (w.dataset.wact === "delete" && !confirm(t("取消关注这位作者？"))) return;
+      if (w.dataset.wact === "delete" && !await window.pmConfirm(t("取消关注这位作者？"))) return;
       const j = await post(`/api/tracking/watches/${id}`, body);
       if (!j.ok) { say(j.message || t("操作失败")); return; }
       say(t("已保存，下次检查生效")); if (body.delete) location.reload();
@@ -191,6 +191,28 @@
   lensSel && lensSel.addEventListener("change", () => go(lensSel.value, 0));
   minSel && minSel.addEventListener("change", () => go(lensSel.value, minSel.value));
 
+  const low = document.getElementById("tr-low");
+  low?.addEventListener("submit", async event => {
+    event.preventDefault();
+    const button = low.querySelector("button"), field = low.elements.threshold, note = low.querySelector("[role=status]");
+    const threshold = field.valueAsNumber, url = `/api/tracking/lenses/${low.dataset.lens}/low-scores`;
+    button.disabled = field.disabled = true;
+    try {
+      const match = await post(url, {threshold});
+      if (!match.ok) throw Error(match.message);
+      note.textContent = t("符合条件的篇数") + " · " + match.count;
+      if (!match.count) return;
+      const topic = lensSel.selectedOptions[0].textContent;
+      const prompt = topic + "\n" + t("AI 评分低于") + " " + threshold + " · " + match.count + " " + t("篇")
+        + "\n" + t("移入「不感兴趣」后，各主题的新文献列表都会隐藏这些论文。可以在「不感兴趣」中移回。");
+      if (!await window.pmConfirm(prompt)) return;
+      const applied = await post(url, {threshold, preview: match.preview});
+      if (!applied.ok) throw Error(applied.message);
+      reload();
+    } catch (error) {note.textContent = error.message || t("操作失败");}
+    finally {button.disabled = field.disabled = false;}
+  });
+
   // scoring
   const bar = document.getElementById("tr-lens-status");
   async function follow(id) {
@@ -206,7 +228,7 @@
       const b = e.target.closest("[data-lens-score]"), s = e.target.closest("[data-lens-stop]");
       if (b) {
         b.disabled = true;
-        const j = await post(`/api/tracking/lenses/${bar.dataset.lens}/score`, { n: +b.dataset.lensScore });
+        const j = await post(`/api/tracking/lenses/${bar.dataset.lens}/score`, { n: +b.dataset.lensScore, newest: b.hasAttribute("data-newest") });
         if (!j.ok) { b.disabled = false; say(j.message || t("操作失败")); return; }
         bar.innerHTML = "";
         const span = document.createElement("span");
@@ -230,11 +252,38 @@
   if (!dlg) return;
   document.getElementById("tr-lens-open").addEventListener("click", () => dlg.showModal());
   const sf = document.getElementById("tr-screen-form");
-  document.getElementById("tr-screen-save").addEventListener("click", async () => {
-    const j = await post("/api/tracking/screen", { enabled: sf.elements.enabled.checked, auto: sf.elements.auto.checked, model: sf.elements.model.value });
-    if (!j.ok) { say(j.message || t("保存失败")); return; }
-    say(t("已保存")); reload();
+  const openButton = document.getElementById("tr-lens-open");
+  const controls = Array.from(sf.querySelectorAll("input,select"));
+  const state = document.getElementById("tr-screen-state");
+  const readSettings = () => ({enabled: sf.elements.enabled.checked, auto: sf.elements.auto.checked, model: sf.elements.model.value});
+  let confirmed = readSettings(), changed = false, saving = false;
+  sf.addEventListener("change", async () => {
+    if (saving) return;
+    saving = true;
+    controls.forEach(el => {el.disabled = true;});
+    const form = document.getElementById("tr-lens-form");
+    form.inert = true;
+    try {
+      const result = await post("/api/tracking/screen", {...readSettings(), lens: Number(lensSel?.value || 0)});
+      if (!result.ok) throw Error(result.message || t("保存失败"));
+      confirmed = result.settings;
+      changed = true;
+      openButton.textContent = t("AI 筛选") + " · " + t(confirmed.enabled ? "已开" : "已关");
+      state.textContent = t("已保存");
+    } catch (error) {
+      sf.elements.enabled.checked = confirmed.enabled;
+      sf.elements.auto.checked = confirmed.auto;
+      sf.elements.model.value = confirmed.model;
+      state.textContent = error.message || t("保存失败");
+      say(state.textContent);
+    } finally {
+      controls.forEach(el => {el.disabled = false;});
+      form.inert = false;
+      saving = false;
+      if (changed && !dlg.open) reload();
+    }
   });
+  dlg.addEventListener("close", () => {if (changed && !saving) reload();});
   const f = document.getElementById("tr-lens-form"), msg = f.querySelector("[data-lens-msg]");
   const fe = n => f.elements[n];  // f.id / f.name are the form's own attributes
   const showKind = () => {
@@ -258,7 +307,7 @@
       fe("name").value = row.dataset.name; fe("description").value = row.dataset.description; fe("keywords").value = row.dataset.keywords;
       f.querySelector("[data-lens-form-title]").textContent = t("编辑视角"); showKind(); fe("name").focus();
     } else if (e.target.closest("[data-lens-del]")) {
-      if (!confirm(t("删除这个视角和它的打分？候选本身不受影响。"))) return;
+      if (!await window.pmConfirm(t("删除这个视角和它的打分？候选本身不受影响。"))) return;
       const j = await post(`/api/tracking/lenses/${row.dataset.lensRow}`, { delete: true });
       if (j.ok) reload(); else say(j.message || t("操作失败"));
     }

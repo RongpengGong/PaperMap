@@ -68,7 +68,22 @@ def save(config, registry, body: dict) -> dict:
 ASK_PURPOSES = ("chat", "chat_summary")
 
 
-def ask(registry, llm, body: dict) -> dict:
+def ask_settings(config, body):
+    from . import chat
+    from .squad import models
+
+    if "modelKey" not in body and "effort" not in body:
+        return None
+    key, effort = body.get("modelKey", "main"), body.get("effort", "")
+    if not isinstance(key, str) or not isinstance(effort, str):
+        raise ValueError("模型选择无效。")
+    choices = [c for c in models.choices(config, probe=True) if c.get("ready")]
+    if not any(c["key"] == key for c in choices):
+        raise ValueError("所选电脑模型已不可用，请重新选择。")
+    return chat.resolve(config, key, effort, choices=choices)
+
+
+def ask(registry, llm, body: dict, *, images=None, effective=None) -> dict:
     """The phone's question about a paper, answered with this computer's model. The phone builds the prompt
     from its own copy of the paper (page text, card, notes) and keeps the conversation; the computer only
     answers and records the cost."""
@@ -83,7 +98,8 @@ def ask(registry, llm, body: dict) -> dict:
     pid = body.get("paperId")
     paper = pid if type(pid) is int and pid > 0 and registry.get_paper(pid) is not None else None
     try:
-        res = llm.chat_text(instruction, text, purpose=purpose, paper_id=paper, max_tokens=4096)
+        res = llm.chat_text(instruction, text, purpose=purpose, paper_id=paper, max_tokens=4096, **({"eff": effective} if effective else {}),
+                            **({"images": images} if images else {}))
     except llm_mod.BudgetExceeded as exc:
         return {"ok": False, "message": str(exc)}
     return {"ok": True, "text": res.raw, "model": res.model}

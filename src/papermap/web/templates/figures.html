@@ -82,5 +82,12 @@ const io = "IntersectionObserver" in window && new IntersectionObserver(es => es
 if (io) new MutationObserver(() => document.querySelectorAll("[data-more]:not([data-watched])").forEach(b => { b.dataset.watched = 1; io.observe(b); }))
   .observe(document.getElementById("fig_list"), { childList: true, subtree: true });
 document.querySelectorAll("[data-more]").forEach(b => { b.dataset.watched = 1; io && io.observe(b); });
+const picked = new URLSearchParams(location.search);
+if (picked.has('pick') && /^\d+$/.test(picked.get('paper')) && /^\d+$/.test(picked.get('pick'))) {
+  fetch('/api/figures/'+picked.get('paper')).then(r=>r.json()).then(rows=>{
+    const f=rows.find(item=>item.id===Number(picked.get('pick')));
+    if(f){ pmOpenFigure({...f,paper_id:Number(picked.get('paper'))});document.querySelector('#lb_recrop')?.click(); }
+  }).catch(()=>window.pmToast(t('图表已更新，请刷新页面后重新打开。')));
+}
 </script>
 {% endblock %}

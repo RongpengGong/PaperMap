@@ -36,6 +36,7 @@ from ..registry import Registry, now_iso
 from .card_view import cardify, notes_written
 from .. import remote_web
 from .. import purposes as _purposes
+from .. import screening
 from .. import versions as _versions
 from .. import trial as _trial
 import contextvars
@@ -52,7 +53,7 @@ SETTINGS_GROUPS = (
     (L("AI 服务"), (("models", L("模型与账号"), "settings"), ("translation", L("翻译"), "handbooks"))),
     (L("文献库"), (("import", L("导入与文件夹"), "inbox"), ("processing", L("论文处理"), "papers"),
                 ("library", L("知识库位置"), "folder"), ("backup", L("备份与恢复"), "folder"),
-                ("mobile", L("鸿蒙手机同步"), "papers"),
+                ("mobile", L("手机配对"), "papers"),
                 ("taxonomy", L("学科与版本"), "fields"))),
     (L("应用"), (("appearance", L("外观"), "settings"), ("extensions", L("插件与接口"), "skills"),
              ("application", L("后台运行"), "events"))),
@@ -183,8 +184,14 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
             return HTMLResponse("Forbidden host", status_code=403)
         # Relayed from a paired phone (remote_web): settings, credentials and this computer's files stay here.
         request.state.remote = remote_web.is_remote(request.headers)
+        request.state.library_editable = not request.state.remote or bool(mobile.status().get("review") and mobile.status().get("web"))
         if request.state.remote and remote_web.denied(request.url.path):
             return HTMLResponse(_gettext("这一页只能在电脑上打开。"), status_code=403)
+        path = request.url.path.rstrip("/")
+        if request.state.remote and (path.startswith(("/squad", "/api/squad", "/meetings", "/api/meetings", "/api/meeting-account", "/api/skills"))
+                                     or path.endswith("/squad")):
+            if request.headers.get(remote_web.MEMBER_HEADER) != remote_web.MEMBER_SECRET:
+                return HTMLResponse("请在会员手机上重新打开 AI 助手。", status_code=403)
         origin = request.headers.get("origin")
         if request.method == "POST" and origin and origin != str(request.base_url).rstrip("/"):
             return HTMLResponse("Forbidden origin", status_code=403)
@@ -203,7 +210,8 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
                 fn(*args)
             finally:
                 busy.discard(name)
-        threading.Thread(target=run, daemon=True).start()
+        if not registry.start_worker(run, name):
+            busy.discard(name)
 
     field_tasks = FieldTasks(pipeline, background)
 
@@ -407,6 +415,7 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
                 "tr_ack": bool(tr_cfg.get("privacy_ack")),
                 "plabels": registry.paper_field_rows(paper_id), "files": registry.paper_file_paths(paper_id),
                 "ptags": json.loads(row["tags_json"] or "[]"),
+                "paper_view": screening.paper_view(registry, config, paper_id),
                 "ppurposes": _purposes.of_paper(registry, paper_id), "all_purposes": _purposes.all_tags(registry),
                 "pdf_versions": _versions.versions(config.knowledge_dir, registry, paper_id),
                 "supplements": supplements.listed(registry, paper_id),
@@ -897,11 +906,26 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
             figmod.ensure_schema(registry)
         kept, edits = figmod.refs(registry), figmod.type_edits(registry)
         return [{"id": f["id"], "label": f["label"], "page": f["page"], "legend": f["legend"],
-                 "revision": f["revision"] if pdf is not None else "",
+                 "revision": f["revision"] if pdf is not None else "", "rect": [f[k] for k in ("x0","y0","x1","y1")],
                  "explanation_html": md_html(f["explanation"]) if f["explanation"] else "",
                  "is_ref": (paper_id, f["label"]) in kept, "ref_note": kept.get((paper_id, f["label"]), ""),
                  "types": figmod.effective_types(f["legend"], edits.get((paper_id, f["label"])))}
                 for f in registry.query(figmod.FIGURE_ROWS + " WHERE f.paper_id=? ORDER BY f.id", (paper_id,))]
+
+    @app.post("/api/figure/{fid}/crop")
+    async def figure_crop(fid: int, request: Request):
+        from .. import figures
+        body = await json_body(request)
+        if not request.state.library_editable:
+            raise HTTPException(403)
+        try:
+            f, pdf = figure_row(fid, body.get("revision") or "")
+            if not pdf:
+                raise HTTPException(404)
+            figures.replace_crop(registry, pdf, f, body.get("page"), body.get("rect"))
+            return {"ok": True}
+        except ValueError as exc:
+            return {"ok": False, "message": str(exc)}
 
     @app.post("/api/figure/{fid}/ref")
     async def figure_ref(fid: int, request: Request):
@@ -948,7 +972,7 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
         return FileResponse(png, media_type="image/png",
-                            headers={"Cache-Control": "max-age=86400" if revision else "no-cache"})
+                            headers={"Cache-Control": "no-cache"})
 
     @app.post("/api/figure/{fid}/explain")
     async def figure_explain(fid: int, request: Request):
@@ -1051,6 +1075,12 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
                 pass
         return {"ok": True, "path": str(folder), "count": len(items),
                 "relative": folder.relative_to(config.knowledge_dir).as_posix()}
+
+    def paired_gallery(body, editable):
+        from ..mobile_gallery import respond
+        return respond(body, editable, registry, pipeline, gallery_rows, figure_row)
+
+    mobile.gallery_request = paired_gallery
 
     @app.get("/figures", response_class=HTMLResponse)
     def figures_page(request: Request, paper: int | None = None, scope: str = "", kind: str = "", q: str = "",
@@ -1863,51 +1893,38 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
     @app.get("/api/graph")
     def graph():
         pipeline.taxonomy()
-        fields = {f["id"]: f for f in registry.query("SELECT * FROM fields WHERE status IN ('active','retired')")}
-        links = registry.query(
-            "SELECT pf.paper_id, pf.field_id, pf.is_primary, p.title, p.year, p.first_author, p.journal "
-            "FROM paper_fields pf JOIN papers p ON p.id=pf.paper_id "
-            "WHERE pf.status='accepted' AND p.status='done'"
-        )
-        lang = config.output_language
-        counts: dict[int, int] = {}
-        papers: dict[int, dict] = {}
-        by_paper: dict[int, list[int]] = {}
-        for ln in links:
-            counts[ln["field_id"]] = counts.get(ln["field_id"], 0) + 1
-            by_paper.setdefault(ln["paper_id"], []).append(ln["field_id"])
-            papers[ln["paper_id"]] = {
-                "id": f"p{ln['paper_id']}", "kind": "paper", "url": f"/paper/{ln['paper_id']}",
-                "label": f"{ln['first_author'] or '?'} {ln['year'] or ''}",
-                "title": ln["title"] or "", "journal": ln["journal"] or "",
-            }
-        nodes = [
-            {"id": f"f{fid}", "kind": f["axis"], "url": f"/field/{f['slug']}",
-             "label": f["name_en"] if lang == "en" or _lang() in ("en", "de") else f["name_zh"],
-             "title": f["name_zh"] if lang == "en" or _lang() in ("en", "de") else f["name_en"], "count": counts.get(fid, 0),
-             "retired": f["status"] == "retired"}
-            for fid, f in fields.items() if counts.get(fid) or f["status"] == "active"
-        ]
-        edges = [{"source": f"p{ln['paper_id']}", "target": f"f{ln['field_id']}", "primary": bool(ln["is_primary"])}
-                 for ln in links]
-        co: dict[tuple[int, int], int] = {}
-        for fids in by_paper.values():
-            for i, a in enumerate(sorted(fids)):
-                for b in sorted(fids)[i + 1:]:
-                    co[(a, b)] = co.get((a, b), 0) + 1
-        field_edges = [{"source": f"f{a}", "target": f"f{b}", "weight": w} for (a, b), w in co.items()]
-        from .. import citations as ci
+        from ..library_graph import library_graph
+        return library_graph(registry, config.output_language == "en" or _lang() in ("en", "de"))
 
-        cite_edges = [{"source": f"p{a}", "target": f"p{b}"} for a, b in ci.library_edges(registry)
-                      if a in papers and b in papers]
-        from .. import questions as qmod
+    from .. import library_edits as libedit
 
-        q_nodes, q_edges = qmod.graph_parts(registry)
-        shown = {n["id"] for n in nodes}
-        q_edges = [e for e in q_edges if e["target"] in shown]
-        q_nodes = [n for n in q_nodes if any(e["source"] == n["id"] for e in q_edges)]
-        return {"nodes": nodes + list(papers.values()) + q_nodes, "paper_edges": edges, "field_edges": field_edges,
-                "cite_edges": cite_edges, "question_edges": q_edges}
+    @app.post("/api/library/{kind}/{action}")
+    async def library_edit(request: Request, kind: str, action: str):
+        if not request.state.library_editable or kind not in ("fields", "handbooks"):
+            raise HTTPException(403)
+        data = await json_body(request)
+        try:
+            if action == "create":
+                slug = await run_in_threadpool(libedit.create, pipeline, kind, data.get("name"), data.get("axis"), data.get("field", ""))
+                return {"ok": True, "slug": slug}
+            if action == "link" and kind == "handbooks":
+                slug, field = data.get("source", ""), data.get("field", "")
+                if not re.fullmatch(r"[\w.-]+", slug) or not (config.knowledge_dir / kind / (slug+".md")).is_file():
+                    raise ValueError("手册不存在。")
+                if field and field not in pipeline.taxonomy().by_slug:
+                    raise ValueError("请选择现有学科。")
+                registry.execute("INSERT OR REPLACE INTO handbook_fields VALUES(?,?)", (slug, field))
+            elif action in ("merge", "undo"):
+                await run_in_threadpool(libedit.change_merge, pipeline, kind, data.get("source"), data.get("target"), action == "undo")
+            else:
+                raise HTTPException(404)
+        except ValueError as exc:
+            return {"ok": False, "message": str(exc)}
+        return {"ok": True}
+
+    def library_context(kind):
+        merges = registry.query("SELECT source,target FROM library_merges WHERE kind=? ORDER BY rowid DESC", (kind,))
+        return dict(kind=kind, merges=merges, choices=registry.active_fields())
 
     @app.get("/fields", response_class=HTMLResponse)
     def fields_index(request: Request):
@@ -1917,7 +1934,7 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
             " WHERE pf.field_id=f.id AND pf.status='accepted' AND p.status='done') AS n "
             "FROM fields f WHERE f.status IN ('active','retired') ORDER BY f.axis, f.sort_order"
         )
-        return render(request, "fields.html", rows=rows)
+        return render(request, "fields.html", rows=rows, **library_context("fields"))
 
     @app.get("/field/{slug}", response_class=HTMLResponse)
     def field_page(request: Request, slug: str, created: int = 0, hb_started: int = 0, cons_started: int = 0):
@@ -1925,6 +1942,23 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
         f = registry.field_by_slug(slug)
         if f is None:
             raise HTTPException(404)
+        field_map = libedit.edges(registry, "fields")
+        if slug in field_map:
+            return RedirectResponse("/field/" + libedit.root(field_map, slug))
+        book_map = libedit.edges(registry, "handbooks")
+        linked = {r["slug"]: r["field"] for r in registry.query("SELECT * FROM handbook_fields")}
+        books = []
+        for p in (config.knowledge_dir / "handbooks").glob("*.md"):
+            if libedit.root(field_map, linked.get(p.stem, p.stem)) == slug:
+                book = libedit.root(book_map, p.stem)
+                if book not in {b[0] for b in books}:
+                    name = registry.field_by_slug(book)
+                    with (p.parent / (book + ".md")).open(encoding="utf-8") as stream:
+                        meta, _ = _split_front(stream.read(4096))
+                    books.append((book, meta.get("name") or (name["name_zh"] if name else book)))
+        from ..kb_writer import read_user_section
+        merged_notes = [(s, read_user_section(config.knowledge_dir / "fields" / (s+".md")))
+                        for s in libedit.parts(field_map, slug)[1:]]
         path = config.knowledge_dir / "fields" / f"{slug}.md"
         if not path.exists():
             pipeline.refresh_fields({slug})
@@ -1940,7 +1974,7 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
         handbook_state = field_tasks.handbook_state(slug)
         from .. import notelinks as _nl
 
-        return render(request, "field.html", f=f, body_html=body_html, rel=f"fields/{slug}.md",
+        return render(request, "field.html", books=books, merged_notes=merged_notes, f=f, body_html=body_html, rel=f"fields/{slug}.md",
                       jot_links=_nl.jots_linking(config.knowledge_dir, {f"fields/{slug}"}),
                       changes=changes, unchanged_n=unchanged_n, update_outcomes=upd.OUTCOMES,
                       field_questions=qmod.field_questions(registry, f["id"]), suggested_questions=suggested,
@@ -2107,21 +2141,34 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
         pipeline.taxonomy()
         d = config.knowledge_dir / "handbooks"
         rows = []
+        hidden_books = libedit.edges(registry, "handbooks")
         for f in sorted(d.glob("*.md")) if d.exists() else []:
+            if f.stem in hidden_books:
+                continue
             field = registry.field_by_slug(f.stem)
             front = _split_front(f.read_text("utf-8"))[0]
-            rows.append({"slug": f.stem, "name": field["name_zh"] if field else f.stem,
+            rows.append({"slug": f.stem, "name": front.get("name") or (field["name_zh"] if field else f.stem),
                          "name_en": field["name_en"] if field else "", "papers": front.get("papers"),
                          "generated": front.get("generated")})
-        return render(request, "handbooks.html", rows=rows)
+        return render(request, "handbooks.html", rows=rows, **library_context("handbooks"))
 
     @app.get("/handbook/{slug}", response_class=HTMLResponse)
     def handbook_page(request: Request, slug: str):
         path = config.knowledge_dir / "handbooks" / f"{slug}.md"
         if not path.exists():
             raise HTTPException(404)
-        return render(request, "handbook.html", slug=slug, body_html=cardify(md_html(_split_front(path.read_text("utf-8"))[1])),
-                      rel=f"handbooks/{slug}.md", f=registry.field_by_slug(slug))
+        mapping = libedit.edges(registry, "handbooks")
+        if slug in mapping:
+            return RedirectResponse("/handbook/" + libedit.root(mapping, slug) + "#part-" + slug)
+        chapters = []
+        for key in libedit.parts(mapping, slug)[1:]:
+            doc = config.knowledge_dir / "handbooks" / (key + ".md")
+            if doc.exists():
+                meta, section = _split_front(doc.read_text("utf-8"))
+                field = registry.field_by_slug(key)
+                chapters.append((key, meta.get("name") or (field["name_zh"] if field else key), cardify(md_html(section))))
+        return render(request, "handbook.html", slug=slug, chapters=chapters, choices=registry.active_fields(), body_html=cardify(md_html(_split_front(path.read_text("utf-8"))[1])),
+                      rel=f"handbooks/{slug}.md", f=registry.field_by_slug(libedit.book_field(registry, slug)))
 
     @app.post("/field/{slug}/consolidate")
     def field_consolidate(slug: str, csrf: str = Form(...)):
@@ -2158,6 +2205,29 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
                 if isinstance(h, dict) and h.get("notes_hint"):
                     hints.add(h["notes_hint"])
         return hints
+
+    @app.get("/reading-marks", response_class=HTMLResponse)
+    def reading_marks_page(request: Request):
+        from ..reading_marks import schema
+        schema(registry)
+        rows = registry.query("SELECT scope, MAX(title) AS title FROM reading_mark_blocks GROUP BY scope ORDER BY MAX(rowid) DESC")
+        return render(request, "reading-marks.html", documents=rows)
+
+    @app.get("/api/reading-marks/document")
+    def reading_marks_document(rel: str):
+        from ..mobile_handbook import document
+        path = _kb_notes_path(rel)
+        namespace = path.stem if rel.startswith("handbooks/") else rel[:-3]
+        return document(registry, namespace, path.read_text("utf-8"))
+
+    @app.post("/api/reading-marks")
+    async def reading_marks_exchange(request: Request):
+        from ..reading_marks import exchange
+        body = await json_body(request)
+        try:
+            return exchange(registry, body, request.state.library_editable)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
 
     @app.get("/api/kb/notes")
     def kb_notes_get(rel: str):
@@ -2415,6 +2485,7 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
             palettes=__import__("papermap.themes", fromlist=["x"]).PALETTES,
             appearances=__import__("papermap.themes", fromlist=["x"]).APPEARANCES,
             ui_languages=i18n.LANGUAGES,
+            palette_groups=__import__("papermap.themes", fromlist=["x"]).PALETTE_GROUPS,
             swatches=__import__("papermap.themes", fromlist=["x"]).SWATCH,
             backups=backup_mod.list_backups(config)[:30], backup_cfg=backup_mod.settings(config), mirror_state=backup_mod.mirror_state(config),
             backup_dir=str(backup_mod.backup_dir(config)),
@@ -2921,7 +2992,9 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
     mount_digest(app, config, registry, pipeline, render, json_body, md_html, _gettext)
     from .squad_routes import mount_squads
 
-    mount_squads(app, config, registry, pipeline, render, json_body, md_html, _gettext)
+    from .meeting_routes import mount_meetings
+    mobile.meeting_request = mount_meetings(app, config, registry, pipeline, render, json_body, _gettext, mobile.status)
+    mount_squads(app, config, registry, pipeline, render, json_body, md_html, _gettext, mobile.status)
     from .chat_routes import mount_chat
 
     mount_chat(app, config, registry, pipeline, md_html, json_body, pdf_file, background, _kb_notes_path, _gettext)

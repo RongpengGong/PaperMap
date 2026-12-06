@@ -136,7 +136,7 @@
         {% for f in all_fields if f.axis != r.axis %}<option value="{{ f.slug }}">{{ _('方法') if f.axis == 'method' else _('主题') }} · {{ fname(f) }}</option>{% endfor %}
       </select>
       <button name="action" value="merge" class="secondary">{{ _("合并") }}</button>
-      <button name="action" value="reject" class="ghost pf-reject" onclick='return confirm({{ _("拒绝后，类似的提议以后会被自动忽略。确定？")|tojson }})'>{{ _("拒绝") }}</button>
+      <button name="action" value="reject" class="ghost pf-reject" data-confirm-message="{{ _("拒绝后，类似的提议以后会被自动忽略。确定？") }}">{{ _("拒绝") }}</button>
     </form>
   </div>
   <form method="post" action="/review/pending" class="pf-form" data-pf-form data-build-state="{{ builds[r.id].state }}" {% if builds[r.id].state == 'idle' %}hidden{% endif %}>

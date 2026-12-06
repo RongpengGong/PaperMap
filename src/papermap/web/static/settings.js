@@ -365,6 +365,19 @@
 
   // appearance: apply at once, save, retint the native window
   const root = document.documentElement;
+  const glassLevel = document.getElementById("glass_level");
+  glassLevel?.addEventListener("change", async () => {
+    const previous = root.dataset.glass;
+    root.dataset.glass = glassLevel.value;
+    glassLevel.disabled = true;
+    try {
+      const result = await window.pmApi("/api/appearance", {glass: glassLevel.value});
+      if (!result?.ok) throw new Error();
+    } catch {
+      root.dataset.glass = glassLevel.value = previous;
+      window.pmToast(t("保存失败"));
+    } finally { glassLevel.disabled = false; }
+  });
   async function setTheme(palette, mode) {
     root.dataset.palette = palette; root.dataset.appearance = mode;
     document.querySelectorAll("[data-palette-pick]").forEach(b => { const on = b.dataset.palettePick === palette; b.classList.toggle("on", on); b.setAttribute("aria-checked", on); });
@@ -372,7 +385,7 @@
     try { window.pywebview && window.pywebview.api.set_theme && window.pywebview.api.set_theme(palette, mode); } catch (_) {}
     await window.pmApi("/api/appearance", { palette, mode });
   }
-  document.querySelectorAll("[data-palette-pick]").forEach(b => b.addEventListener("click", () => setTheme(b.dataset.palettePick, root.dataset.appearance || "system")));
+  document.querySelectorAll("[data-palette-pick]").forEach(b => b.addEventListener("click", () => setTheme(b.dataset.palettePick, b.hasAttribute("data-gradient-pick") && root.dataset.appearance === "white" ? "light" : root.dataset.appearance || "system")));
   document.querySelectorAll("[data-mode-pick]").forEach(b => b.addEventListener("click", () => setTheme(root.dataset.palette || "blue", b.dataset.modePick)));
   // background picture: upload / remove, opacity of the panels in front of it
   const bgFile = document.getElementById("bg_file"), bgThumb = document.getElementById("bg_thumb");
@@ -536,7 +549,7 @@
     try { paint(await (await fetch("/api/recard")).json()); } catch (_) { /* server restarting */ }
   }
   startBtn.addEventListener("click", async () => {
-    if (!confirm(t("开始按当前卡片语言重新生成？") + "\n" + est.textContent)) return;
+    if (!await window.pmConfirm(t("开始按当前卡片语言重新生成？") + "\n" + est.textContent)) return;
     startBtn.disabled = true;
     const j = await window.pmApi("/api/recard/start", {});
     startBtn.disabled = false;

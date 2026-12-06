@@ -134,8 +134,12 @@ def resolve(config, template: str, params: dict) -> tuple[roles.Template, dict]:
     s = models.settings(config)
     if template in ("team", "solo"):
         snap = params["team"]
-        return teams.template_of(snap), teams.role_settings(s, snap)
-    return roles.configured(template, s), s
+        t, s = teams.template_of(snap), teams.role_settings(s, snap)
+    else:
+        t = roles.configured(template, s)
+    for role, key in params.get("run_models", {}).items():
+        s["roles"][role]["candidates"] = [{"model": key, "effort": ""}]
+    return t, s
 
 
 def estimate(config, template: str, params: dict, available: int = 0) -> dict:
@@ -324,6 +328,8 @@ class Squad:
         while True:
             self.guard()
             pick = self.models.pick(role)
+            if self.params.get("from_phone") and (pick["eff"] or self.config.effective_llm()).get("provider") in ("claude_cli", "chatgpt_plan"):
+                raise ValueError("请为手机委托的成员选择可用的 API 或 Antigravity 模型。")
             eff = self._effort_capped(pick, effort_cap) if effort_cap else pick["eff"]
             label = pick["label"] or M.MAIN_MODEL
             if eff is not pick["eff"] and eff and pick["label"]:

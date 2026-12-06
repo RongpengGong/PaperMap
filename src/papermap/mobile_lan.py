@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import asyncio
 import time
 from collections import deque
 from datetime import datetime, timedelta, timezone
@@ -32,7 +33,7 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 from . import llm as llm_mod, mobile_backup, mobile_inbox, mobile_match, mobile_sync, mobile_work, remote_web
 
 _PRIVATE = tuple(ipaddress.ip_network(s) for s in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'))
-_PAPER_ROUTE = re.compile(r'/v1/papers/([1-9][0-9]{0,17})/([a-f0-9]{64})(?:/(pdf|changes|companion|match|pages/(0|[1-9][0-9]{0,8})))?')
+_PAPER_ROUTE = re.compile(r'/v1/papers/([1-9][0-9]{0,17})/([a-f0-9]{64})(?:/(pdf|changes|companion|match|organize|figures/[1-9][0-9]{0,17}|pages/(0|[1-9][0-9]{0,8})))?')
 _MAX_BODY = 256 * 1024
 _UPLOAD_ROUTE = re.compile(r'/v1/uploads/([a-f0-9]{64})(?:/chunks/(0|[1-9][0-9]{0,8}))?')
 _TASK_ROUTE = re.compile(r'/v1/tasks/([a-f0-9-]{36})')
@@ -262,6 +263,7 @@ class _Listener(ThreadingHTTPServer):
         self.registry = registry
         self.revisions = revisions
         self.inbox = inbox
+        self.organize_lock = threading.Lock()
         self.actions = actions  # (pipeline, field_tasks) when the phone may settle review items and take papers in
         self.pipeline = processor
         self.slots = threading.BoundedSemaphore(_MAX_WEB_CLIENTS if web else _MAX_CLIENTS)
@@ -426,7 +428,24 @@ class _Handler(BaseHTTPRequestHandler):
         decision = _INBOX_ROUTE.fullmatch(self.path)
         actions = self.server.actions
         if self.path == '/v1/inbox' and self.command == 'GET':
-            self._json(200, mobile_inbox.overview(self.server.registry, actions is not None))
+            self._json(200, mobile_inbox.overview(self.server.registry, actions is not None, self.server.config))
+        elif self.path == '/v1/inbox/screening' and self.command == 'POST':
+            from . import mobile_screening
+            body = self._body(limit=24576)
+            if body is None:
+                return
+            until = body.get('memberUntil')
+            if type(until) not in (int, float) or not time.time()*1000 < until < 10**15:
+                self._error(403, 'membership_required')
+                return
+            try:
+                result = mobile_screening.request(self.server.config, self.server.registry, self.server.pipeline, body)
+            except PermissionError:
+                self._error(403, 'processing_disabled')
+            except ValueError as exc:
+                self._json(200, {'ok': False, 'message': str(exc)})
+            else:
+                self._json(200, {'ok': True, **result})
         elif decision and self.command == 'POST':
             body = self._body()
             if body is not None:
@@ -448,7 +467,7 @@ class _Handler(BaseHTTPRequestHandler):
         """The computer's model, only when this pairing lets the phone use the computer (processing or review)."""
         server = self.server
         pipeline = server.pipeline or (server.actions[0] if server.actions else None)
-        return pipeline.llm if pipeline is not None else None
+        return getattr(pipeline, "llm", None)
 
     def _home(self):
         from urllib.parse import parse_qs
@@ -461,7 +480,7 @@ class _Handler(BaseHTTPRequestHandler):
         if parts.path == '/v1/home' and self.command == 'GET':
             q = {k: v[0] for k, v in parse_qs(parts.query).items()}
             self._json(200, mobile_home.overview(server.config, server.registry, q.get('scope'), q.get('project'),
-                                                 inbox=bool(server.inbox), model=llm is not None))
+                                                 inbox=bool(server.inbox) and q.get("inbox") != "0", model=llm is not None))
         elif parts.path in ('/v1/home/summary', '/v1/home/summary/save') and self.command == 'POST':
             if llm is None:
                 self._error(403, 'processing_disabled')
@@ -560,6 +579,7 @@ class _Handler(BaseHTTPRequestHandler):
                 member.setdefault(row['paper_id'], []).append(row['collection_id'])
             collections = [{'id': c['id'], 'name': c['name'], 'parent': c['parent_id']}
                            for c in server.registry.collections()]
+            starred = {row["id"] for row in server.registry.query("SELECT id FROM papers WHERE starred=1")}
             for pid, revision in sorted(server.revisions.copy().items()):
                 try:
                     paper = mobile_sync.capture(server.config, server.registry, pid)
@@ -568,21 +588,98 @@ class _Handler(BaseHTTPRequestHandler):
                 if paper['revision'] == revision:
                     result.append({key: paper[key] for key in
                                    ('id', 'title', 'revision', 'pageCount', 'byteSize', 'companionVersion', 'trial')}
-                                  | {'collections': sorted(member.get(pid, []))})
+                                  | {'collections': sorted(member.get(pid, [])), 'starred': pid in starred})
             from . import appupdate
 
             upd = appupdate.state(server.config)  # cached answer only: the phone never triggers a GitHub request
             self._json(200, {'v': 1, 'libraryId': server.info['libraryId'], 'papers': result,
                              'collections': collections, 'processing': server.work is not None, 'inbox': server.inbox,
-                             'reviewActions': server.actions is not None, 'backups': True, 'web': server.web,
+                             'reviewActions': server.actions is not None, 'organize': server.actions is not None, 'backups': True, 'web': server.web,
+                             'figureModel': str(server.config.effective_llm().get('model') or '') if self._home_llm() else '',
                              'desktop': {'version': upd['current'], 'latestVersion': upd.get('latest') or '',
                                          'updateAvailable': upd['newer'], 'releaseUrl': upd.get('url') or ''}})
+            return
+        if self.path == '/v1/reading-marks' and self.command == 'POST':
+            from .reading_marks import exchange
+            from fastapi import HTTPException
+            if not server.web:
+                self._error(403, 'web_disabled')
+                return
+            body = self._body(limit=4*1024*1024)
+            if body is not None:
+                try:
+                    self._json(200, exchange(server.registry, body, bool(server.actions)))
+                except HTTPException as exc:
+                    self._json(exc.status_code, {'detail': exc.detail})
+                except ValueError as exc:
+                    self._json(400, {'detail': str(exc)})
+            return
+        if self.path == '/v1/gallery' and self.command == 'POST':
+            from fastapi import HTTPException
+            if not server.web or not server.gallery_request:
+                self._error(403, 'web_disabled')
+                return
+            body = self._body(limit=8192)
+            if body is not None:
+                try:
+                    self._json(200, server.gallery_request(body, bool(server.actions)))
+                except HTTPException as exc:
+                    self._json(exc.status_code, {'detail': exc.detail})
+                except (ValueError, LookupError) as exc:
+                    self._json(400, {'detail': str(exc)})
+            return
+        if self.path == '/v1/library-page' and self.command == 'POST':
+            if not server.web:
+                self._error(403, 'web_disabled')
+                return
+            body = self._body(limit=4096)
+            if body is not None:
+                if body.get('section') == '/squads':
+                    until = body.get('memberUntil')
+                    if type(until) not in (int, float) or not time.time()*1000 < until < 10**15:
+                        self._error(403, 'membership_required')
+                        return
+                from . import mobile_library
+                if body.get('op'):
+                    if not server.actions:
+                        self._error(403, 'library_read_only')
+                        return
+                    self._json(200, mobile_library.organize(server.actions[0], str(body.get('section','')).removeprefix('/'), body))
+                    return
+                self._json(200, {**mobile_library.page(server.config, server.registry, body), "editable": bool(server.actions)})
+            return
+        if self.path == '/v1/meetings' and self.command == 'POST':
+            from fastapi import HTTPException
+            if not server.web or server.work is None or not server.meeting_request:
+                self._error(403, 'processing_disabled')
+                return
+            body = self._body(limit=8 * 1024 * 1024)
+            if body is not None:
+                until = body.get('memberUntil')
+                if type(until) not in (int,float) or not time.time()*1000 < until < 10**15:
+                    self._error(403,'membership_required')
+                    return
+                try:
+                    self._json(200, asyncio.run(server.meeting_request(body)))
+                except HTTPException as exc:
+                    self._json(exc.status_code, {'detail':exc.detail})
             return
         if self.path == '/v1/web/ticket' and self.command == 'POST':
             if not server.web:
                 self._error(403, 'web_disabled')
             else:
-                self._json(200, {'path': '/web/enter?t=' + server.sessions.ticket()})
+                body = self._body(limit=1024) if self.headers.get('Content-Length', '0') != '0' else {}
+                if body is not None:
+                    until = body.get('memberUntil', 0)
+                    until = until / 1000 if type(until) in (int, float) and 0 < until < 10**15 else 0
+                    self._json(200, {'path': '/web/enter?t=' + server.sessions.ticket(until)})
+            return
+        if self.path == '/v1/ask/models' and self.command == 'GET':
+            if self._home_llm() is None:
+                self._error(403, 'processing_disabled')
+                return
+            from .squad.models import roster
+            self._json(200, {'models': roster(server.config, probe=True)})
             return
         if self.path == '/v1/ask' and self.command == 'POST':
             from . import mobile_home
@@ -593,7 +690,27 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             body = self._body(limit=1_100_000)  # the page text of a long paper in UTF-8
             if body is not None:
-                self._json(200, mobile_home.ask(server.registry, llm, body))
+                try:
+                    effective = mobile_home.ask_settings(server.config, body)
+                except ValueError as exc:
+                    self._json(200, {'ok': False, 'message': str(exc)})
+                    return
+                pixels = None
+                if 'figureId' in body:
+                    from . import mobile_figures
+                    pid, fid, rev = body.get('paperId'), body['figureId'], body.get('revision')
+                    if type(pid) is not int or type(fid) is not int or not isinstance(rev, str) or server.revisions.get(pid) != rev:
+                        self._error(409, 'figure_revision_changed')
+                        return
+                    if body.get('figureModel') != (effective or server.config.effective_llm()).get('model'):
+                        self._json(200, {'ok': False, 'message': '电脑主模型已更改，请同步后重新选择整图或仅图注。'})
+                        return
+                    entry, full, _ = mobile_figures.attachment(server.config, server.registry, pid, rev, fid)
+                    if entry['asset'] != body.get('asset'):
+                        self._error(409, 'figure_changed')
+                        return
+                    pixels = [full.tobytes('png')]
+                self._json(200, mobile_home.ask(server.registry, llm, body, images=pixels, effective=effective))
             return
         if urlsplit(self.path).path.startswith('/v1/home'):
             self._home()
@@ -616,7 +733,38 @@ class _Handler(BaseHTTPRequestHandler):
             self._error(409, 'revision_changed')
             return
         args = (server.config, server.registry, pid)
-        if self.command == 'POST' and resource == 'changes':
+        if self.command == 'POST' and resource == 'organize':
+            if not server.actions:
+                self._error(403, 'actions_disabled')
+                return
+            body = self._body()
+            if body is None:
+                return
+            from . import trial
+
+            action, collection = body.get('action'), body.get('collection')
+            if action not in ('group', 'keep', 'drop', 'star') or (action == 'group' and collection is None):
+                raise ValueError('invalid paper action')
+            with server.organize_lock:
+                mobile_sync.pdf_path(*args, revision)
+                if action == 'star':
+                    value = body.get('starred')
+                    if not isinstance(value, bool):
+                        raise ValueError('starred must be a boolean')
+                    server.registry.update_paper(pid, starred=int(value))
+                    self._json(200, {'ok': True, 'starred': value})
+                    return
+                if action == 'drop':
+                    if body.get('confirm') is not True:
+                        raise ValueError('confirmation required')
+                    trial.drop(server.actions[0], pid)
+                elif action == 'keep':
+                    trial.keep(server.actions[0], pid, collection=collection)
+                else:
+                    trial.organize(server.registry, pid, collection, promote=False)
+                self._json(200, {'ok': True, 'trial': bool(server.registry.get_paper(pid)['trial']),
+                                 'collections': [c['id'] for c in server.registry.paper_collections(pid)]})
+        elif self.command == 'POST' and resource == 'changes':
             body = self._body()
             if body is not None:
                 self._json(200, mobile_sync.apply_changes(*args, revision, body))
@@ -635,6 +783,9 @@ class _Handler(BaseHTTPRequestHandler):
                     self._error(403, 'processing_disabled')
                     return
                 self._json(200, mobile_match.suggest(*args, revision, body.get('quote'), body.get('page'), llm))
+        elif self.command == 'GET' and (resource or '').startswith('figures/'):
+            from . import mobile_figures
+            self._json(200, mobile_figures.download(*args, revision, int(resource.split('/')[1])))
         elif self.command == 'GET' and resource == 'companion':
             self._json(200, mobile_sync.read_companion(*args, revision))
         elif self.command == 'GET' and resource == 'pdf':
@@ -670,7 +821,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._error(401, 'pairing_required')
         else:
             server.last_seen = time.time()
-            remote_web.forward(self, server.web_port)
+            remote_web.forward(self, server.web_port, server.sessions.assistant(remote_web.cookie_value(self.headers.get('Cookie'))))
 
     def _dispatch(self):
         if self.server.web and not self.path.startswith('/v1/'):
@@ -729,6 +880,8 @@ class MobileLan:
         self._resuming = threading.Event()  # set to cancel a pending resume (user action or shutdown)
         self._resumer = None
         self.moved_port = False  # the saved port was taken, so the phone has to scan again
+        self.gallery_request = None
+        self.meeting_request = None
         self.field_tasks = None  # set by the web app: establishing a field runs through its task queue
 
     addresses = staticmethod(addresses)
@@ -770,6 +923,8 @@ class MobileLan:
                 if not port or _resume:
                     raise  # A resume tries the saved port again later before giving it up.
                 server = _Listener(*args, **extra)
+            server.meeting_request = self.meeting_request
+            server.gallery_request = self.gallery_request
             self.moved_port = bool(port) and server.server_port != port
             info['url'] = f'https://{address}:{server.server_port}'
             thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': .1},

@@ -539,7 +539,7 @@ def test_phone_sees_new_papers_like_the_computer_and_settles_the_newer_review_it
             assert new['ai'] == [{'lens': lid, 'score': 8.5, 'reason': 'fits the project'}]
             assert box['lenses'] == [{'id': lid, 'name': 'My project'}] and box['takeTo'] == ['library', 'trial']
             items = {(i['kind'], i['id']): i for i in box['review']}
-            assert items[('translation', gap)]['actions'] == ['dismissed'] and '2' in items[('translation', gap)]['detail']
+            assert items[('translation', gap)]['actions'] == ['patch', 'dismissed'] and '2' in items[('translation', gap)]['detail']
             assert items[('trial', old)]['actions'] == ['keep', 'drop'] and items[('trial', old)]['evidence'] == 0
             assert items[('squad', run)]['actions'] == []
             assert box['totals']['review'] == 3
@@ -559,6 +559,11 @@ def test_phone_sees_new_papers_like_the_computer_and_settles_the_newer_review_it
             def act(**body):
                 return web.post('/v1/review', json=body)
 
+            submitted = []
+            monkeypatch.setattr(pipe, "submit_translation", lambda pid, sid, *, reuse: submitted.append((pid, sid, reuse)))
+            assert act(kind='translation', id=gap, action='patch').status_code == 400
+            assert act(kind='translation', id=gap, action='patch', confirm=True).json()['state'] == 'working'
+            assert submitted == [(gap, "", True)]
             assert act(kind='translation', id=gap, action='dismissed').json()['ok'] is True
             assert translation_audit.flagged(registry) == []
             assert act(kind='squad', id=run, action='accept').status_code == 404  # proposals stay on the computer
@@ -640,3 +645,112 @@ def test_changing_options_keeps_the_pairing_so_the_phone_needs_no_new_scan(lan, 
     lan.stop()
     with pytest.raises(ValueError):
         lan.change(inbox=True)
+
+
+def test_phone_star_persists_to_library_and_catalog(lan, registry):
+    lan.pipeline = SimpleNamespace()
+    pair = lan.start('127.0.0.1', inbox=True, review=True)
+    with client(pair) as phone:
+        paper = phone.get('/v1/papers').json()['papers'][0]
+        pid, rev = paper['id'], paper['revision']
+        route = f'/v1/papers/{pid}/{rev}/organize'
+        assert paper['starred'] is False
+        for selected in (True, True, False):
+            response = phone.post(route, json={'action': 'star', 'starred': selected})
+            assert response.json() == {'ok': True, 'starred': selected}
+            assert bool(registry.get_paper(pid)['starred']) is selected
+            papers = phone.get('/v1/papers').json()['papers']
+            assert next(p for p in papers if p['id'] == pid)['starred'] is selected
+
+
+def test_paired_chat_routes_model_and_effort(lan, config, monkeypatch):
+    from papermap.squad import models
+    rows = [dict(key="chatgpt_plan|test-gpt", label="ChatGPT 订阅", ready=True, effort="", efforts=["low", "high"])]
+    monkeypatch.setattr(models, "choices", lambda config, probe=False: rows)
+    calls = []
+
+    def answer(system, user, **kwargs):
+        calls.append(kwargs["eff"])
+        return SimpleNamespace(raw="OK", model="test-gpt")
+
+    with client(lan.start("127.0.0.1")) as web:
+        assert web.get("/v1/ask/models").status_code == 403
+        monkeypatch.setattr(mobile_lan._Handler, "_home_llm", lambda self: SimpleNamespace(chat_text=answer))
+        listing = web.get("/v1/ask/models").json()["models"]
+        assert [(r["key"], r["efforts"]) for r in listing] == [(rows[0]["key"], ["low", "high"])]
+        assert "api_key" not in listing[0]
+        body = dict(instruction="Answer briefly", input="hello", modelKey=rows[0]["key"], effort="low")
+        assert web.post("/v1/ask", json=body).json()["ok"]
+        assert (calls[0]["provider"], calls[0]["model"], calls[0]["reasoning_effort"]) == ("chatgpt_plan", "test-gpt", "low")
+        assert not web.post("/v1/ask", json=dict(body, effort="unknown")).json()["ok"]
+        assert not web.post("/v1/ask", json=dict(body, modelKey="removed")).json()["ok"]
+        assert len(calls) == 1
+
+
+def test_phone_asks_computer_with_the_selected_desktop_figure(lan, registry, config, monkeypatch):
+    from papermap import figures
+    calls = []
+    def answer(system, text, **kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(raw="mock response", model="fixture")
+    monkeypatch.setattr(mobile_lan._Handler, '_home_llm', lambda self: SimpleNamespace(chat_text=answer))
+    with client(lan.start('127.0.0.1')) as web:
+        catalog = web.get('/v1/papers').json()
+        paper = catalog['papers'][0]
+        pid, rev = paper['id'], paper['revision']
+        figures.ensure_schema(registry)
+        registry.execute("INSERT INTO figures_state VALUES (?,?)",(pid,rev))
+        registry.execute("INSERT INTO figures(paper_id,label,page,x0,y0,x1,y1,legend) VALUES(?,'Fig. 1',0,20,20,150,80,'A and B')",(pid,))
+        base = f'/v1/papers/{pid}/{rev}'
+        fig, = web.get(base+'/companion').json()['figures']
+        assert web.get(base+f"/figures/{fig['id']}").json()['asset'] == fig['asset']
+        query = dict(paperId=pid, instruction='discuss', input='Fig. 1 [p.1] A and B')
+        payload = dict(query, figureId=fig['id'], revision=rev, asset=fig['asset'], figureModel=catalog['figureModel'])
+        assert web.post('/v1/ask', json=payload).json()['ok']
+        assert calls[-1]['images'][0].startswith(b'\x89PNG')
+        assert web.post('/v1/ask', json=query).json()['ok']
+        assert 'images' not in calls[-1]
+        assert web.post('/v1/ask', json=dict(payload, asset='bad')).status_code == 409
+        assert not web.post('/v1/ask', json=dict(payload,figureModel='changed')).json()['ok']
+        assert len(calls) == 2
+
+
+def test_mobile_library_evidence_permissions_and_page_anchor(lan, registry):
+    from papermap import evidence
+
+    route = "/v1/library-page"
+    body = {"section": "/evidence", "key": ""}
+    pair = lan.start("127.0.0.1")
+    with client(pair) as phone:
+        assert phone.post(route, json=body).status_code == 403
+    lan.stop()
+    question = evidence.create_question(registry, "样本来自哪里？")
+    evidence.add_entry(registry, question, "", 1, 2, "fixture", [[1, 2, 3, 4]], "study cohort", "native",
+                       "supports", "核实入组时间")
+    pair = lan.start("127.0.0.1", web=True)
+    with client(pair) as phone:
+        rows = phone.post(route, json=body).json()["rows"]
+        assert rows[0]["key"] == str(question)
+        entry = phone.post(route, json={**body, "key": rows[0]["key"]}).json()["rows"][-1]
+        assert entry["paper"] == 1 and entry["page"] == 2 and entry["quote"] == "study cohort"
+        assert "核实入组时间" in entry["text"]
+
+
+def test_handbook_native_paragraphs_preserve_markdown_selection_offsets(lan, registry, config):
+    from papermap import mobile_library
+    directory = config.knowledge_dir/"handbooks"
+    directory.mkdir(exist_ok=True)
+    path=directory/"example.md"
+    content="---\nslug: example\n---\n# 手册\n\n## 标题\n\n😀 **重点** 和 ==线索==、<u>下划线</u>。[来源](https://example.org)\n\n> 引言\n\n- 项目"
+    path.write_text(content)
+    row=mobile_library.page(config,registry,dict(section="/handbooks",key="example"))["rows"][0]
+    blocks=row["blocks"]
+    assert [b["kind"] for b in blocks]==["h1","h2","p","quote","list"]
+    para=blocks[2]
+    assert "slug" not in para["value"]
+    spans={s["style"]:s for s in para["spans"]}
+    assert (spans["bold"]["start"],spans["bold"]["end"])==(3,5)
+    assert spans["link"]["href"]=="https://example.org" and {"underline","highlight"} <= spans.keys()
+    path.write_text(content.replace("## 标题","不同的前言\n\n## 标题"))
+    revised=mobile_library.page(config,registry,dict(section="/handbooks",key="example"))["rows"][0]
+    assert revised["scope"]==row["scope"] and revised["blocks"][3]["key"]==para["key"]

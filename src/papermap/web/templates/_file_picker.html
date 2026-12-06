@@ -1,0 +1,8 @@
+{# Keep a native file input under the visible control for keyboard, validation and drag/drop. #}
+{% macro file_picker(id, label, accept, name='', required=false, accessible_label='') -%}
+<label class="desktop-file-picker">
+  <span aria-hidden="true">{{ label }}</span>
+  <input type="file" id="{{ id }}" {% if name %}name="{{ name }}"{% endif %} {% if required %}required{% endif %} accept="{{ accept }}" aria-label="{{ accessible_label or label }}" aria-describedby="{{ id }}-name">
+</label>
+<span class="desktop-file-name" id="{{ id }}-name" data-empty="{{ _('未选择文件') }}">{{ _('未选择文件') }}</span>
+{%- endmacro %}

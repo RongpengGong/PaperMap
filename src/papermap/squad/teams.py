@@ -69,6 +69,15 @@ BUILTIN_DESCRIPTIONS = {
     "connector": L("把一篇论文放回你的文献库：它和哪些研究问题、哪些论文相关，提议摘录和缺口。"),
 }
 
+ADDITIONAL_MEMBERS = {
+    "literature": ("文献检索员", "根据研究问题列出检索词、纳入标准，说明已有资料与待查文献。"),
+    "figures": ("图表解读员", "逐项核查图表的轴、单位、分组和图注，区分图中观察与作者推断。"),
+    "replication": ("可重复性审查员", "检查样本、操作步骤、代码和数据是否足以复现结果，列出缺失信息。"),
+    "opposition": ("反方评议员", "提出最强替代解释，并说明哪些证据可以区分这些解释。"),
+    "comparison": ("跨论文比较员", "比较已提供研究的人群、方法、结局和局限，指出不可直接比较之处。"),
+    "minutes": ("会议记录员", "提炼共识、分歧和待办，注明发言者、待核实问题与证据出处。"),
+}
+
 # a team made from a template gets the template's plan with generic values in its placeholders
 _GENERIC = {"max_papers": 8, "external": "Search outside literature (external_search) when it helps.",
             "scope": "", "questions": "the research questions named in the goal or the scope",
@@ -88,6 +97,8 @@ def builtin_members() -> dict[str, roles.Member]:
     for t in roles.TEMPLATES.values():
         for k, m in t.members.items():
             out.setdefault(k, m)
+    for key, (name, duty) in ADDITIONAL_MEMBERS.items():
+        out[key] = roles.Member(key, name, duty, list(roles.READ_LIB))
     return out
 
 
@@ -123,7 +134,7 @@ def member_view(registry: Registry, key: str, s: dict, tr=str) -> dict | None:
     b = builtin_members().get(key)
     if b is not None:
         r = (s.get("roles") or {}).get(key) or {}
-        desc = BUILTIN_DESCRIPTIONS.get(key)
+        desc = BUILTIN_DESCRIPTIONS.get(key, b.brief)
         return {"key": key, "name": tr(str(b.label)), "description": tr(str(desc)) if desc else "", "brief": b.brief,
                 "tools": list(b.tools),
                 "max_steps": r.get("max_steps") or b.max_steps, "models": [], "base": key, "builtin": True,

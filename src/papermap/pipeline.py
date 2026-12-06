@@ -708,7 +708,8 @@ class Pipeline:
         mtime = path.stat().st_mtime if path is not None and path.exists() else None
         sig = (spec, mtime)
         if self._taxonomy is None or sig != self._taxonomy_sig:
-            taxonomy = self.config.load_taxonomy()
+            from .library_edits import effective_taxonomy
+            taxonomy = effective_taxonomy(self.registry, self.config.load_taxonomy())
             self.registry.sync_fields(taxonomy)
             self._taxonomy, self._taxonomy_sig = taxonomy, sig
         return self._taxonomy

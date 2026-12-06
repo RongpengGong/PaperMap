@@ -257,7 +257,7 @@ def test_web_start_board_and_remote_refusal(lib, registry):
     pending = [p for p in state["proposals"] if p["status"] == "pending"]
     from papermap import remote_web
 
-    remote = {remote_web.HEADER: remote_web.SECRET}
+    remote = {remote_web.HEADER: remote_web.SECRET, remote_web.MEMBER_HEADER: remote_web.MEMBER_SECRET}
     assert web.post(f"/api/squads/proposals/{pending[0]['id']}", json={"csrf": tok, "action": "accept"},
                     headers=remote).status_code == 403
     assert web.post(f"/api/squads/{rid}/message", json={"csrf": tok, "text": "hi"}, headers=remote).status_code == 403
@@ -856,3 +856,33 @@ def test_member_prompt_keeps_notes_shortens_old_results_and_asks_for_findings_on
     final = sq._member_prompt({**task, "final": True}, [], [], [], 0, 8, False)
     assert "FINAL ANSWER" in final and "NOT THE ANSWER" not in final
     assert "ONE\n  reader task" in runtime.LEAD_SYSTEM  # the lead sizes the team to the question
+
+
+def test_paired_phone_selects_models_for_one_run(config, registry, pdfs, monkeypatch):
+    from papermap import remote_web, chat
+    from papermap.mobile_lan import MobileLan
+    from papermap.squad import models
+
+    monkeypatch.setattr(models, "roster", lambda cfg: [{"key": "main", "label": "Fixture main", "provider":"custom"}])
+    share = {"web": True, "processing": False}
+    monkeypatch.setattr(MobileLan, "status", lambda self: share)
+    monkeypatch.setattr(chat, "_subscription_ready", lambda *args: False)
+    monkeypatch.setattr(runtime.SquadRunner, "start", lambda self, rid: None)
+    web, _, _ = client(config, registry, pdfs)
+    remote = {remote_web.HEADER: remote_web.SECRET, remote_web.MEMBER_HEADER: remote_web.MEMBER_SECRET}
+    payload = {"csrf": _token(web), "template": "review", "goal": "fixture",
+               "run_models": {"lead": "main", "reader": "main"}}
+    assert web.post("/api/squads/start", headers=remote, json=payload).status_code == 403
+    share["processing"] = True
+    assert 'data-role-model="reader"' in web.get("/squads", headers=remote).text
+    existing = models.settings(config)
+    assert not web.post("/api/squads/start", headers=remote, json={**payload, "run_models": {"lead": "unknown"}}).json()["ok"]
+    reply = web.post("/api/squads/start", headers=remote, json=payload).json()
+    assert reply.get("ok"), reply
+    rid = reply["id"]
+    run = store.get_run(registry, rid)
+    assert run["params"]["from_phone"] and run["params"]["run_models"] == payload["run_models"]
+    assert runtime.resolve(config, run["template"], run["params"])[1]["roles"]["reader"]["candidates"] == [{"model": "main", "effort": ""}]
+    assert models.settings(config) == existing
+    assert 'id="sq_stop"' in web.get(f"/squad/{rid}", headers=remote).text
+    assert web.post(f"/api/squads/{rid}/stop", headers=remote, json={"csrf": payload["csrf"]}).json()["ok"]

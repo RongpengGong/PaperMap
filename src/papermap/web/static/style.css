@@ -1507,9 +1507,19 @@ body.remote-touch .md, body.remote-touch .card-view { font-size:15px; }
 /* AI screening lenses on the new-literature page */
 .tr-lensbar { display:flex; gap:12px; align-items:center; margin:8px 0 4px; flex-wrap:wrap; }
 .tr-lensbar select { max-width:280px; }
-.tr-lens-status { display:flex; gap:10px; align-items:center; flex-wrap:wrap; font-size:13px; margin:2px 0 8px;
-  padding:6px 10px; border-radius:8px; background:var(--side); }
+.tr-screen-panel { margin:8px 0 12px; padding:14px 16px; border:1px solid var(--line); border-radius:16px; background:var(--card); }
+.tr-lens-status { display:grid; gap:9px; font-size:14px; align-items:start; }
+.tr-lens-status > button { justify-self:start; }
+.tr-score-actions,.tr-low-form,.tr-low-form label { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.tr-low-form { border-top:1px solid var(--line); padding-top:10px; margin-top:12px; font-size:13px; }
+.tr-low-form input { width:5.5em; text-align:center; }
+.tr-score-actions button,.tr-low-form button { margin:0; }
 .tr-ai { font-weight:600; font-size:12px; padding:1px 7px; border-radius:6px; background:var(--accent-soft); color:var(--accent); }
+.paper-view { flex-wrap:wrap; }
+.paper-view label { display:inline-flex; align-items:center; gap:7px; }
+.paper-view select { max-width:min(70vw,26em); }
+.paper-view-score { font-weight:650; color:var(--accent); }
+.paper-view small { color:var(--muted); }
 .tr-ai.stale { opacity:.55; }
 .tr-reasons li[data-kind="ai"] { color:var(--accent); }
 .tr-lens-dialog { width:min(620px, 92vw); }
@@ -1533,3 +1543,95 @@ a.dg-chip:hover { text-decoration:none; border-color:var(--line-strong); }
 .dg-group h4 { margin:12px 0 4px; font-size:13px; }
 .dg-kind-tag { display:inline-block; min-width:38px; margin-right:4px; font-size:11px; color:var(--muted); }
 .dg-saved { margin-bottom:10px; }
+
+/* Shared surfaces for the desktop shell and the paper workspace. */
+:root { --glass-fill:64%; --glass-blur:10px; }
+:root[data-glass=mist] { --glass-fill:89%; --glass-blur:22px; }
+:root[data-glass=balanced] { --glass-fill:76%; --glass-blur:16px; }
+:root[data-glass=crystal] { --glass-fill:48%; --glass-blur:6px; }
+.app:not(.remote-touch) {
+  --glass-line:color-mix(in srgb,var(--fg) 15%,transparent);
+  --glass-edge:inset 0 1px 0 var(--rim-glint),0 2px 6px rgb(0 0 0 / .045);
+}
+@media (min-width:901px) {
+  body.app:not(.remote-touch) { gap:7px; padding:7px; }
+  .app:not(.remote-touch) > :is(.sidebar,.content,.ai-drawer) {
+    border:1px solid var(--line); border-radius:20px;
+  }
+}
+.app:not(.remote-touch) .side-search input {
+  width:100%; min-height:36px; border-radius:999px; padding-inline:12px 42px;
+}
+.app:not(.remote-touch) .side-search input:focus-visible { outline-offset:0; }
+.app:not(.remote-touch) .nav-group-head { min-height:33px; border-radius:12px; font-size:13px; font-weight:650; }
+.app:not(.remote-touch) .nav a { border-radius:12px; }
+.app:not(.remote-touch) :is(.card,.settings-group,.settings-panel > .card) { border-radius:18px; }
+.app:not(.remote-touch) .ai-fab {
+  top:auto; right:18px; bottom:18px; flex-direction:row; gap:7px; writing-mode:horizontal-tb;
+  min-height:44px; padding:8px 16px; border:1px solid var(--line); border-radius:999px;
+  color:var(--fg); background:var(--card); box-shadow:var(--shadow); letter-spacing:normal;
+  touch-action:none; user-select:none; transition:none;
+}
+.app:not(.remote-touch) .ai-fab span { font-size:17px; }
+.app:not(.remote-touch) .chat-compose { border-radius:17px; margin:4px 7px 7px; }
+.app:not(.remote-touch) .rs-tabs { gap:4px; padding:4px 6px; }
+.app:not(.remote-touch) .rs-tabs button { border-radius:999px; border:1px solid transparent; }
+.app:not(.remote-touch) .rs-tabs button.active { background:var(--accent-soft); border-color:var(--line-strong); }
+.glass-preference { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin-block:14px; font-weight:600; }
+.glass-preference select { width:auto; min-width:8em; border-radius:12px; }
+.pairing-qr { display:block; width:min(100%,390px); height:auto; background:white; padding:10px; border-radius:16px; }
+@supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
+  @media screen and (prefers-contrast:no-preference) and (forced-colors:none) {
+    html:not([data-bg],[data-reduce-glass]) .app:not(.remote-touch) > .content {
+      background:color-mix(in srgb,var(--bg) calc(48% + var(--glass-fill) / 2),transparent);
+    }
+    html:not([data-bg],[data-reduce-glass]) .app:not(.remote-touch) > .sidebar {
+      background:color-mix(in srgb,var(--side) var(--glass-fill),transparent);
+    }
+    html:not([data-reduce-glass]) .app:not(.remote-touch) :is(.side-search input,.glass-preference select,.ai-fab,.chat-compose,.settings-group,.settings-panel > .card,.ai-drawer-head) {
+      background:color-mix(in srgb,var(--card) var(--glass-fill),transparent);
+      border-color:var(--glass-line); box-shadow:var(--glass-edge);
+      -webkit-backdrop-filter:blur(var(--glass-blur)) saturate(1.18); backdrop-filter:blur(var(--glass-blur)) saturate(1.18);
+    }
+    /* Long lists share their pane's backdrop instead of blurring each row. */
+    html:not([data-reduce-glass]) .app:not(.remote-touch) .content .card:not(.settings-panel > .card) {
+      background-color:color-mix(in srgb,var(--card) var(--glass-fill),transparent); border-color:var(--glass-line);
+    }
+    html:not([data-bg],[data-reduce-glass]) .app:not(.remote-touch) :is(.list-pane,.reader-side,.ai-drawer,.jot-drawer) {
+      background-color:color-mix(in srgb,var(--card) calc(45% + var(--glass-fill) / 2),transparent);
+    }
+  }
+}
+
+html[data-reduce-glass] body.app { background:var(--rim-solid); }
+html[data-reduce-glass] body.app > .sidebar { background:var(--side); -webkit-backdrop-filter:none; backdrop-filter:none; }
+html[data-reduce-glass] body.app > .content { background:var(--bg); }
+
+@media (prefers-reduced-transparency:reduce) {
+  html:not([data-reduce-glass]) .app:not(.remote-touch) :is(.side-search input,.glass-preference select,.ai-fab,.chat-compose,.settings-group,.settings-panel > .card,.ai-drawer-head),
+  html:not([data-bg],[data-reduce-glass]) .app:not(.remote-touch) :is(.list-pane,.reader-side,.ai-drawer,.jot-drawer),
+  html:not([data-reduce-glass]) .app:not(.remote-touch) .content .card:not(.settings-panel > .card) {
+    background:var(--card); -webkit-backdrop-filter:none; backdrop-filter:none; box-shadow:none;
+  }
+  html:not([data-bg],[data-reduce-glass]) .app:not(.remote-touch) > .sidebar { background:var(--side); }
+  html:not([data-bg],[data-reduce-glass]) .app:not(.remote-touch) > .content { background:var(--bg); }
+}
+
+.phone-squad-models { display: grid; gap: .55rem; margin: .65rem 0; border: 0; padding: 0; }
+.phone-squad-models label { display: grid; grid-template-columns: minmax(5em, 1fr) minmax(0, 3fr); gap: .5rem; align-items: center; }
+.phone-squad-models select { min-width: 0; width: 100%; }
+
+.meetings { max-width: 56rem; margin-inline:auto; }
+.meetings .card { padding:1rem; margin-block:.75rem; }
+.meetings label:not(.meeting-member label) { display:grid; gap:.35rem; margin-block:.8rem; }
+.meeting-member { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; padding:.4rem; }
+.meeting-member label { flex:1 0 8rem; }
+.meeting-member select { max-width:100%; }
+#meeting-log p { white-space:pre-wrap; overflow-wrap:anywhere; }
+
+.meeting-spaces{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));gap:.8rem}
+.meeting-spaces a{display:block;color:inherit;text-decoration:none}
+.meeting-spaces a:focus-visible,.meeting-spaces a:hover{outline:2px solid var(--accent)}
+.meeting-spaces p,.meeting-spaces small{color:var(--muted)}
+.meeting-summary{border-inline-start:3px solid var(--accent)}
+.meeting-summary p{white-space:pre-wrap}

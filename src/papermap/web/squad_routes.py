@@ -24,14 +24,35 @@ PROPOSAL_KINDS = {"evidence": "证据摘录", "judgment": "判断草稿", "gap":
                   "take_in": "收进文献库", "skip": "跳过候选", "collect": "收录库外论文"}
 
 
-def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr):
+def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr, share_status):
     store.ensure_schema(registry)
     runner = runtime.squad_runner(pipeline)
     app.state.squad_pending = lambda: store.pending_count(registry)
 
     def local_only(request: Request) -> None:
         if getattr(request.state, "remote", False):
-            raise HTTPException(403, tr("手机上暂时只能查看小队，发起、追加指令和确认请在电脑上操作。"))
+            raise HTTPException(403, tr("请在电脑端完成此操作。"))
+
+    def phone_can_start():
+        share = share_status()
+        return bool(share.get("web") and share.get("processing"))
+
+    def require_run_access(request):
+        if request.state.remote and not phone_can_start():
+            raise HTTPException(403, tr("请在电脑的手机共享中开启电脑页面和生成授权。"))
+
+    def select_models(body, key, params):
+        picks = body.get("run_models", {})
+        if not isinstance(picks, dict):
+            raise ValueError("请选择有效的小队模型。")
+        if not picks:
+            return
+        template, _ = runtime.resolve(config, key, params)
+        known = {row["key"] for row in models.roster(config)}
+        if any(role not in {"lead", *template.members} or not isinstance(model, str) or model not in known
+               for role, model in picks.items()):
+            raise ValueError("小队成员或模型已变更，请刷新后重新选择。")
+        params["run_models"] = picks.copy()
 
     def problem(message: str, status: int = 400):
         return JSONResponse({"ok": False, "message": tr(str(message))}, status_code=status)
@@ -113,6 +134,7 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
         team_rows = teams.teams(registry)
         for t in team_rows:
             t["member_labels"] = [labels.get(k, k) for k in t["members"]]
+            t["role_options"] = list(zip(t["members"], t["member_labels"]))
             t["scope_label"] = teams.scope_label(registry, t["scope"], tr) if t["scope"] else ""
         return {"builtin_members": builtins, "my_members": mine, "my_teams": team_rows}
 
@@ -123,7 +145,11 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
             r["status_label"] = tr(STATUS.get(r["status"], r["status"]))
             params = (store.get_run(registry, r["id"]) or {}).get("params") if r["template"] in ("team", "solo") else None
             r["template_label"] = run_label(r["template"], params)
-        return render(request, "squads.html", runs=rows, squad_templates=templates_view(), squad_defaults=models.settings(config),
+        can_run = request.state.remote and phone_can_start()
+        return render(request, "squads.html", phone_can_run=can_run,
+                      phone_models=[m for m in models.roster(config) if not request.state.remote or m["provider"] not in ("chatgpt_plan","claude_cli")],
+                      builtin_roles={t.key: [(k, tr(str(m.label))) for k, m in roles.configured(t.key, models.settings(config)).members.items()]
+                                     for t in roles.TEMPLATES.values()}, runs=rows, squad_templates=templates_view(), squad_defaults=models.settings(config),
                       questions=evidence.questions(registry), candidates=available(), **library_view(),
                       scopes=teams.scope_options(registry, tr))
 
@@ -132,21 +158,25 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
         body = await json_body(request)
         try:
             key, _, _, params = params_from(body)
+            select_models(body, key, params)
         except ValueError as exc:
             return problem(exc)
         return {"ok": True, **runtime.estimate(config, key, params, params.get("available", 0))}
 
     @app.post("/api/squads/start")
     async def squad_start(request: Request):
-        local_only(request)
+        require_run_access(request)
         body = await json_body(request)
         try:
             key, title, goal, params = params_from(body)
+            select_models(body, key, params)
             cap = float(body.get("cap_usd") if body.get("cap_usd") not in (None, "") else models.settings(config)["default_cap_usd"])
             if not 0 <= cap <= 50:
                 raise ValueError("费用上限需要在 0–50 美元之间。")
         except (ValueError, TypeError) as exc:
             return problem(exc)
+        if request.state.remote:
+            params["from_phone"] = True
         est = runtime.estimate(config, key, params, params.get("available", 0))
         rid = store.create_run(registry, key, title, goal, params, cap, est["usd"])
         await run_in_threadpool(runner.start, rid)
@@ -165,7 +195,7 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
         snap = run["params"].get("team") or {}
         return render(request, "squad_run.html", run=run, template_label=run_label(run["template"], run["params"]),
                       solo=run["template"] == "solo", team_id=snap.get("team_id"),
-                      scope_label=snap.get("scope_label", ""),
+                      phone_stop=run["params"].get("from_phone") and phone_can_start(), scope_label=snap.get("scope_label", ""),
                       member_labels=members, status_labels={k: tr(v) for k, v in STATUS.items()},
                       proposal_kinds={k: tr(v) for k, v in PROPOSAL_KINDS.items()},
                       stances={k: tr(str(v)) for k, v in evidence.STANCES.items()},
@@ -226,9 +256,11 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
 
     @app.post("/api/squads/{rid}/stop")
     async def squad_stop(request: Request, rid: int):
-        local_only(request)
+        require_run_access(request)
         await json_body(request)
-        get_run(rid)
+        run = get_run(rid)
+        if request.state.remote and not run["params"].get("from_phone"):
+            raise HTTPException(403, tr("只能停止从手机发起的小队。"))
         runtime.stop(pipeline, rid)
         return {"ok": True}
 
@@ -396,6 +428,7 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
         for t in roles.TEMPLATES.values():
             for k, m in t.members.items():
                 out.setdefault(k, tr(str(m.label)))
+        out.update({k:tr(name) for k,(name,_) in teams.ADDITIONAL_MEMBERS.items()})
         return out
 
     def all_labels() -> dict[str, str]:
@@ -576,6 +609,7 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
         defaults = models.settings(config)
         params = {"team": team_snapshot(team, team_id),
                   "parallel": max(1, min(runtime.MAX_PARALLEL, int(body.get("parallel") or defaults["parallel"])))}
+        select_models(body, "team", params)
         return params, goal, team["name"] + "：" + goal.splitlines()[0][:60]
 
     def cap_from(body: dict) -> float:
@@ -595,13 +629,15 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
 
     @app.post("/api/squads/teams/{team_id}/start")
     async def team_start(request: Request, team_id: int):
-        local_only(request)
+        require_run_access(request)
         body = await json_body(request)
         try:
             params, goal, title = team_params(team_id, body)
             cap = cap_from(body)
         except (ValueError, TypeError) as exc:
             return problem(exc)
+        if request.state.remote:
+            params["from_phone"] = True
         est = await run_in_threadpool(runtime.estimate, config, "team", params)
         rid = store.create_run(registry, "team", title, goal, params, cap, est["usd"])
         await run_in_threadpool(runner.start, rid)

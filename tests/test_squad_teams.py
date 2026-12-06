@@ -59,7 +59,7 @@ def test_member_library_and_team_editor(lib, registry, config):
 
     from papermap import remote_web
 
-    remote = {remote_web.HEADER: remote_web.SECRET}
+    remote = {remote_web.HEADER: remote_web.SECRET, remote_web.MEMBER_HEADER: remote_web.MEMBER_SECRET}
     assert web.post("/api/squads/members", json={"csrf": tok, "name": "x", "brief": BRIEF, "tools": ["read_card"]},
                     headers=remote).status_code == 403
     assert web.get("/squads", headers=remote).status_code == 200

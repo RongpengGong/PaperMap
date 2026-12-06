@@ -33,7 +33,7 @@ def mount_tracking(app, config, registry, pipeline, render, csrf_token):
             tracking.maybe_migrate_wanted(pipeline)
         except Exception:  # noqa: BLE001 - the page still opens
             pass
-        all_lenses = screening.lenses(registry)
+        all_lenses = screening.lenses(registry, config)
         cur = next((x for x in all_lenses if x["id"] == lens), None)
         min_score = float(min) if cur and min > 0 else None
         items = tracking.candidates(registry, status, lens=cur, min_score=min_score)
@@ -57,7 +57,7 @@ def mount_tracking(app, config, registry, pipeline, render, csrf_token):
                       lenses=all_lenses, lens=cur, min_score=min_score or 0, screen=screen,
                       lens_status=screening.status(cur["id"]) if cur else {},
                       lens_estimate=screening.estimate(pipeline, cur["pending"]) if cur and cur["pending"] else None,
-                      projects=_projects(), model_choices=chat.model_choices(config) if screen["enabled"] else [],
+                      projects=_projects(), model_choices=chat.model_choices(config),
                       lens_kinds=screening.LABELS)
 
     def _projects():
@@ -65,11 +65,20 @@ def mount_tracking(app, config, registry, pipeline, render, csrf_token):
 
         return projects.all_projects(registry)
 
+    @app.post("/api/papers/{pid}/screen-lens")
+    def select_paper_view(pid: int, body: dict):
+        check(body)
+        try:
+            view = screening.select_paper_lens(registry, config, pid, body.get("lens"))
+            return {"ok": True, "selected": view["selected"], "rating": view["rating"]}
+        except ValueError as exc:
+            return {"ok": False, "message": msg(exc)}
+
     @app.post("/api/tracking/screen")
     def tracking_screen_settings(body: dict):
         check(body)
         try:
-            return {"ok": True, "settings": screening.save_settings(config, body)}
+            return {"ok": True, "settings": screening.apply_settings(pipeline, body)}
         except ValueError as exc:
             return {"ok": False, "message": msg(exc)}
 
@@ -77,7 +86,11 @@ def mount_tracking(app, config, registry, pipeline, render, csrf_token):
     def tracking_lens_new(body: dict):
         check(body)
         try:
-            return {"ok": True, "id": screening.save_lens(registry, body)}
+            lid = screening.save_lens(registry, body)
+            prefs = screening.settings(config)
+            if prefs["enabled"] and prefs["auto"]:
+                screening.start_round(pipeline, lid)
+            return {"ok": True, "id": lid}
         except ValueError as exc:
             return {"ok": False, "message": msg(exc)}
 
@@ -93,9 +106,17 @@ def mount_tracking(app, config, registry, pipeline, render, csrf_token):
         except ValueError as exc:
             return {"ok": False, "message": msg(exc)}
 
+    @app.post("/api/tracking/lenses/{lid}/low-scores")
+    def tracking_low_scores(lid: int, body: dict):
+        check(body)
+        try:
+            return {"ok": True, **screening.low_scores(registry, config, lid, body.get("threshold"), body.get("preview"))}
+        except ValueError as exc:
+            return {"ok": False, "message": msg(exc)}
+
     @app.get("/api/tracking/lenses/{lid}/estimate")
     def tracking_lens_estimate(lid: int, n: int = 0):
-        lens = next((x for x in screening.lenses(registry) if x["id"] == lid), None)
+        lens = next((x for x in screening.lenses(registry, config) if x["id"] == lid), None)
         if lens is None:
             raise HTTPException(404)
         k = lens["pending"] if n <= 0 else min(n, lens["pending"])
@@ -107,6 +128,8 @@ def mount_tracking(app, config, registry, pipeline, render, csrf_token):
         if not screening.settings(config)["enabled"]:
             return {"ok": False, "message": msg(ValueError("请先打开 AI 筛选。"))}
         try:
+            if body.get("newest") is True:
+                return screening.start(pipeline, lid, screening.BATCH, statuses=("new",), newest=True)
             return screening.start(pipeline, lid, int(body.get("n") or 0))
         except ValueError as exc:
             return {"ok": False, "message": msg(exc)}

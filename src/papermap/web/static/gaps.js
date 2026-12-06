@@ -66,7 +66,7 @@
     const b = e.target.closest("[data-gap-act]"); if (!b) return;
     const gap = b.closest("[data-gap]"), gid = gap.dataset.gap, act = b.dataset.gapAct;
     if (act === "terms") { const f = gap.querySelector("[data-gap-terms]"); f.hidden = false; f.terms.focus(); return; }
-    if (act === "delete" && !confirm(t("删除这个缺口和它的提醒？"))) return;
+    if (act === "delete" && !await window.pmConfirm(t("删除这个缺口和它的提醒？"))) return;
     b.disabled = true;
     const body = act === "regen" ? { action: "edit", regenerate: true } : { action: act };
     if (act === "regen") say(t("正在生成检索词…"));

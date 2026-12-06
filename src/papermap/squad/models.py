@@ -22,11 +22,14 @@ from typing import Any
 from .. import chat
 from ..config import PRESETS, PROVIDERS, SIGN_IN_PROVIDERS
 from ..i18n import L
+from .teams import ADDITIONAL_MEMBERS
 
 TIERS = {"complex": L("复杂"), "medium": L("中等"), "simple": L("简单")}
 ROLE_TIERS = {"lead": "complex", "critic": "complex", "writer": "complex",
               "reader": "medium", "connector": "medium", "searcher": "simple", "screener": "simple"}
 ROLE_ORDER = ["lead", "searcher", "screener", "reader", "connector", "critic", "writer"]
+ROLE_ORDER += list(ADDITIONAL_MEMBERS)
+ROLE_TIERS.update(dict.fromkeys(ADDITIONAL_MEMBERS, "medium"))
 OPTIONAL = {"critic", "connector"}  # may be switched off per squad type
 BUDGETS = {"economy": L("省钱"), "balanced": L("均衡"), "quality": L("质量优先")}
 DEFAULTS = {"budget": "balanced", "parallel": 4, "default_cap_usd": 0.5, "max_calls": 200, "external": True,

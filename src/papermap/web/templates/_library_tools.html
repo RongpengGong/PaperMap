@@ -1,0 +1,12 @@
+{% if request.state.library_editable %}
+<section class="card" id="library-tools" data-kind="{{ kind }}">
+<details><summary>{{ _('新建学科') if kind=='fields' else _('新建学习手册') }}</summary>
+<form data-create class="row"><input name="name" required maxlength="160" type="text" placeholder="名称" aria-label="名称">
+{% if kind=='fields' %}<select name="axis"><option value="method">方法学</option><option value="topic">主题</option></select>
+{% else %}<select name="field"><option value="">{{ _("独立手册") }}</option>{% for f in choices %}<option value="{{ f.slug }}">{{ fname(f) }}</option>{% endfor %}</select>{% endif %}
+<button>创建</button></form></details>
+<details><summary>{{ _("选择合并") }}</summary><form data-merge class="row">
+{% for key,label in [('source','来源'),('target','并入')] %}<label>{{ _(label) }} <select name="{{ key }}" required><option value="">请选择</option>{% for f in rows %}<option value="{{ f.slug }}">{{ fname(f) if kind=='fields' else f.name }}</option>{% endfor %}</select></label>{% endfor %}<button>合并</button></form></details>
+{% if merges %}<details><summary>{{ _("撤销合并") }}</summary>{% for m in merges %}<button type="button" class="secondary" data-undo="{{ m.source }}" data-target="{{ m.target }}">{{ m.source }} → {{ m.target }} · 撤销</button>{% endfor %}</details>{% endif %}
+</section><script src="/static/library-tools.js?v={{ static_v }}" defer></script>
+{% endif %}
