@@ -1,177 +1,95 @@
-<h1 align="center">PaperMap · a local knowledge map of your papers</h1>
+# PaperMap
 
-<h3 align="center">Turn the papers you read into a knowledge map that keeps growing by itself</h3>
+**A local paper library, PDF reader and research writing tool for macOS and Windows.** Save a passage or figure under the question it helps answer. When you write about that question months later, you can get from a sentence in your draft back to the page you read.
 
-<p align="center">
-  Papers, cards, notes and conversations stay on your own computer. Import a PDF and PaperMap writes a card, classifies it and updates the field pages; discuss the original text with an AI while you read, and check every citation while you write.
-</p>
+**Download for desktop**　[Mac · Apple Silicon](https://github.com/RongpengGong/PaperMap/releases/latest/download/PaperMap-macOS-AppleSilicon.zip) · [Mac · Intel](https://github.com/RongpengGong/PaperMap/releases/latest/download/PaperMap-macOS-Intel.zip) · [Windows](https://github.com/RongpengGong/PaperMap/releases/latest/download/PaperMap-Windows.zip)
 
-<p align="center">
-  <a href="README.md">中文</a> | <b>English</b>
-</p>
+[中文](README.md) · [User guide](docs/USAGE.en.md) · [Release notes](https://github.com/RongpengGong/PaperMap/releases) · [Report an issue](https://github.com/RongpengGong/PaperMap/issues)
 
-<p align="center">
-  <img alt="macOS" src="https://img.shields.io/badge/macOS-tested-1B54E8?style=for-the-badge&logo=apple&labelColor=20242D">
-  <img alt="Python" src="https://img.shields.io/badge/Python-3.10%2B-34D399?style=for-the-badge&logo=python&logoColor=white&labelColor=20242D">
-  <img alt="local first" src="https://img.shields.io/badge/data-stays%20local-E3B341?style=for-the-badge&labelColor=20242D">
-  <a href="LICENSE"><img alt="license" src="https://img.shields.io/github/license/RongpengGong/PaperMap?style=for-the-badge&color=5319E7&labelColor=20242D"></a>
-</p>
+![PaperMap reader showing the Scanpy PDF alongside an English paper card with the takeaway, research question and methods.](docs/assets/screenshots/reader-en.jpg)
 
-<p align="center">
-  <img src="docs/assets/screenshots/paper.jpg" alt="PaperMap: PDF on the left, paper card on the right" width="100%" />
-  <br/><sub>Read the PDF on the left, with the generated paper card on the right; switch to AI chat to ask while you read. Screenshots use the built-in open-access sample papers.</sub>
-</p>
+*Keep a methods paper open beside its card. Select a passage to ask a question about it, or save the passage and its page number as evidence for your draft.*
 
-If PaperMap helps you, please give it a **⭐ Star** – and consider [sponsoring](#sponsor) its development.
+## Find papers worth reading
 
----
+- **Bring in your existing library.** Drop in PDFs, watch a downloads folder or Zotero’s storage folder, paste DOIs, PMIDs, PMCIDs, arXiv IDs or a reference list, or import BibTeX and RIS files. PaperMap detects duplicates and looks for open-access full text. You can keep a paper’s record and attach the PDF later.
+- **See why a paper turned up.** Track papers from OpenAlex, PubMed, bioRxiv and medRxiv. A recommendation tells you which paper in your library it cites, which evidence gap it may fill, or what you follow that it matched. The **recommendation score** helps sort the list. An optional **AI score out of 10** comes with a reason tied to the research question you chose.
+- **Read before you decide.** In the trial reading area, you can read, annotate and take notes, then keep those materials when you add the paper to your library. To clear a backlog, preview papers below a threshold for the selected AI lens before marking them as uninteresting.
 
-## Why PaperMap
+## Read the paper and keep the evidence
 
-Reading the literature often goes like this:
+| Question while reading | What you can do |
+| --- | --- |
+| What did the study actually do? | Review its question, design, samples, methods, findings and limitations on an editable card. Revisit an earlier version or run a reading skill for a second interpretation. |
+| What does this passage or figure mean? | Read the original alongside a paragraph-aligned translation, translate a selection or ask about a figure. Follow page references in answers back to the PDF. Interrupted translations can resume. On macOS, local OCR helps with scanned pages. |
+| Does this result support my claim? | Attach a quotation or figure region to a research question and mark it as supporting, conflicting or awaiting review. Compare samples, methods and limitations across studies. Recheck old excerpts when a preprint gains a published version. |
+| Where did I see that figure? | Filter the gallery by plot type, caption, field or collection. Open the source PDF, move to another page and redraw a crop. Save figures with a note about what made them useful, then export a reference board. |
+| Are these papers using the same data? | Look up GEO, SRA and other accessions across papers. See which study produced a dataset and which reused it, then check the original cohorts. Export the resource table as CSV. |
 
-* **You forget what you read.** After a few dozen papers you no longer remember which one said what, with which method or sample size.
-* **Knowledge is scattered.** Papers in Zotero, notes in Obsidian, AI discussions in a browser tab – none of them connected.
-* **You assemble the big picture by hand.** Which paradigms a field uses, which results contradict each other, where evidence is missing.
-* **You are unsure when you write.** Does the paper cited after this sentence really say that?
+![Detail of Figure 1 from Scanpy with its caption, plot types, reference collection and controls to redraw the crop or open the source.](docs/assets/screenshots/figures-en.jpg)
 
-PaperMap runs on your own computer. It reads every paper into a structured card, classifies it by research paradigm and topic, keeps a page for every field that updates as new papers arrive, and links every statement back to the sentence in the PDF.
+*The PDF and Figure 1 are from the [Scanpy paper by Wolf, Angerer and Theis](https://doi.org/10.1186/s13059-017-1382-0) (2018, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). The screenshots use a separate example library with a card prepared for this walkthrough.*
 
----
+## Bring several papers to bear on one question
 
-## Features at a glance
+**Build a field guide.** A paper can belong to several methods and topics. The knowledge map connects fields, papers, research questions and citations within your library. A field page brings together representative studies, tools, methodological advances and conflicting findings. Create a standalone handbook, annotate Markdown passages, or merge fields and handbooks with the option to undo.
 
-| | What it does |
-|---|---|
-| 📥 **Import** | Drag in PDFs, watch folders (including Zotero, read-only), or **paste a DOI / PMID / PMCID / arXiv ID** to fetch open-access full text; DOI detection, de-duplication, preprint ↔ published merging |
-| 🗂 **Organise** | Structured paper cards, multi-label classification (method × topic), field pages, new-field detection with handbooks, knowledge map |
-| 📖 **Read** | Built-in reader (highlights, notes, OCR, figure regions), paragraph-by-paragraph full-text translation, selection translation, ask AI while reading |
-| 🔎 **Evidence** | Quote sentences per research question, evidence comparison table, "what did this paper change", evidence gaps, version checks |
-| 🖼 **Resources** | Figure library (filter by plot type and tag, keep reference figures), data resources (GEO / SRA / EGA… accessions), citation network |
-| 🛰 **Tracking** | Daily new papers from OpenAlex, PubMed and bioRxiv / medRxiv, each with the reason it was suggested |
-| ✍️ **Writing** | Cited paragraphs written only from papers you pick, sentence-by-sentence **citation check**, BibTeX / RIS / Word export |
-| 🤖 **AI** | "Ask AI" beside every page, **agent squads** for reviews and evidence checks, skills, daily / weekly / monthly recaps |
-| 🔒 **Local** | Markdown knowledge base (opens in Obsidian), automatic backups and sync, read-only MCP endpoint, four interface languages |
+**Keep track of what would change your mind.** Record a gap such as “Has anyone reproduced this result in an independent cohort?” When a new paper arrives, compare it with the earlier evidence and decide whether to update your judgement. Daily, weekly and monthly recaps can be filtered by project. Bring open questions, recent excerpts and the reading backlog into your next lab meeting.
 
-In detail:
-
-### 1. Import and it's organised
-* **Three ways in.** Drag PDFs into the window; let PaperMap watch a folder (Zotero's `storage` too – read-only); or click **#** in the sidebar (or just press ⌘V on any page) and **paste DOIs, PubMed IDs, PMC IDs, arXiv IDs or links to them** – a whole list at once, or paste a whole reference list / choose a BibTeX or RIS file to look entries up and tick what to import. Papers with a legal open-access PDF (PMC's official archive, OpenAlex, arXiv) are downloaded and imported; the rest wait under "To download" and a PDF you drag in later is matched by DOI.
-* **Detection and de-duplication.** DOIs are read from PDF metadata and the first two pages and checked against Crossref / OpenAlex; renamed copies and preprint / published versions of one work share one card. Supplements are skipped; theses without a DOI are matched by title and file fingerprint.
-* **Paper cards.** One-sentence takeaway, research question, study design (sample size, species, tissue, platform, cohort), methods and software, key findings, limitations. Edit a card directly and roll back to any earlier version; "My notes" is never touched by PaperMap.
-* **Multi-label classification.** Methods (single-cell, spatial transcriptomics, wet-lab, clinical cohort, prediction model, Mendelian randomisation…) × topics, with a taxonomy you edit in the app; uncertain labels go to Review (accept or reject them in bulk), and a changed taxonomy can be re-applied in one click.
-
-### 2. Knowledge map, fields and handbooks
-* **Interactive knowledge map** of fields, papers, research questions and in-library citations.
-* **Field pages**: overview, key papers, common tools, methodological progress, **conflicting results**, links to other fields; new papers are appended and the model consolidates the page every few papers, with recently confirmed changes listed separately.
-* **New-field detection**: directions your taxonomy doesn't cover are proposed once enough papers collect (create / merge / reject), and a **handbook** is written: part A cites only papers in your library, part B is background marked "to verify".
-* **Tool pages** for software used by several papers.
-
-### 3. Think while you read
-* **Built-in PDF reader**: outline, search, highlight and underline, notes, figure regions, on-device OCR for scans, supplementary PDFs, preprint / published switching.
-* **Translation**: full-text parallel translation and selection translation via bilibili Index-Translate (free), your main model, NiuTrans, Zhipu, Tencent Hunyuan or a custom API; taxonomy synonyms, tool and gene names go in as a glossary; interrupted jobs resume, and omissions are detected and patched paragraph by paragraph. Targets: Simplified and Traditional Chinese, English, German, Japanese, Korean, French, Spanish.
-* **Ask AI** beside a paper with any configured model; answers cite pages you can click. Select text in the PDF or translation, or open a figure, and ask about it. Every page has an "Ask AI" drawer; key points go into your notes only after you confirm.
-* **Right-click**: highlight, colour or bold text in a card; "Save this sentence" anywhere. The **clippings** page groups saved sentences into topics every week, each with its source.
-* **Skills**: prompt-only skills such as "Close reading" for an in-depth reading of one paper (no scripts are run).
-
-### 4. Evidence and research questions
-* **Evidence notes**: quote sentences or figure regions (anchored to page and position) under research questions, marked supports / opposes / to check; one quote can serve several questions.
-* **Evidence comparison**: papers side by side by sample source, unit of analysis, method, result and limitation; papers sharing a data accession are listed so you can judge sample overlap.
-* **What did this paper change**: an update card compares a new paper with your evidence; fixed impact types (including "does not change the current judgement"), quotes required on both sides, effective only after you confirm.
-* **Evidence gaps**: note what is missing; when a new paper may fill a gap you get a reminder and the passages worth reading first.
-* **Preprint → published**: both versions are kept, old quotes still point to their page, and changed or missing passages are flagged for you to check.
-
-### 5. Figure library and data resources
-* **Figure library**: every figure found by its legend (Extended Data included). Filter by **plot type** (UMAP, spatial maps, heatmaps, volcano plots, survival curves, staining, schematics… 20 types, guessed from the legend, free), by **papers** (starred, purpose tags such as "figure reference", groups, fields), by legend words, or main figures only; more load as you scroll.
-* **Reference figures**: keep the one figure you want to draw like, with a note on why (colours, layout, labelling), and export them as a board (images, printable page, Markdown); correct a plot type with one click. The model can explain a figure panel by panel.
-* **Data resources**: GEO, SRA, EGA, ArrayExpress, CNGB, GSA, dbGaP, PRIDE, Zenodo, GitHub, TCGA… accessions and code repositories from the full text, marked "generated by this study" or "reused public data"; clickable filters by repository, use and paper scope, search, CSV export.
-* **By dataset**: which papers in your library generated or reused each accession, shared datasets first.
-* **Citation network**: in-library citations and "papers cited by several of yours that you haven't added yet".
-
-### 6. Track new literature
-* Every day, new papers from **OpenAlex, PubMed and bioRxiv / medRxiv** related to your fields, evidence gaps and followed authors, plus new papers citing yours.
-* After days offline it catches up from each source's last success; a paper found by several sources appears once, with the reasons; free scoring, then the model ranks the top few dozen.
-* "Take in" looks for a legal open-access PDF and imports it the normal way.
-
-### 7. Writing and citation check
-* **Writing**: pick papers (starred, purpose tag, group, field) and the model writes a cited paragraph only from their cards, listing missing evidence; export Markdown / Word / BibTeX.
-* **Citation check**: upload a Word manuscript; each citing sentence is checked against the cited paper – supported / partly / not found / contradicted – with the source sentence and page. A verdict without a source sentence is not accepted.
-* **Library Q&A**, **full-text search** (Chinese and English), **comparison tables**, **BibTeX / RIS export**.
-
-### 8. Agent squads
-* Hand larger jobs to a team of agents: **topic review**, **evidence check**, **new-paper triage**, and **deep reading** of one paper from its AI chat. A lead plans the task board, members search and read in parallel, a critic challenges, a writer drafts a sourced report – all visible live, and you can send instructions at any time.
-* **Read-only, proposals only**: squads read your library and search outside it; every change (quotes, judgements, gaps, papers to add) comes back as a proposal you accept or reject. Invented quotes are rejected and unsourced sentences removed.
-* Each role can use its own model (save subscription quota for hard work, cheap models for simple steps), with a cost estimate and a cap before starting; every two weeks a model can suggest role assignments from public rankings and your usage, which you adopt role by role.
-
-### 9. Recaps
-* **What I did today** on the home page: quotes, reading, notes and clippings of the day.
-* **Weekly / monthly reports**: what you read, new evidence, questions worth pursuing (open gaps, conflicting evidence, questions in your notes), reading backlog, next week's plan; monthly reports revisit old judgements and point out topics ready to write up. Optional AI summary with numbered links back, and a one-click **lab-meeting outline**.
-
-### 10. Your data stays yours
-* The knowledge base is a plain **Markdown folder** (one folder per paper: PDF copy, card, translation, notes) that opens in [Obsidian](https://obsidian.md); state lives in a local SQLite file.
-* Daily database backups; optional daily **sync of the whole library to an external drive or cloud folder**; deleted papers stay in the trash for 30 days.
-* Interface in **简体中文 / 繁體中文 / English / Deutsch**, following your system by default; generated content has its own language, and existing cards can be regenerated in a new language (with a cost estimate first).
-* **⌘K** jump anywhere, "What to read today", status check, costs page and monthly budget.
-* Local read-only **MCP server** and plugin API, so tools like Claude Code can query your papers and evidence (127.0.0.1 only, separate tokens).
-* Models via **ChatGPT, Claude or Google Antigravity subscriptions**, or DeepSeek, Anthropic, OpenAI, Gemini, Kimi, Zhipu, Qwen APIs, or any OpenAI / Anthropic-compatible service.
+**Work within a project.** Link research questions, collections, fields, individual papers and cross-paper notes to the same project. A paper can serve several projects. Library Q&A and agent squads can limit their search to just one of them.
 
 <details>
-<summary><b>More screenshots (knowledge map, field page, writing, citation check)</b></summary>
-<br/>
+<summary>See the example library’s knowledge map</summary>
 
-<p align="center"><img src="docs/assets/screenshots/map.jpg" alt="Knowledge map" width="90%" /><br/><sub>Knowledge map: methods (blue), topics (orange), papers (grey) and citations between papers</sub></p>
-<p align="center"><img src="docs/assets/screenshots/field.jpg" alt="Field page" width="90%" /><br/><sub>Field page: key papers, tools, method progress and conflicting findings, updated as papers arrive</sub></p>
-<p align="center"><img src="docs/assets/screenshots/write.jpg" alt="Writing" width="90%" /><br/><sub>Writing: a cited passage drafted only from the papers you chose</sub></p>
-<p align="center"><img src="docs/assets/screenshots/citecheck.jpg" alt="Citation check" width="90%" /><br/><sub>Citation check: a verdict per sentence, with the quotation and page</sub></p>
+![A research question about zero counts connects to the single-cell RNA-seq field. Grey paper nodes connect individual studies to their methods.](docs/assets/screenshots/map-en.jpg)
+
 </details>
 
-> **Privacy**: paper text (title, abstract, key sections) is sent to **the model provider you choose**. PDFs in excluded folders (default `_private`, `drafts`) are never read or sent. PaperMap ships with no keys and sends nothing to its author.
+## Check the citations in a draft
 
----
+Choose a set of papers in the writing view and draft a cited passage from their cards. Gaps in the evidence are listed separately. If you already have a Word manuscript, open Citation Check. It matches cited sentences to papers in your library and shows where the source supports, partly supports or contradicts a statement, or where support could not be found. Open the quotation at its page in the PDF before deciding whether to narrow a claim or change its citation.
 
-## Quick start
+Export writing as Word or Markdown and references as BibTeX or RIS.
 
-### Install
+## Agent squads, meetings and the workbench
 
-**macOS app**: download `PaperMap-macOS-AppleSilicon.zip` (Apple silicon) or `PaperMap-macOS-Intel.zip` (Intel Macs) from [Releases](https://github.com/RongpengGong/PaperMap/releases), unzip and drag `PaperMap.app` into Applications. The app is not notarised yet: if macOS says it cannot verify the developer, allow it under System Settings → Privacy & Security.
+| What you need | How it works |
+| --- | --- |
+| **A sourced deliverable → Agent squad** | Assign a topic review, evidence check, new-paper triage or close reading. A lead divides the work, members search and read, and a critic examines the conclusions. Choose models by role, set a budget, follow progress and decide which proposals to accept. |
+| **A discussion → Meeting room** | Bring papers, fields or handbooks to a journal club or research group meeting. Agree on the participants and their roles with the chair. Call on a member, delegate a question one-to-one or open a submeeting whose findings come back to the parent discussion. Resume the meeting later and revise its minutes. |
+| **Work on project files → Workbench (preview)** | Select local project folders for a separately installed AI engine to read, analyse or edit. It can query your paper library with read-only access. Each prompt starts with a snapshot so you can undo changes to one file or an entire round. |
 
-**Windows app**: download `PaperMap-Windows.zip`, unzip it anywhere and double-click `PaperMap.exe`. It is not code-signed yet, so Windows may say it protected your PC: choose More info → Run anyway. It needs Microsoft Edge WebView2 (included in Windows 10/11).
+![The six meeting rooms cover weekly review, research group meetings, literature seminars, experimental design, manuscript workshops and open discussion.](docs/assets/screenshots/rooms-en.jpg)
 
-**With Python** (3.10+):
+## Try it with one paper
+
+1. **Install the app.** On macOS, quit the previous version, unzip the download and move PaperMap.app into Applications, replacing the existing copy when upgrading. On Windows, extract the whole ZIP and run PaperMap.exe from the extracted folder. The desktop window requires Edge WebView2. [Installation guide](docs/USAGE.en.md)
+2. **Open a paper.** Drag in a PDF or choose **Import sample papers** to add six open-access papers in their own collection.
+3. **Try the reading tools.** In Settings → AI services → Models and accounts, connect a supported subscription or API and test the connection. Open a paper card, read a passage, then ask a question about it or save your first evidence note. The interface supports English, German, Simplified Chinese and Traditional Chinese. You can choose a separate language for generated content.
+
+**Phone and tablet pairing.** If you already have the Android or HarmonyOS companion, scan the desktop pairing code on the same Wi-Fi network. Depending on the permissions you grant, you can download papers for offline reading, sync excerpts and reading progress, edit markings or delegate model requests to the computer. GitHub Releases currently distributes the three desktop builds linked above.
+
+## Storage, models and integrations
+
+- **Local files.** PDFs, cards, translations and notes live in your knowledge folder. Markdown files open directly in Obsidian or another editor. SQLite holds the index and application state. Back up the database or sync the library to a drive or cloud folder of your choice.
+- **Model access and cost.** Connect supported ChatGPT, Claude or Antigravity subscriptions, or use APIs such as DeepSeek, OpenAI and Anthropic or compatible endpoints. Remote model and translation services receive the text or images needed for the task. Workbench files are processed by your chosen engine. Costs depend on the provider and model. The app includes usage tracking and budget settings.
+- **Connect other tools.** The `papermap query` command and a local read-only MCP interface expose papers, source passages and evidence. A plugin interface supports extensions. See the [user guide](docs/USAGE.en.md) for commands, permissions and configuration.
+
+<details>
+<summary><b>Run from source and develop</b></summary>
+
+Use Python 3.10 or later. In an activated virtual environment, run
 
 ```bash
-pip install "papermap[desktop] @ git+https://github.com/RongpengGong/PaperMap"
-papermap            # creates a configuration on first run and opens the window
+git clone https://github.com/RongpengGong/PaperMap.git
+cd PaperMap
+python -m pip install -e ".[dev,desktop]"
+papermap
 ```
 
-> The Windows app is provided from 0.2.2 on; the automated tests pass on Windows, but it has not yet been tried in full on a real Windows PC – feedback welcome.
+Run the tests with `python -m pytest -q` or start the web interface with `papermap serve --port 8799`. To package the desktop app, install `.[build]` and run `python packaging/build.py` on the target platform. [Developer and user guide](docs/USAGE.en.md)
 
-### First use (3 minutes)
-
-1. **Connect a model** in Settings → AI services → Models and accounts: sign in with a **ChatGPT plan**, a **Claude subscription (local Claude Code)** or an **Antigravity subscription (local Google Antigravity CLI)**, or enter an API key for DeepSeek, Anthropic, OpenAI, Gemini, Kimi, Zhipu, Qwen…, or any OpenAI / Anthropic-compatible service. Click **Test connection** before saving.
-2. **Import papers**: drag PDFs into the window, or add an import folder under Settings → Library → Import and folders (e.g. Zotero's `storage`, read-only). Batches of 5+ papers show a cost estimate first.
-3. **No papers yet?** Click "Import sample papers" on the welcome card, in the guide or in the empty paper list: PaperMap downloads 6 CC BY papers from the PMC open-access collection into their own group.
-4. **Open the Guide** (under More in the sidebar) and press **⌘K** to jump anywhere. "More → Report a problem" builds a report with private details removed; the sidebar tells you when a new version is out (see the [release notes](docs/releases/)).
-
-**Cost**: with DeepSeek, a long paper (card + classification) costs less than one US cent; ChatGPT / Claude subscriptions add no extra cost. You can set a monthly budget.
-
-More details – every page, translation services, plugins and MCP, command line, start at login, where data lives – are in **[docs/USAGE.en.md](docs/USAGE.en.md)**.
-
----
-
-## Development
-
-```bash
-git clone https://github.com/RongpengGong/PaperMap && cd PaperMap
-python -m venv .venv && .venv/bin/pip install -e ".[dev,desktop]"
-.venv/bin/python -m pytest -q          # 500+ tests
-.venv/bin/papermap serve --port 8799   # web UI only, for debugging in a browser
-.venv/bin/pip install -e ".[build]" && .venv/bin/python packaging/build.py   # build the desktop app
-```
-
-The design document and decision log (in Chinese) is [CLAUDE.md](CLAUDE.md). Issues and pull requests are welcome.
-
----
+</details>
 
 ## Sponsor
 
