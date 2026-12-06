@@ -10,11 +10,36 @@
 
 *Keep a methods paper open beside its card. Select a passage to ask a question about it, or save the passage and its page number as evidence for your draft.*
 
+**Explore by task**　[Collect and screen](#discover) · [Read and annotate](#read) · [Organise a project](#organise) · [Write and check](#write) · [Work with AI](#collaborate) · [Pair a device](#pair)
+
+<a id="discover"></a>
+
 ## Find papers worth reading
 
 - **Bring in your existing library.** Drop in PDFs, watch a downloads folder or Zotero’s storage folder, paste DOIs, PMIDs, PMCIDs, arXiv IDs or a reference list, or import BibTeX and RIS files. PaperMap detects duplicates and looks for open-access full text. You can keep a paper’s record and attach the PDF later.
 - **See why a paper turned up.** Track papers from OpenAlex, PubMed, bioRxiv and medRxiv. A recommendation tells you which paper in your library it cites, which evidence gap it may fill, or what you follow that it matched. The **recommendation score** helps sort the list. An optional **AI score out of 10** comes with a reason tied to the research question you chose.
 - **Read before you decide.** In the trial reading area, you can read, annotate and take notes, then keep those materials when you add the paper to your library. To clear a backlog, preview papers below a threshold for the selected AI lens before marking them as uninteresting.
+
+### Decide what to do with a recommendation
+
+For a single-cell methods journal club, choose a screening lens for that topic. Read the reason, then put the paper on trial, add it to the library, save it for later or dismiss it. In this example **AI 8** rates the paper for the chosen lens and **3.0** is its recommendation score.
+
+![New-paper card with a lens score, a reason and four decisions](docs/assets/screenshots/tour/screen-en.jpg)
+
+<details>
+<summary>See identifier import and the trial reading controls</summary>
+
+**Import a batch.** Use the hash button beside Import PDF and paste one identifier per line. If you have the bibliography from a review, paste it as text and select the matched records.
+
+![Add papers by ID dialog with two DOIs ready to import](docs/assets/screenshots/tour/import-en.jpg)
+
+**After a trial read.** Translate, annotate or ask questions while the paper is on trial. Keeping it retains those records and adds it to classification and the knowledge map. You can also discard it here.
+
+![Trial paper controls to keep the paper or discard it](docs/assets/screenshots/tour/trial-en.jpg)
+
+</details>
+
+<a id="read"></a>
 
 ## Read the paper and keep the evidence
 
@@ -29,6 +54,35 @@
 ![Detail of Figure 1 from Scanpy with its caption, plot types, reference collection and controls to redraw the crop or open the source.](docs/assets/screenshots/figures-en.jpg)
 
 *The PDF and Figure 1 are from the [Scanpy paper by Wolf, Angerer and Theis](https://doi.org/10.1186/s13059-017-1382-0) (2018, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). The screenshots use a separate example library with a card prepared for this walkthrough.*
+
+### Turn a passage into an evidence note
+
+Select a sentence in the PDF, attach it to a research question, and record how it bears on the question. This excerpt retains page 1 of the Scanpy paper. Open the source to reread it in context, or reuse the same excerpt under another question.
+
+![A supporting excerpt with the paper, page, reader note and link back to its source](docs/assets/screenshots/tour/evidence-en.jpg)
+
+<details>
+<summary>Explore translation, reading skills, full-text search and data resources</summary>
+
+**Translation.** Keep the PDF on the left and read alternating source and translated paragraphs on the right. Check a term, quantity or negation against the original without switching documents. Interrupted full-text jobs can resume.
+
+![Scanpy abstract alongside English source paragraphs and their Chinese translation](docs/assets/screenshots/tour/translation-en.jpg)
+
+**Reading skills.** Pick a default interpretation or add a skill folder of your own. Select the skill in a paper’s detail view. Its output stays with the paper, so you can keep several readings of the same study.
+
+![Default skill, built-in reading instructions and controls for adding a skill](docs/assets/screenshots/tour/skills-en.jpg)
+
+**Full-text search.** If you remember a phrase but not the title, search the PDF text, cards, notes, annotations, translations, skill readings and jots. Filter by content type and open the page behind a hit.
+
+![Search results grouped under the Scanpy paper with matching passages and page numbers](docs/assets/screenshots/tour/search-en.jpg)
+
+**Data and code.** Browse accessions and repositories extracted from the full text. Filter by source and role, open the repository or return to the paper. Switch to the dataset view to find other papers mentioning the same accession.
+
+![Code repositories extracted from the sample paper, with source pages and CSV export](docs/assets/screenshots/tour/resources-en.jpg)
+
+</details>
+
+<a id="organise"></a>
 
 ## Bring several papers to bear on one question
 
@@ -45,11 +99,54 @@
 
 </details>
 
+### Compare the evidence across two papers
+
+Two papers can both discuss scale while counting different things. Wolf and colleagues report a **cell count**. Li and colleagues report a **dataset count** for their benchmark. Put the two excerpts under the same question and compare their units of analysis. Empty cells identify details still to look up in the papers.
+
+![Evidence comparison showing cell count and dataset count under the same research question](docs/assets/screenshots/tour/compare-en.jpg)
+
+*Second paper in the comparison: [Li et al., Nature Communications, 2023](https://doi.org/10.1038/s41467-023-37168-7).*
+
+<details>
+<summary>See how projects, handbooks, jots and recaps fit together</summary>
+
+**A project gathers one line of research.** Link questions, papers, collections and fields to see its goal, evidence gaps and materials together. Start a question from the project to restrict the answer to its papers.
+
+![A journal club project with its goal, research question and linked materials](docs/assets/screenshots/tour/project-en.jpg)
+
+**A handbook keeps a reusable reading method.** Turn “How do I read a single-cell methods paper?” into a reading order and checklist. Keep it independent or link it to a field. Mark passages in the Markdown text as you go.
+
+![A reading handbook with an order of work, journal club checklist and linked field](docs/assets/screenshots/tour/handbook-en.jpg)
+
+**Jots hold ideas that span papers.** Write down what to check next and link it to a project or paper. Page-specific annotations can stay with their source in the reader.
+
+![A journal club jot linked to its research project](docs/assets/screenshots/tour/jots-en.jpg)
+
+**Recaps help you pick up where you left off.** Choose a day, week or month and filter by project. Review pending decisions, saved excerpts and jots. Weekly and monthly reports can also feed a meeting outline.
+
+![A project recap separates pending decisions from completed work](docs/assets/screenshots/tour/recap-en.jpg)
+
+</details>
+
+<a id="write"></a>
+
 ## Check the citations in a draft
 
 Choose a set of papers in the writing view and draft a cited passage from their cards. Gaps in the evidence are listed separately. If you already have a Word manuscript, open Citation Check. It matches cited sentences to papers in your library and shows where the source supports, partly supports or contradicts a statement, or where support could not be found. Open the quotation at its page in the PDF before deciding whether to narrow a claim or change its citation.
 
 Export writing as Word or Markdown and references as BibTeX or RIS.
+
+**Choose sources and output in the writing view.** For a journal club, select the papers on the agenda and ask for a paragraph about the scale of the Scanpy analysis. Set the language, length and citation style. The saved draft retains its references and can go straight to Citation Check.
+
+![Writing view with topic, paper selection, citation style, saved paragraph and references](docs/assets/screenshots/tour/draft-en.jpg)
+
+**Inspect a claim sentence by sentence.** In this example, the draft’s “more than one million cells” links to page 1 of Wolf 2018. Open the quotation to read its context. For a partially supported sentence, use that evidence to narrow the wording before exporting the report.
+
+![Citation-check result with the manuscript sentence, cited paper, source wording and page](docs/assets/screenshots/tour/check-en.jpg)
+
+*The screening scores, draft, citation verdict and workbench conversation are prepared examples shown in the v0.2.24 desktop interface.*
+
+<a id="collaborate"></a>
 
 ## Agent squads, meetings and the workbench
 
@@ -61,13 +158,36 @@ Export writing as Word or Markdown and references as BibTeX or RIS.
 
 ![The six meeting rooms cover weekly review, research group meetings, literature seminars, experimental design, manuscript workshops and open discussion.](docs/assets/screenshots/rooms-en.jpg)
 
+**Choose a built-in squad.** A topic review needs searchers, readers, a critic and a writer. An evidence check focuses on individual claims. New-paper triage helps prioritise a reading queue. Choose the sources, role models and spending cap for the run.
+
+![Built-in squads for a topic review, evidence check and new-paper triage, with their roles](docs/assets/screenshots/tour/squad-en.jpg)
+
+<details>
+<summary>See a journal club meeting plan and a workbench file diff</summary>
+
+**Plan the discussion.** Give the literature seminar a specific question and select materials from fields, tools, handbooks and papers. Pick participants yourself or ask the chair for a roster, then assign one member the methods and another the limitations.
+
+![Seminar form with a question, material picker, participation mode and briefing for the chair](docs/assets/screenshots/tour/planner-en.jpg)
+
+**Inspect a file change.** This example adds two agenda items to a journal club outline. Open the changed file to see the line diff, then keep it, undo that file or restore the pre-prompt snapshot. The workbench requires a separately configured engine.
+
+![Line diff for outline.md with controls for undoing one file or restoring the round](docs/assets/screenshots/tour/workbench-en.jpg)
+
+</details>
+
 ## Try it with one paper
 
 1. **Install the app.** On macOS, quit the previous version, unzip the download and move PaperMap.app into Applications, replacing the existing copy when upgrading. On Windows, extract the whole ZIP and run PaperMap.exe from the extracted folder. The desktop window requires Edge WebView2. [Installation guide](docs/USAGE.en.md)
 2. **Open a paper.** Drag in a PDF or choose **Import sample papers** to add six open-access papers in their own collection.
 3. **Try the reading tools.** In Settings → AI services → Models and accounts, connect a supported subscription or API and test the connection. Open a paper card, read a passage, then ask a question about it or save your first evidence note. The interface supports English, German, Simplified Chinese and Traditional Chinese. You can choose a separate language for generated content.
 
+<a id="pair"></a>
+
 **Phone and tablet pairing.** If you already have the Android or HarmonyOS companion, scan the desktop pairing code on the same Wi-Fi network. Depending on the permissions you grant, you can download papers for offline reading, sync excerpts and reading progress, edit markings or delegate model requests to the computer. GitHub Releases currently distributes the three desktop builds linked above.
+
+**Choose permissions for the task.** Share the new-paper list for browsing on a tablet. Enable editing when the phone should accept papers or redraw figures. Grant processing separately when the phone should ask the desktop to translate or generate a paper card.
+
+![Desktop sharing permissions for browsing lists, editing the library and delegating processing](docs/assets/screenshots/tour/pairing-en.jpg)
 
 ## Storage, models and integrations
 
