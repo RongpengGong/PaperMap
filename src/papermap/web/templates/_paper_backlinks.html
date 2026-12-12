@@ -1,0 +1,1 @@
+{% if backlinks %}<h3>{{ _("提到这篇论文的地方") }}</h3><ul class="backlinks">{% for b in backlinks %}<li>{% if b.paper_id %}<a href="/?id={{ b.paper_id }}">{{ b.label }}</a>{% elif b.url %}<a href="{{ b.url }}">{{ b.label }}</a>{% else %}{{ b.label }}{% endif %}<br><span class="muted small">{{ b.snippet }}</span></li>{% endfor %}</ul>{% endif %}

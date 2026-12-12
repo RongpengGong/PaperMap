@@ -95,6 +95,7 @@ def lenses(registry: Registry, config=None) -> list[dict]:
     from . import projects
 
     out = []
+    active = ",".join("?" * len(ACTIVE))
     for r in registry.query("SELECT * FROM track_lenses ORDER BY id"):
         d = dict(r)
         if d["kind"] == "project":
@@ -104,7 +105,11 @@ def lenses(registry: Registry, config=None) -> list[dict]:
         else:
             d["source"], d["broken"] = "", False
         d["sig"] = signature(registry, d, config)
-        d["pending"] = len(pending_ids(registry, d))
+        d["pending"] = registry.one(
+            f"SELECT (SELECT count(*) FROM track_candidates WHERE status IN ({active})) - "
+            f"(SELECT count(*) FROM track_lens_scores s JOIN track_candidates c ON c.id=s.candidate_id "
+            f"WHERE s.lens_id=? AND s.sig=? AND c.status IN ({active})) AS n",
+            (*ACTIVE, d["id"], d["sig"], *ACTIVE))["n"]
         out.append(d)
     return out
 

@@ -32,17 +32,24 @@ def _meta(row) -> dict:
     return meta
 
 
-def _key(meta: dict, used: set[str]) -> str:
+def _key(meta: dict, used: dict[str, int]) -> str:
     authors = meta.get("authors") or []
     first = _ascii((authors[0].get("family") or authors[0].get("name", "")) if authors else "anon")
     first = re.sub(r"[^A-Za-z]", "", first).lower() or "anon"
     word = next((w for w in re.findall(r"[A-Za-z]+", _ascii(meta.get("title", ""))) if len(w) > 3), "paper").lower()
     base = f"{first}{meta.get('year') or ''}{word}"
-    key, i = base, 0
+    # Stay within ASCII even for large groups sharing an author, year and first word.
+    # Remember the last suffix so long runs of identical bases stay linear.
+    key, i = base, used.get(base, 0)
     while key in used:
         i += 1
-        key = f"{base}{chr(96 + i)}"
-    used.add(key)
+        number, suffix = i, ""
+        while number:
+            number, digit = divmod(number - 1, 26)
+            suffix = chr(97 + digit) + suffix
+        key = base + suffix
+    used[base] = i
+    used.setdefault(key, 0)
     return key
 
 
@@ -59,7 +66,7 @@ def _authors(meta: dict) -> list[tuple[str, str]]:
 
 
 def bibtex(registry: Registry, paper_ids: list[int]) -> str:
-    used: set[str] = set()
+    used: dict[str, int] = {}
     entries = []
     for pid in paper_ids:
         row = registry.get_paper(pid)

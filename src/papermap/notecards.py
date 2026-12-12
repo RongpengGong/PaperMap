@@ -164,12 +164,16 @@ def save_card(path: Path, card_id: str | None, body: str, *, finish: bool = Fals
         if card is None:
             if not body:
                 return None
-            # one draft at a time: an older unfinished card is finished first
-            for c in cards:
-                c["draft"] = False
             card = {"id": card_id if card_id and re.fullmatch(r"[0-9a-z]{1,16}", card_id) else new_id(),
                     "created": now(), "draft": not finish, "body": body}
-            cards.append(card)
+            if finish:
+                # A selection can become a completed note while the composer still has a draft.
+                insert_at = next((i for i, existing in enumerate(cards) if existing.get("draft")), len(cards))
+                cards.insert(insert_at, card)
+            else:
+                for existing in cards:
+                    existing["draft"] = False
+                cards.append(card)
         else:
             card["body"] = body
             if finish:

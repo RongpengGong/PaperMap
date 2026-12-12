@@ -253,7 +253,7 @@ def fake_llm_client(outputs=(), classify_outputs=(), handbook_outputs=()):
 def config(tmp_path: Path, monkeypatch):
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     cfg = cfgmod.from_dict({"inbox_dirs": [str(tmp_path / "inbox")], "data_dir": str(tmp_path / "data"),
-                            "taxonomy_file": "liver_omics"},
+                            "taxonomy_file": "liver_omics", "update_check": False},
                            path=tmp_path / "data" / "config.yaml")
     cfg.ensure_dirs()
     return cfg

@@ -49,6 +49,17 @@ def test_old_notes_become_cards_without_losing_text(tmp_path):
     assert notecards.parse("# 我的笔记 · x\n\n（这个文件完全属于你，PaperMap 永远不会改动它。）\n\n## 与我相关的点\n\n")[1] == []
 
 
+def test_selection_retry_keeps_one_finished_card_and_the_open_draft(tmp_path):
+    path = tmp_path / "paper.notes.md"
+    draft = notecards.save_card(path, None, "unfinished thought")
+    body = "[译文 · 第 2 页](/?id=1&tab=translation)\n\n> a quote\n\nmy comment"
+    for _ in range(2):
+        notecards.save_card(path, "1234abcd", body, finish=True)
+    cards = notecards.load(path)[1]
+    assert [(c["id"], c["draft"], c["body"]) for c in cards] == [
+        ("1234abcd", False, body), (draft["id"], True, "unfinished thought")]
+
+
 def test_write_finish_and_start_a_second_card(tmp_path):
     path = tmp_path / "p.notes.md"
     c1 = notecards.save_card(path, None, "first thought", title="T")

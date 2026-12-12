@@ -157,11 +157,14 @@ form label { display:block; margin:14px 0 5px; font-size:12.5px; font-weight:600
 label.inline { display:inline; margin:0; font-weight:400; }
 .row { display:flex; flex-wrap:wrap; align-items:flex-end; gap:10px; min-width:0; }
 .row input { flex:1; min-width:0; } .row .grow { flex:1; min-width:160px; }
+.taxonomy-preset > select { flex:1 1 16rem; width:auto; }
+.row + .notice { margin-top:12px; }
 .row button,.row form button { margin-top:0; }
 .inline-form { display:inline; } .inline-form button { margin:0 0 0 6px; padding:4px 10px; }
 .card { min-width:0; padding:20px 23px; border:1px solid var(--line); border-radius:13px; background:var(--card); box-shadow:var(--shadow); }
 section.card { margin-bottom:18px; } section.card h3 { margin:0 0 12px; }
 .notice { padding:10px 13px; margin:0 0 16px; border:1px solid var(--line); border-left:3px solid var(--warn); border-radius:9px; background:var(--card); color:var(--fg); font-size:12.5px; box-shadow:0 1px 3px rgba(26,50,85,.025); }
+.content > .card + .card { margin-top:16px; }
 .notice.ok { border-left-color:var(--ok); }
 .split-content > .notice { flex:none; margin:10px 12px 0; }
 .notice.compact { margin:10px 12px 0; font-size:12px; } .notice.compact button { margin-top:8px; padding:4px 10px; }
@@ -521,7 +524,8 @@ body.bare .reader-bar { min-height:37px; padding:5px 8px; gap:5px; }
 .settings-content input:focus,.settings-content select:focus,.settings-content textarea:focus { border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-soft); }
 .settings-content .test-row { margin-top:16px; }
 .settings-panel[data-settings-panel=models] { container-type:inline-size; container-name:model-settings; }
-.settings-account { margin:14px 0 20px; padding:15px 17px; border:0; border-radius:9px; background:var(--account-surface); box-shadow:none; }
+.settings-account { margin:14px 0 20px; padding:15px 17px; border:0; border-radius:9px; background:var(--side-hover); box-shadow:none; }
+.settings-account > label:first-child { margin-top:0; }
 .settings-account-heading { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:7px 16px; margin-bottom:12px; }
 .settings-account-heading h2 { flex:1; margin:0; color:var(--fg); font-size:13px; font-weight:600; letter-spacing:0; }
 details.account-help { position:static; float:none; max-width:100%; margin:0; overflow:visible; border:0; background:none; font-size:12px; }
@@ -919,6 +923,17 @@ a.vcheck-quote:hover { border-left-color:var(--accent); }
 .sel-fc, .sel-fmt { width:24px; height:24px; padding:0; border:1px solid var(--line); border-radius:6px; background:var(--card); font-weight:700; cursor:pointer; }
 .sel-fc:hover, .sel-fmt:hover { border-color:var(--accent); }
 .sel-act { padding:5px 8px; border:0; border-radius:6px; background:transparent; text-align:left; font-size:12.5px; cursor:pointer; color:var(--fg); }
+.sel-note {
+  position: fixed; inset: auto; margin: 0; box-sizing: border-box;
+  width: min(22rem, calc(100vw - 12px)); max-height: calc(100vh - 12px); overflow: auto;
+  padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--fg);
+}
+.sel-note form { display: grid; gap: 10px; }
+.sel-note blockquote { margin: 0; border-left: 3px solid var(--accent); padding-left: 9px;
+  max-height: 7em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sel-note textarea { box-sizing: border-box; width: 100%; resize: vertical; font: inherit; }
+.sel-note [role="alert"]:empty { display: none; }
+.sel-note-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .sel-act:hover { background:var(--side-hover); }
 .sel-pop .pm-swatch { width:20px; height:20px; border-radius:50%; border:1px solid rgba(0,0,0,.12); background:var(--c); cursor:pointer; }
 
@@ -1597,7 +1612,7 @@ a.dg-chip:hover { text-decoration:none; border-color:var(--line-strong); }
     html:not([data-reduce-glass]) .app:not(.remote-touch) .content .card:not(.settings-panel > .card) {
       background-color:color-mix(in srgb,var(--card) var(--glass-fill),transparent); border-color:var(--glass-line);
     }
-    html:not([data-bg],[data-reduce-glass]) .app:not(.remote-touch) :is(.list-pane,.reader-side,.ai-drawer,.jot-drawer) {
+    html:not([data-bg],[data-reduce-glass]) .app:not(.remote-touch) :is(.list-pane,.reader-side,.ai-drawer) {
       background-color:color-mix(in srgb,var(--card) calc(45% + var(--glass-fill) / 2),transparent);
     }
   }

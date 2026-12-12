@@ -1,0 +1,13 @@
+    <p class="muted small">{{ _("由") }} {{ translation.service }}（{{ translation.model }}{{ _("）翻译，") }}{{ translation.generated }}{{ _("。仅供阅读参考，引用以原文为准。") }}{% for n in translation.notes %}<br>⚠️ {{ n }}{% endfor %}</p>
+    {% if has_pdf %}
+    <button type="button" class="ghost-btn" data-check-translation>{{ _("核对漏译") }}</button>
+    <span class="small" role="status" data-coverage-message>{% if translation.review_pages %}{{ _("PDF 第 {pages} 页可能漏译，请对照原文核对。", pages=translation.review_pages|join(", ")) }}{% endif %}</span>
+    {% endif %}
+    <div class="bilingual">
+      {% for para in translation.paragraphs %}
+      {% set page = para.page + 1 if translation_pages_current and para.page is integer and para.page >= 0 and para.endPage == para.page else none %}
+      {% set tag = 'h3' if para.kind == 'heading' else 'p' %}
+      <{{ tag }} class="bi-src{% if para.kind == 'meta' %} bi-meta{% endif %}" data-tr-anchor="{{ loop.index0 }}-src"{% if page is not none %} data-quote-page="{{ page }}"{% endif %}>{{ para.src }}</{{ tag }}>
+      {% if para.kind != 'meta' %}<{{ tag }} class="bi-tr" data-tr-anchor="{{ loop.index0 }}-tr"{% if page is not none %} data-quote-page="{{ page }}"{% endif %}>{{ para.tr }}</{{ tag }}>{% endif %}
+      {% endfor %}
+    </div>

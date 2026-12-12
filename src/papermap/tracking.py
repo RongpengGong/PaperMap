@@ -62,6 +62,8 @@ CREATE TABLE IF NOT EXISTS track_candidates (
     decided_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_track_cand_status ON track_candidates(status, score);
+CREATE INDEX IF NOT EXISTS idx_track_cand_page ON track_candidates(status, score DESC, pub_date DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_track_cand_paper ON track_candidates(paper_id);
 CREATE INDEX IF NOT EXISTS idx_track_cand_oa ON track_candidates(openalex_id);
 CREATE INDEX IF NOT EXISTS idx_track_cand_title ON track_candidates(title_key);
 CREATE TABLE IF NOT EXISTS track_hits (
@@ -826,8 +828,8 @@ def digest_for_page(registry: Registry) -> dict | None:
     last = last_digest(registry)
     if not last:
         return None
-    by_id = {c["id"]: c for c in candidates(registry, "all", 2000)} if last["ids"] else {}
-    items = [by_id[i] for i in last["ids"] if i in by_id]
+    ids = last["ids"]
+    items = _candidate_details(registry, _candidate_rows(registry, ids))
     return {"at": last["at"], "items": items} if items else None
 
 
@@ -915,10 +917,28 @@ def candidates(registry: Registry, status: str = "new", limit: int = 200, lens: 
 
         sig = lens.get("sig") or screening.signature(registry, lens)
         cond = "" if min_score is None else (" AND " if where else "WHERE ") + "s.score >= ? AND s.sig = ?"
-        rows = registry.query(
-            "SELECT c.* FROM track_candidates c LEFT JOIN track_lens_scores s ON s.candidate_id=c.id AND s.lens_id=? "
+        ranked = registry.query(
+            "SELECT c.id FROM track_candidates c LEFT JOIN track_lens_scores s ON s.candidate_id=c.id AND s.lens_id=? "
             f"{where}{cond} ORDER BY (s.score IS NULL), (s.sig != ?), s.score DESC, c.score DESC, c.id DESC LIMIT ? OFFSET ?",
             (lens["id"], *params, *([min_score, sig] if min_score is not None else []), sig, limit, offset))
+        # Sort narrow index entries before reading titles and abstracts for the requested page.
+        ids = [r["id"] for r in ranked]
+        rows = _candidate_rows(registry, ids)
+    return _candidate_details(registry, rows)
+
+
+def _candidate_rows(registry: Registry, ids):
+    if not ids:
+        return []
+    placeholders = ",".join("?" for _ in ids)
+    rows = registry.query(f"SELECT * FROM track_candidates WHERE id IN ({placeholders})", tuple(ids))
+    by_id = {r["id"]: r for r in rows}
+    return [by_id[i] for i in ids if i in by_id]
+
+
+def _candidate_details(registry: Registry, rows) -> list[dict]:
+    if not rows:
+        return []
     watch = {r["id"]: r for r in registry.query("SELECT * FROM track_watches")}
     lib_by_oa = {r["openalex_id"]: r for r in registry.query(
         "SELECT id, openalex_id, first_author, year FROM papers WHERE openalex_id IS NOT NULL")}

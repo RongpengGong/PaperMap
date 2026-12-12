@@ -23,7 +23,20 @@ def test_lenses_score_sort_filter_and_go_stale(config, registry, pdfs, monkeypat
     assert "肝癌成纤维细胞" in text and f"[Q{qid}]" in text and "OPEN EVIDENCE GAPS" in text
     assert not c.post(f"/api/tracking/lenses/{lid}/score", json={"csrf": tok}).json()["ok"]  # switched off
     assert c.post("/api/tracking/screen", json={"csrf": tok, "enabled": True, "auto": False, "model": "main"}).json()["ok"]
-    page = c.get(f"/tracking?lens={lid}").text
+    # Reading candidates must work even when a subscription provider is unavailable.
+    from unittest.mock import Mock
+    from papermap import chat
+    with monkeypatch.context() as offline:
+        catalog = Mock(side_effect=RuntimeError("model provider offline"))
+        quote = Mock(side_effect=RuntimeError("model provider offline"))
+        offline.setattr(chat, "model_choices", catalog)
+        offline.setattr(screening, "estimate", quote)
+        assert c.get("/tracking").status_code == 200
+        page = c.get(f"/tracking?lens={lid}").text
+        catalog.assert_not_called()
+        quote.assert_not_called()
+    assert c.get("/api/tracking/screen/models").json()["models"][0]["key"] == "main"
+    assert c.get(f"/api/tracking/lenses/{lid}/estimate").json()["pending"] == 2
     assert "2</b> 篇候选没有打分" in page and "全部打分" in page
 
     r = c.post(f"/api/tracking/lenses/{lid}/score", json={"csrf": tok, "n": 0}).json()

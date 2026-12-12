@@ -9,6 +9,7 @@ import os
 import re
 import secrets
 import threading
+from functools import lru_cache
 from html import escape
 from pathlib import Path
 from urllib.parse import unquote
@@ -34,7 +35,8 @@ from ..llm import check_connection, list_chatgpt_model_options, list_models
 from ..pipeline import Pipeline
 from ..registry import Registry, now_iso
 from .card_view import cardify, notes_written
-from .. import remote_web
+from .. import appupdate, remote_web
+from .paper_list import PAGE_SIZE, completed_ids, library_page
 from .. import purposes as _purposes
 from .. import screening
 from .. import versions as _versions
@@ -81,6 +83,7 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
     @asynccontextmanager
     async def lifespan(app):
         async with hooks.lifespan(app), mcp_api.lifespan(registry, config.knowledge_dir) as transport:
+            appupdate.check_in_background(config)
             mobile.resume()  # a share that was on when PaperMap quit reopens with the same pairing
             try:  # discussion summaries older versions kept in knowledge/discussions/ become jots, once
                 from .. import notecards as _nc
@@ -224,26 +227,8 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
         # external links open in the system browser (pywebview honours target=_blank)
         return re.sub(r'<a href="(https?://)', r'<a target="_blank" rel="noopener" href="\1', _clean_markdown_html(html))
 
-    def render(request: Request, name: str, **ctx):
-        if request.url.path in ADMIN_PAGES and "settings_groups" not in ctx:
-            ctx.update(settings_groups=SETTINGS_GROUPS, settings_section=request.url.path)  # shown under Settings
-        is_subscription = config.effective_llm().get("billing") == "subscription"
-        from ..themes import normalize as _theme
-
-        ctx.update(
-            request=request,
-            theme=_theme(config.raw.get("appearance")),
-            key_set=config.model_ready(),
-            account_provider=config.llm.get("provider", "deepseek"),
-            app_update=__import__("papermap.appupdate", fromlist=["state"]).state(config)
-            if config.raw.get("update_check", True) is not False else {},
-            is_subscription=is_subscription,
-            month_cost=registry.month_cost(),
-            budget=float(config.llm.get("monthly_budget_usd") or 0),
-            csrf=csrf_token,
-            review_count=_review_count(registry, pipeline.new_field_threshold),
-            tracking_badge=_tracking_badge(registry),
-            phone=mobile.sidebar(),
+    def library_nav():
+        return dict(
             collection_tree=registry.collection_tree(),
             unfiled_n=registry.one("SELECT count(*) AS n FROM papers WHERE status != 'ignored' AND trial=0 AND id NOT IN "
                                    "(SELECT paper_id FROM paper_collections)")["n"],
@@ -251,48 +236,40 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
             starred_n=registry.one("SELECT count(*) AS n FROM papers WHERE status != 'ignored' AND trial=0 AND starred=1")["n"],
             trial_n=_trial.count(registry),
             purpose_counts=_purposes.counts(registry),
-            budget_ratio=(registry.month_cost() / float(config.llm.get("monthly_budget_usd") or 0))
+        )
+
+    @app.get("/papers/navigation", response_class=HTMLResponse)
+    def papers_navigation(request: Request, c: str = "", library: bool = True):
+        return templates.TemplateResponse(request, "_library_nav.html",
+                                          {"path": "/" if library else "", "cur_c": c, **library_nav()})
+
+    def render(request: Request, name: str, **ctx):
+        if request.url.path in ADMIN_PAGES and "settings_groups" not in ctx:
+            ctx.update(settings_groups=SETTINGS_GROUPS, settings_section=request.url.path)  # shown under Settings
+        is_subscription = config.effective_llm().get("billing") == "subscription"
+        from ..themes import normalize as _theme
+
+        monthly_cost = registry.month_cost()
+        ctx.update(
+            request=request,
+            theme=_theme(config.raw.get("appearance")),
+            key_set=config.model_ready(),
+            account_provider=config.llm.get("provider", "deepseek"),
+            app_update=appupdate.state(config)
+            if config.raw.get("update_check", True) is not False else {},
+            is_subscription=is_subscription,
+            month_cost=monthly_cost,
+            budget=float(config.llm.get("monthly_budget_usd") or 0),
+            csrf=csrf_token,
+            review_count=_review_count(registry, pipeline.new_field_threshold),
+            tracking_badge=_tracking_badge(registry),
+            phone=mobile.sidebar(),
+            **(library_nav() if "settings_groups" not in ctx else {}),
+            budget_ratio=(monthly_cost / float(config.llm.get("monthly_budget_usd") or 0))
             if float(config.llm.get("monthly_budget_usd") or 0) and not is_subscription else 0,
             busy=bool(busy),
         )
         return templates.TemplateResponse(request, name, ctx)
-
-    def paper_rows(q: str = "", status: str = "", c: str = ""):
-        sql, params = ("SELECT * FROM papers WHERE status = 'ignored'" if status == "ignored"
-                       else "SELECT * FROM papers WHERE status != 'ignored'"), []
-        if status != "ignored":  # the trial area (试读区) is apart from the library
-            sql += " AND trial=1" if c == "trial" else " AND trial=0"
-        if c == "none":
-            sql += " AND id NOT IN (SELECT paper_id FROM paper_collections)"
-        elif c == "star":
-            sql += " AND starred=1"
-        elif c.startswith("u:"):  # a purpose tag
-            sql += " AND id IN (SELECT paper_id FROM paper_purposes WHERE tag=?)"
-            params.append(c[2:])
-        elif c.isdigit():  # a group shows its own papers and those of its subgroups
-            ids = registry.collection_descendants(int(c))
-            sql += f" AND id IN (SELECT paper_id FROM paper_collections WHERE collection_id IN ({','.join('?' * len(ids))}))"
-            params += ids
-        if status == "starred":
-            sql += " AND starred=1"
-        elif status.startswith("r:"):
-            sql += " AND read_status=?"
-            params.append(status[2:])
-        elif status and status != "ignored":
-            sql += " AND status=?"
-            params.append(status)
-        if q.strip():
-            like = f"%{q.strip()}%"
-            sql += (" AND (title LIKE ? OR authors_json LIKE ? OR journal LIKE ? OR doi LIKE ? OR first_author LIKE ?"
-                    " OR tags_json LIKE ?)")
-            params += [like] * 6
-        rows = registry.query(sql + " ORDER BY id DESC LIMIT 2000", tuple(params))
-        labels: dict[int, list] = {}
-        for r in registry.query(
-                "SELECT pf.paper_id, f.name_zh, f.name_en, f.axis FROM paper_fields pf JOIN fields f ON f.id=pf.field_id "
-                "WHERE pf.status='accepted' ORDER BY pf.is_primary DESC, pf.confidence DESC"):
-            labels.setdefault(r["paper_id"], []).append(r)
-        return rows, labels
 
     def pdf_file(row) -> Path | None:
         pref = _versions.preferred(config.knowledge_dir, registry, row["id"])
@@ -322,7 +299,46 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
         ids = {p["id"] for p in mine}
         return {"pprojects": mine, "all_projects": [p for p in everyone if p["id"] not in ids]}
 
-    def paper_panel_ctx(paper_id: int) -> dict | None:
+    @lru_cache(maxsize=12)
+    def read_translation(path: Path, stamp: tuple):
+        # The key follows file replacements as well as in-place edits.
+        raw = path.read_bytes()
+        return json.loads(raw), hashlib.sha256(raw).hexdigest()
+
+    def translation_for(row):
+        if not row["kb_path"] or row["kb_path"].count("/") < 2:
+            return None, ""
+        path = (config.knowledge_dir / row["kb_path"]).with_suffix(".translation.json")
+        try:
+            st = path.stat()
+            return read_translation(path, (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns))
+        except (OSError, ValueError):
+            return None, ""
+
+    def pages_current(pdf, translation):
+        from ..evidence import document_revision
+        try:
+            return bool(pdf and isinstance(translation, dict) and translation.get("revision")
+                        and translation["revision"] == document_revision(pdf))
+        except OSError:
+            return False
+
+    def paper_version(paper_id: int) -> str:
+        # Capture before rendering so a write during the render is picked up by the next poll.
+        state = registry.one("""SELECT (SELECT updated_at FROM papers WHERE id=?) AS paper,
+            max(updated_at) AS job, count(*) AS n, (SELECT max(id) FROM events WHERE paper_id=?) AS ev
+            FROM jobs WHERE paper_id=?""", (paper_id, paper_id, paper_id))
+        return f"{state['paper'] or ''}|{state['job'] or ''}|{state['n']}|{state['ev'] or 0}"
+
+    def card_body_html(path: Path) -> str:
+        body = _split_front(path.read_text("utf-8"))[1]
+        body = re.sub(r"^#\s.*\n", "", body.lstrip("\n"), count=1)  # title shown in the header
+        body = re.sub(rf"^##\s+({'|'.join(map(re.escape, MINE_HEADINGS))})\s*\n(.*\n)*?(?=^##\s|\Z)", "",
+                      body, flags=re.M)
+        return cardify(md_html(body))
+
+    def paper_panel_ctx(paper_id: int, lazy_reading: bool = False) -> dict | None:
+        version = paper_version(paper_id)
         row = registry.get_paper(paper_id)
         if row is None:
             return None
@@ -330,29 +346,17 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
         if row["kb_path"]:
             path = config.knowledge_dir / row["kb_path"]
             if path.exists():
-                body = _split_front(path.read_text("utf-8"))[1]
-                body = re.sub(r"^#\s.*\n", "", body.lstrip("\n"), count=1)  # title shown in the header
-                body = re.sub(rf"^##\s+({'|'.join(map(re.escape, MINE_HEADINGS))})\s*\n(.*\n)*?(?=^##\s|\Z)", "",
-                              body, flags=re.M)
-                body_html = cardify(md_html(body))
+                body_html = card_body_html(path)
             if row["kb_path"].count("/") >= 2:
                 np_ = library.notes_path(config.knowledge_dir, row["kb_path"])
                 notes_text = np_.read_text("utf-8") if np_.exists() else ""
         from .. import skills_runtime as sr
 
-        translation, outputs = None, []
-        translation_version = ""
+        translation, translation_version = translation_for(row)
+        outputs = []
         skills = sr.discover(config)
         if row["kb_path"] and row["kb_path"].count("/") >= 2:
             card = config.knowledge_dir / row["kb_path"]
-            tj = card.with_name(f"{card.stem}.translation.json")
-            if tj.exists():
-                try:
-                    translation_bytes = tj.read_bytes()
-                    translation = json.loads(translation_bytes)
-                    translation_version = hashlib.sha256(translation_bytes).hexdigest()
-                except ValueError:
-                    translation = None
             # Reports stay with their paper after the generating skill is uninstalled.
             relative = Path(row["kb_path"]).parent
             if (not relative.is_absolute() and ".." not in relative.parts
@@ -384,27 +388,21 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
 
         ucards = upd.for_paper(registry, paper_id)
         from .. import gaps as gapmod
-        from ..evidence import document_revision
-
         pdf = pdf_file(row)
-        translation_pages_current = False
-        if pdf and isinstance(translation, dict) and translation.get("revision"):
-            try:
-                translation_pages_current = translation["revision"] == document_revision(pdf)
-            except OSError:
-                pass  # A missing or unreadable source can still have a readable translation.
+        translation_pages_current = not lazy_reading and pages_current(pdf, translation)
 
         note_cards = []
         if notes_text is not None:
             from .. import notecards
 
             note_cards = [note_card_view(c) for c in reversed(notecards.parse(notes_text)[1])]
-        return {"gap_hits": gapmod.for_paper(registry, paper_id), "p": row, "body_html": body_html, "notes_text": notes_text,
+        return {"panel_version": version, "gap_hits": gapmod.for_paper(registry, paper_id), "p": row, "body_html": body_html, "notes_text": notes_text,
                 "note_cards": [c for c in note_cards if not c["draft"]],
                 "note_draft": next((c for c in note_cards if c["draft"]), None), "has_pdf": pdf is not None,
                 "update_cards": ucards, "update_pending": sum(u["status"] == "pending" for u in ucards),
                 "update_questions": upd.candidate_questions(registry, paper_id), "update_outcomes": upd.OUTCOMES,
-                "backlinks": notelinks.backlinks(registry, config.knowledge_dir, paper_id),
+                "lazy_reading": lazy_reading,
+                "backlinks": [] if lazy_reading else notelinks.backlinks(registry, config.knowledge_dir, paper_id),
                 "translation": translation, "translation_version": translation_version,
                 "translation_pages_current": translation_pages_current, "skill_outputs": outputs,
                 "active_jobs": [j for j in jobs if j["status"] in ("queued", "running")],
@@ -429,14 +427,12 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
 
     @app.get("/", response_class=HTMLResponse)
     def index(request: Request, status: str = "", q: str = "", c: str = "", id: int | None = None):
-        papers, labels = paper_rows(q, status, c)
+        page = library_page(registry, q, status, c, focus=id)
+        papers = page["papers"]
         bulk = pipeline.estimate() if pipeline.hold and pipeline.pending_count() else None
         selected = id if id is not None else (papers[0]["id"] if papers else None)
-        rcounts = {r["read_status"]: r["n"] for r in registry.query(
-            "SELECT read_status, count(*) AS n FROM papers WHERE status='done' AND trial=0 GROUP BY read_status")}
-        rcounts["starred"] = registry.one("SELECT count(*) AS n FROM papers WHERE starred=1")["n"]
-        return render(request, "index.html", papers=papers, labels=labels, counts=registry.status_counts(), rcounts=rcounts,
-                      status=status, q=q, c=c, bulk=bulk, pending_n=pipeline.pending_count(), selected=selected,
+        return render(request, "index.html", **page,
+                      q=q, c=c, bulk=bulk, pending_n=pipeline.pending_count(), selected=selected,
                       recent_reading=reading_progress.recent(registry) if not c else [],
                       plugin_exports=[{"id": key, "name": item["name"], "extension": item.get("extension", "md")}
                                       for key, item in export_templates(config).items()],
@@ -446,41 +442,61 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
                       trash_expiring=__import__("papermap.trash", fromlist=["expiring"]).expiring(config, registry),
                       current_collection=(registry.one("SELECT * FROM collections WHERE id=?", (int(c),))
                                           if c.isdigit() else None),
-                      **((paper_panel_ctx(selected) or {}) if selected else {}))
+                      **((paper_panel_ctx(selected, lazy_reading=request.query_params.get("tab") not in {"translation", "notes"})
+                          or {}) if selected else {}))
 
     @app.get("/papers/list", response_class=HTMLResponse)
-    def papers_list(request: Request, status: str = "", q: str = "", c: str = "", selected: int | None = None):
-        papers, labels = paper_rows(q, status, c)
-        return templates.TemplateResponse(request, "_paper_list.html",
-                                          {"papers": papers, "labels": labels, "selected": selected})
+    def papers_list(request: Request, status: str = "", q: str = "", c: str = "", selected: int | None = None,
+                    before: int | None = None, after: int | None = None, focus: int | None = None, size: int = PAGE_SIZE):
+        if before is not None and after is not None:
+            raise HTTPException(400)
+        page = library_page(registry, q, status, c, before=before, after=after, focus=focus,
+                            size=max(PAGE_SIZE, min(size, 2**63 - 2)))
+        return templates.TemplateResponse(request, "_paper_list.html", {**page, "selected": selected, "partial": True})
 
     @app.get("/api/state")
     def api_state(paper: int = 0):
-        jobs = registry.one("SELECT count(*) AS n, max(updated_at) AS u FROM jobs WHERE status IN ('queued','running')")
+        jobs = registry.one("SELECT count(*) AS n FROM jobs WHERE status IN ('queued','running')")
         last_job = registry.one("SELECT max(updated_at) AS u FROM jobs")["u"] or ""
         lst = registry.one("SELECT count(*) AS n, max(updated_at) AS u FROM papers")
         # What the open paper's panel shows: refresh it only when this changes (not for other papers' jobs)
-        pv = ""
-        if paper:
-            pr = registry.one("SELECT updated_at FROM papers WHERE id=?", (paper,))
-            pj = registry.one("SELECT max(updated_at) AS u, count(*) AS n FROM jobs WHERE paper_id=?", (paper,))
-            pe = registry.one("SELECT max(id) AS m FROM events WHERE paper_id=?", (paper,))
-            pv = f"{pr['updated_at'] if pr else ''}|{pj['u'] or ''}|{pj['n']}|{pe['m'] or 0}"
+        pv = paper_version(paper) if paper else ""
         return {"pending": pipeline.pending_count() + (jobs["n"] or 0),
                 "list_version": f"{lst['n']}|{lst['u'] or ''}",
                 "paper_version": pv,
                 "busy": bool(busy) or hooks.running.is_set() or pipeline._lock.locked() or bool(jobs["n"]),
                 "jobs_version": last_job,
-                "papers": registry.one("SELECT count(*) AS n FROM papers")["n"],
+                "papers": lst["n"],
                 "last_event": registry.one("SELECT max(id) AS m FROM events")["m"] or 0,
                 "review": _review_count(registry, pipeline.new_field_threshold)}
 
     @app.get("/paper/{paper_id}/panel", response_class=HTMLResponse)
-    def paper_panel(request: Request, paper_id: int):
-        ctx = paper_panel_ctx(paper_id)
+    def paper_panel(request: Request, paper_id: int, compact: bool = False):
+        ctx = paper_panel_ctx(paper_id, lazy_reading=compact)
         if ctx is None:
             raise HTTPException(404)
         return templates.TemplateResponse(request, "_paper_panel.html", {**ctx, "csrf": csrf_token})
+
+    @app.get("/paper/{paper_id}/reading-tab/{tab}", response_class=HTMLResponse)
+    def paper_reading_tab(request: Request, paper_id: int, tab: str):
+        from .. import notelinks
+
+        row = registry.get_paper(paper_id)
+        if row is None:
+            raise HTTPException(404)
+        if tab == "backlinks":
+            links = notelinks.backlinks(registry, config.knowledge_dir, paper_id)
+            return templates.TemplateResponse(request, "_paper_backlinks.html", {"backlinks": links})
+        if tab != "translation":
+            raise HTTPException(404)
+        translation, version = translation_for(row)
+        if not translation:
+            raise HTTPException(404)
+        pdf = pdf_file(row)
+        return templates.TemplateResponse(request, "_paper_translation.html",
+                                          {"translation": translation, "has_pdf": bool(pdf),
+                                           "translation_pages_current": pages_current(pdf, translation)},
+                                          headers={"X-Translation-Version": version})
 
     @app.get("/paper/{paper_id}/pdf")
     def paper_pdf(paper_id: int):
@@ -578,8 +594,7 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
         pipeline._refresh_card(paper_id)
         background("reindex", pipeline.reindex, paper_id)
         pipeline.kb_commit(("Restore" if override is None else "Edit") + f" card #{paper_id}")
-        ctx = paper_panel_ctx(paper_id)
-        return {"ok": True, "html": ctx["body_html"] if ctx else "", "edited": override is not None}
+        return {"ok": True, "html": card_body_html(path) if path.exists() else "", "edited": override is not None}
 
     FORMATS = {"bold": "**{t}**", "italic": "*{t}*", "underline": "<u>{t}</u>", "strike": "~~{t}~~",
                "highlight": '<mark style="background-color: {c}">{t}</mark>', "color": '<span style="color: {c}">{t}</span>'}
@@ -614,8 +629,7 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
         pipeline._refresh_card(paper_id)
         background("reindex", pipeline.reindex, paper_id)
         pipeline.kb_commit(f"Format card #{paper_id}")
-        ctx = paper_panel_ctx(paper_id)
-        return {"ok": True, "html": ctx["body_html"] if ctx else "", "edited": True}
+        return {"ok": True, "html": card_body_html(path) if path.exists() else "", "edited": True}
 
     @app.get("/paper/{paper_id}/card/versions")
     def paper_card_versions(paper_id: int):
@@ -650,8 +664,7 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
     def export_ids(ids: str, c: str) -> list[int]:
         if ids.strip():
             return [int(x) for x in ids.split(",") if x.strip().isdigit()]
-        papers, _ = paper_rows("", "", c)
-        return [r["id"] for r in papers if r["status"] == "done"]
+        return completed_ids(registry, c)
 
     @app.get("/export.{fmt}")
     def export_refs(fmt: str, ids: str = "", c: str = ""):
@@ -830,9 +843,8 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
                 raise HTTPException(404)
             return [r["paper_id"] for r in registry.field_paper_rows(f["id"])], f"{f['name_zh']} · 论文对比"
         if c.isdigit():
-            papers, _ = paper_rows("", "done", c)
             g = registry.one("SELECT name FROM collections WHERE id=?", (int(c),))
-            return [r["id"] for r in papers], f"{g['name'] if g else '分组'} · 论文对比"
+            return completed_ids(registry, c), f"{g['name'] if g else '分组'} · 论文对比"
         return [], "论文对比"
 
     @app.get("/compare", response_class=HTMLResponse)

@@ -118,18 +118,18 @@ function menu(where) {
                remove() {}, contains() { return false; }};
   const document = {body:{dataset:{csrf:'x'}, appendChild() {}}, addEventListener(t, f) { handlers[t] = f; },
                     createElement() { return pop; }, createRange() { return {setStart() {}, setEnd() {}, toString: () => ''}; }};
-  const panel = {dataset:{paper:'7'}, querySelector: s => s === '[data-paper-chat-drawer]' ? {} : null};
+  const panel = {dataset:{paper:'7'}, _pmNotes:{}, querySelector: s => s === '[data-paper-chat-drawer]' ? {} : null};
   const area = {contains: () => true};
   const node = {nodeType:1, closest(s) {
     if (s === '#main_content, .ai-drawer') return {};
     if (s === '.panel') return panel;
     if (s === '[data-card-body]') return where === 'card' ? area : null;
     if (s === '[data-body="translation"] .bilingual') return where === 'translation' ? area : null;
-    if (s === '[data-notes-cards]') return where === 'notes' ? area : null;
+    if (s === '[data-note-list]') return where === 'notes' ? area : null;
     if (s === '[data-quote-page]') return {dataset:{quotePage:'5'}};
     return null;
   }};
-  const range = {commonAncestorContainer: node, startContainer: node, startOffset: 0};
+  const range = {commonAncestorContainer: node, startContainer: node, startOffset: 0, cloneRange() { return this; }};
   const window = {getSelection: () => ({rangeCount:1, toString: () => 'Finding two', getRangeAt: () => range}),
                   pmChatAsk: (...a) => asked.push(a)};
   vm.runInNewContext(source, {window, document, innerWidth:800, innerHeight:600, fetch: async () => ({}), alert() {}});
@@ -141,10 +141,12 @@ function menu(where) {
 }
 const card = menu('card');
 assert.match(card.pop.innerHTML, /data-act="ask"/);
+assert.match(card.pop.innerHTML, /data-act="note"/);
 assert.match(card.pop.innerHTML, /data-hl=/);  // formatting stays in the same menu
 card.pop.h.click({target:{closest: () => ({dataset:{act:'ask'}})}});
 assert.deepEqual(card.asked, [['7', 'Finding two', null]]);  // card text has no PDF page
 const tr = menu('translation');
+assert.match(tr.pop.innerHTML, /data-act="note"/);
 assert.doesNotMatch(tr.pop.innerHTML, /data-hl=/);
 tr.pop.h.click({target:{closest: () => ({dataset:{act:'ask'}})}});
 assert.deepEqual(tr.asked, [['7', 'Finding two', 5]]);

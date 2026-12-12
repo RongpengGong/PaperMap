@@ -97,3 +97,31 @@ const newer=panelFor('1','new'), fresh=tracker.attach(newer.panel);
 fresh.show(); frame(); assert.equal(newer.split.scrollTop,0);
 fresh.detach();
 """, str(tracker))
+
+
+def test_paper_switch_loads_translation_and_backlinks_on_demand(config, registry, monkeypatch):
+    from papermap import notelinks
+
+    browser = client(config, registry)
+    card = config.knowledge_dir / "papers" / "Example" / "Example.md"
+    card.parent.mkdir(parents=True)
+    card.write_text("# Example\n\nVisible finding.", encoding="utf-8")
+    pid = registry.create_paper(title="Example", status="done", kb_path=card.relative_to(config.knowledge_dir).as_posix())
+    path = card.with_suffix(".translation.json")
+    path.write_text(json.dumps({"paragraphs": [{"src": "Original passage", "tr": "译文段落"}]}), encoding="utf-8")
+    scans = []
+    monkeypatch.setattr(notelinks, "backlinks", lambda *args: scans.append(args[-1]) or [])
+    panel = browser.get(f"/paper/{pid}/panel?compact=true")
+    assert panel.status_code == 200 and "Visible finding." in panel.text
+    assert 'data-reading-fragment="translation"' in panel.text and "Original passage" not in panel.text
+    assert 'data-reading-fragment="backlinks"' in panel.text and scans == []
+    endpoint = f"/paper/{pid}/reading-tab"
+    response = browser.get(endpoint + "/translation")
+    assert "Original passage" in response.text and "译文段落" in response.text
+    assert response.headers["X-Translation-Version"] == hashlib.sha256(path.read_bytes()).hexdigest()
+    assert scans == []
+    assert browser.get(endpoint + "/backlinks").status_code == 200 and scans == [pid]
+    path.write_text(json.dumps({"paragraphs": [{"src": "Replacement", "tr": "已更新"}]}), encoding="utf-8")
+    updated = browser.get(endpoint + "/translation")
+    assert updated.headers["X-Translation-Version"] != response.headers["X-Translation-Version"]
+    assert "Replacement" in updated.text and "Original passage" not in updated.text

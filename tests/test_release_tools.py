@@ -34,6 +34,17 @@ def test_update_check_caches_and_compares(config, monkeypatch):
     assert appupdate._ver("v0.10.0") > appupdate._ver("0.9.9")  # noqa: SLF001
 
 
+def test_update_check_handles_broken_cache_and_service_error(config):
+    cache = config.data_dir / appupdate.STATE
+    cache.write_text("[]")
+    assert appupdate.state(config)["newer"] is False
+    cache.write_text(json.dumps({"latest": "9.0.0", "checked_at": "bad timestamp"}))
+    with httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(503))) as offline:
+        status = appupdate.check(config, client=offline)
+        assert not offline.is_closed
+    assert status["latest"] == "9.0.0" and "503" in status["error"]
+
+
 def test_feedback_report_removes_keys_paths_and_email(config, registry):
     config.raw["llm"]["api_key"] = "sk-THIS-IS-A-SECRET-KEY-123456"
     config.raw.setdefault("metadata", {})["openalex_api_key"] = "openalex-secret-987654321"

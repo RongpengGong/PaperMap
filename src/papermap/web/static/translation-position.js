@@ -99,6 +99,13 @@
     current = {
       body,
       capture: () => capture(true),
+      jump(anchor, version) {
+        if (version !== body.dataset.translationVersion || !items.some(node => node.dataset.trAnchor === anchor)) return false;
+        position = { anchor, fraction: 0, gap: 0 };
+        restore();
+        afterLayout();
+        return true;
+      },
       show() {
         if (active) return;
         active = true;

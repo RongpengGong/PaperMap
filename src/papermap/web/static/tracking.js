@@ -4,9 +4,12 @@
   const csrf = document.body.dataset.csrf;
   const say = m => (window.pmToast ? window.pmToast(m) : alert(m));
   async function post(url, body) {
-    const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ csrf, ...body }) });
-    return r.json().catch(() => ({ ok: false, message: "HTTP " + r.status }));
+    try {
+      const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ csrf, ...body }) });
+      const data = await r.json().catch(() => null);
+      return r.ok && data ? data : {ok: false, message: data?.message || "HTTP " + r.status};
+    } catch { return {ok: false, message: t("网络错误")}; }
   }
 
   const run = document.getElementById("tr-run");
@@ -25,14 +28,21 @@
   });
   if (run.disabled) waitDone();
 
-  const here = new URLSearchParams(location.search).get("status") || "new";
-  const tabCount = k => document.querySelector(`.tr-tab[href="/tracking?status=${k}"] i`);
+  const here = root.dataset.status;
+  const tabCount = k => document.querySelector(`.tr-tab[data-tr-status="${k}"] i`);
   function bump(k, d) { const el = k && tabCount(k); if (el) el.textContent = Math.max(0, (parseInt(el.textContent, 10) || 0) + d); }
-  // ``to``: the candidate's new status; "" = still on its way in (the import marks it imported when done)
+  // Only confirmed changes shift the following page and the tab counts.
   function moveOut(card, to) {
     if (to === here) return;
     bump(here, -1); bump(to, +1);
     const list = card.parentElement;
+    // Moving a displayed candidate out shifts the following results one row earlier.
+    const next = list.querySelector("[data-next-candidates]");
+    if (next) {
+      const url = new URL(next.href);
+      url.searchParams.set("offset", Math.max(0, Number(url.searchParams.get("offset")) - 1));
+      next.href = url.href;
+    }
     card.style.height = card.offsetHeight + "px";
     card.classList.add("tr-leaving");
     requestAnimationFrame(() => { card.style.height = "0px"; });
@@ -52,39 +62,40 @@
       await new Promise(r => setTimeout(r, i < 10 ? 1000 : 2500));
       let st;
       try { st = await (await fetch(`/api/tracking/candidates/${cid}/take`)).json(); } catch (e) { continue; }
-      if (st.running) continue;
-      bump("wanted", -1);
-      if (st.ok === false) { say(st.message || t("操作失败")); return; }
-      bump("imported", 1);
+      if (st?.running) continue;
+      if (!st?.ok) { say(st?.message || t("操作失败")); return false; }
       const where = (st.dest || dest) === "library" ? t("文献库") : t("试读区");
       if (st.downloaded) say(`${t("已下载公开免费的 PDF，正在放进")}${where}${t("、生成卡片…")}`);
       else if (st.awaiting) say(`${t("没有公开免费的 PDF，已放进")}${where}${t("，标为「缺 PDF」；点开这篇可以手动添加")}`);
       else if (st.already) say(t("这篇已经在文献库里了"));
       if (window.pmStartPolling) window.pmStartPolling();
-      return;
+      return true;
     }
+    return false;
   }
 
   root.addEventListener("click", async e => {
     const b = e.target.closest("[data-tact]");
     if (b) {
-      const card = b.closest("[data-cand]"), act = b.dataset.tact;
-      if (act === "take") {
-        // the card leaves at once; the PDF search runs in the background and reports when done
-        const cid = card.dataset.cand, dest = b.dataset.dest || "";
-        moveOut(card, "wanted");
-        const j = await post(`/api/tracking/candidates/${cid}`, { action: act, dest });
+      if (b.disabled) return;
+      const card = b.closest("[data-cand]"), cid = card.dataset.cand;
+      const actions = card.querySelectorAll("[data-tact]");
+      const action = b.dataset.tact, dest = b.dataset.dest || "";
+      // One decision per card, including clicks on a different action while the POST is pending.
+      actions.forEach(el => { el.disabled = true; });
+      try {
+        const j = await post(`/api/tracking/candidates/${cid}`, { action, dest });
         if (!j.ok) { say(j.message || t("操作失败")); return; }
-        if (j.already) { say(t("这篇已经在文献库里了")); bump("wanted", -1); bump("imported", 1); return; }
-        followTake(cid, dest);
-        return;
+        if (action !== "take") { moveOut(card, action); return; }
+        if (j.already) { moveOut(card, "imported"); say(t("这篇已经在文献库里了")); return; }
+        moveOut(card, "wanted");
+        if (await followTake(cid, dest)) {
+          if (here === "wanted") moveOut(card, "imported");
+          else { bump("wanted", -1); bump("imported", 1); }
+        }
+      } finally {
+        if (!card.classList.contains("tr-leaving")) actions.forEach(el => { el.disabled = false; });
       }
-      b.disabled = true;
-      const j = await post(`/api/tracking/candidates/${card.dataset.cand}`, { action: act, dest: b.dataset.dest || "" });
-      b.disabled = false;
-      if (!j.ok) { say(j.message || t("操作失败")); return; }
-      // the card leaves this tab in place (no reload, so the reading position stays) and the tab counts follow
-      moveOut(card, act);
       return;
     }
     const w = e.target.closest("[data-wact]");
@@ -179,6 +190,7 @@
   const lensSel = document.getElementById("tr-lens"), minSel = document.getElementById("tr-min");
   const go = (lens, min) => {
     const u = new URL(location.href);
+    u.searchParams.delete("offset"); u.searchParams.delete("candidate"); u.hash = "";
     lens ? u.searchParams.set("lens", lens) : u.searchParams.delete("lens");
     min && +min > 0 && lens ? u.searchParams.set("min", min) : u.searchParams.delete("min");
     try { localStorage.setItem(KEY, lens || ""); } catch (e) { /* private mode */ }
@@ -187,7 +199,12 @@
   // the page opens on the lens used last
   const asked = new URLSearchParams(location.search);
   let last = ""; try { last = localStorage.getItem(KEY) || ""; } catch (e) { /* */ }
-  if (!asked.has("lens") && last && lensSel && [...lensSel.options].some(o => o.value === last)) { go(last, 0); return; }
+  const bookmarked = /^#cand-(\d+)$/.exec(location.hash);
+  if (bookmarked && !asked.has("candidate") && !document.getElementById(location.hash.slice(1))) {
+    location.replace("/tracking?candidate=" + bookmarked[1] + location.hash);
+    return;
+  }
+  if (!bookmarked && !asked.has("candidate") && !asked.has("lens") && last && lensSel && [...lensSel.options].some(o => o.value === last)) { go(last, 0); return; }
   lensSel && lensSel.addEventListener("change", () => go(lensSel.value, 0));
   minSel && minSel.addEventListener("change", () => go(lensSel.value, minSel.value));
 
@@ -215,6 +232,36 @@
 
   // scoring
   const bar = document.getElementById("tr-lens-status");
+  const modelEstimate = bar?.querySelector("[data-estimated-model]");
+  async function loadEstimate() {
+    const retry = bar.querySelector("[data-retry-estimate]");
+    retry.hidden = true;
+    modelEstimate.textContent = t("加载中…");
+    try {
+      const response = await fetch(`/api/tracking/lenses/${bar.dataset.lens}/estimate`);
+      if (!response.ok) throw Error();
+      const quote = await response.json();
+      if (!quote.ok) throw Error();
+      modelEstimate.textContent = quote.model;
+      for (const button of bar.querySelectorAll("[data-lens-score]")) {
+        const price = button.querySelector("[data-price]");
+        if (price) {
+          const calls = button.dataset.lensScore === "300" ? Math.min(10, quote.calls) : quote.calls;
+          const cost = quote.calls ? quote.cost * calls / quote.calls : 0;
+          price.textContent = quote.subscription ? " · " + calls + " " + t("次调用（订阅额度）")
+            : " · " + calls + " " + t("次调用") + " ≈ $" + cost.toFixed(3);
+        }
+        button.disabled = !quote.pending;
+      }
+    } catch {
+      modelEstimate.textContent = t("操作失败");
+      retry.hidden = false;
+    }
+  }
+  if (modelEstimate) {
+    bar.querySelector("[data-retry-estimate]").addEventListener("click", loadEstimate);
+    loadEstimate();
+  }
   async function follow(id) {
     for (;;) {
       await new Promise(r => setTimeout(r, 2000));
@@ -250,9 +297,28 @@
   // the dialog: switch, model, lenses
   const dlg = document.getElementById("tr-lens-dialog");
   if (!dlg) return;
-  document.getElementById("tr-lens-open").addEventListener("click", () => dlg.showModal());
   const sf = document.getElementById("tr-screen-form");
   const openButton = document.getElementById("tr-lens-open");
+  const retryModels = sf.querySelector("[data-retry-models]");
+  let modelRequest;
+  function loadModels() {
+    if (modelRequest) return;
+    retryModels.hidden = true;
+    modelRequest = fetch("/api/tracking/screen/models").then(async response => {
+      if (!response.ok) throw Error();
+      const {models} = await response.json();
+      const select = sf.elements.model, selected = select.value;
+      const options = [new Option(t("主模型"), "main")];
+      for (const model of models) {
+        if (model.key !== "main") options.push(new Option(model.label, model.key));
+      }
+      if (!options.some(option => option.value === selected)) options.push(new Option(selected, selected));
+      select.replaceChildren(...options);
+      select.value = selected;
+    }).catch(() => { modelRequest = null; retryModels.hidden = false; });
+  }
+  openButton.addEventListener("click", () => { dlg.showModal(); loadModels(); });
+  retryModels.addEventListener("click", loadModels);
   const controls = Array.from(sf.querySelectorAll("input,select"));
   const state = document.getElementById("tr-screen-state");
   const readSettings = () => ({enabled: sf.elements.enabled.checked, auto: sf.elements.auto.checked, model: sf.elements.model.value});
@@ -320,6 +386,7 @@
     if (!j.ok) { msg.hidden = false; msg.textContent = j.message || t("保存失败"); return; }
     try { localStorage.setItem(KEY, String(j.id)); } catch (err) { /* */ }
     const u = new URL(location.href); u.searchParams.set("lens", j.id); u.searchParams.delete("min");
+    u.searchParams.delete("offset"); u.searchParams.delete("candidate"); u.hash = "";
     location.href = u.href;
   });
 })();

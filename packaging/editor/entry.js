@@ -56,7 +56,7 @@ function toolbar(editor, opts) {
     const x = document.createElement("button"); x.type = "button"; x.className = "pm-swatch none"; x.title = tr("清除"); x.textContent = "∅";
     x.addEventListener("click", () => { clear(); pop.hidden = true; sync(); }); pop.appendChild(x);
     b.addEventListener("click", () => { pop.hidden = !pop.hidden; });
-    document.addEventListener("mousedown", e => { if (!wrap.contains(e.target)) pop.hidden = true; });
+    document.addEventListener("mousedown", e => { if (!wrap.contains(e.target)) pop.hidden = true; }, { signal: opts.signal });
     wrap.append(b, pop); bar.appendChild(wrap);
   };
   const c = () => editor.chain().focus();
@@ -81,7 +81,7 @@ function toolbar(editor, opts) {
   btn("🔗", "链接", async () => {
     const prev = editor.getAttributes("link").href || "";
     const url = await window.pmPrompt(tr("链接地址（留空则移除链接）"), prev);
-    if (url === null) return;
+    if (url === null || editor.isDestroyed) return;
     if (!url.trim()) c().unsetLink().run(); else c().extendMarkRange("link").setLink({ href: url.trim() }).run();
   }, () => editor.isActive("link"));
   btn("▦", "插入表格", () => c().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run());
@@ -96,7 +96,7 @@ function toolbar(editor, opts) {
   function sync() {
     if (queued) return;
     queued = true;
-    requestAnimationFrame(() => { queued = false; buttons.forEach(b => b._active && b.classList.toggle("on", !!b._active())); });
+    requestAnimationFrame(() => { queued = false; if (!editor.isDestroyed) buttons.forEach(b => b._active && b.classList.toggle("on", !!b._active())); });
   }
   editor.on("selectionUpdate", sync); editor.on("transaction", sync);
   return bar;
@@ -110,7 +110,7 @@ window.PMEditor = {
     const put = (files, pos) => {
       if (!upload || !files.length) return false;
       files.forEach(f => upload(f).then(r => {
-        if (!r || !r.src) return;
+        if (!r || !r.src || editor.isDestroyed) return;
         const node = { type: "image", attrs: { src: r.src, alt: r.alt || "" } };
         if (pos == null) editor.chain().focus().insertContent(node).run();
         else editor.chain().focus().insertContentAt(pos, node).run();
@@ -152,7 +152,9 @@ window.PMEditor = {
       const pick = document.createElement("input");
       pick.type = "file"; pick.accept = "image/png,image/jpeg,image/gif,image/webp"; pick.multiple = true; pick.hidden = true;
       pick.addEventListener("change", () => { put(images(pick.files)); pick.value = ""; });
-      el.appendChild(toolbar(editor, { pickImage: upload ? () => pick.click() : null }));
+      const controller = new AbortController();
+      editor.on("destroy", () => controller.abort());
+      el.appendChild(toolbar(editor, { signal: controller.signal, pickImage: upload ? () => pick.click() : null }));
       el.appendChild(pick);
     }
     el.appendChild(host);

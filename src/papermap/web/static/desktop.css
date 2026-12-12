@@ -198,7 +198,11 @@
 .desk-divider { display:none; }
 @media screen and (min-width:651px) {
   body.app:has(> .desk-divider) { column-gap:0; }
+  html[data-sized-sidebar] body.app > .sidebar {
+    width:clamp(155px,var(--saved-sidebar-width),calc(100% - 346px));
+  }
   body.app > .sidebar[style*="--user-pane-width"] { width:var(--user-pane-width); }
+  body.app > .sidebar, body.app .library-list-scroll { scrollbar-gutter:stable; }
   .desk-divider {
     display:grid;place-items:center;position:relative;flex:0 0 16px;align-self:stretch;
     cursor:col-resize;touch-action:none;user-select:none;
@@ -212,7 +216,12 @@
   .desk-divider::after { width:2px;height:18px;background:var(--muted);opacity:.66; }
   .desk-divider:hover::after { background:var(--accent);opacity:1; }
   .content.split-content { container:library-window / inline-size; }
-  .list-pane[style*="--user-pane-width"] { width:var(--user-pane-width); }
+  @container library-window (min-width:456px) {
+    html[data-sized-papers] .split > .list-pane {
+      width:clamp(170px,var(--saved-papers-width),calc(100% - 262px));
+    }
+    .split > .list-pane[style*="--user-pane-width"] { width:var(--user-pane-width); }
+  }
   .split > .list-pane { border-inline-end:0; }
   body.pane-resizing,body.pane-resizing * { user-select:none;cursor:col-resize; }
   body.pane-resizing iframe { pointer-events:none; }
@@ -516,7 +525,7 @@ html[data-sidebar-collapsed] body.app > :is(.sidebar,[data-resize-pane="sidebar"
   html:not([data-reduce-glass]) body.app .content select:disabled { cursor:default; }
   html:not([data-reduce-glass]) body.app .content :is(
     .notice,.stat,.bars,.field-tile,.guide-card,.status-row,.status-hero,.clip,.fig-card,.cc-item,.write-text,
-    .dg-sec,.dg-stats > div,.dg-push,.dg-today-preview,.note-card,.note-compose,.add-service,.recard-box,.ext-item,.ext-empty,
+    .dg-sec,.dg-stats > div,.dg-push,.dg-today-preview,.note-card,.note-compose,.settings-account,.add-service,.recard-box,.ext-item,.ext-empty,
     .squad-col,.squad-task,.squad-live,.wb-card,.wb-turn,.wb-tool,.wb-diff,.ev-create,.ev-entry,.ev-entry form,.cc-drop
   ) {
     background:var(--page-wash),var(--page-glass);border-radius:14px;box-shadow:var(--paper-edge);

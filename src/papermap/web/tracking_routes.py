@@ -22,7 +22,8 @@ def mount_tracking(app, config, registry, pipeline, render, csrf_token):
             raise HTTPException(403, "请刷新页面后重试。")
 
     @app.get("/tracking", response_class=HTMLResponse)
-    def tracking_page(request: Request, status: str = "new", lens: int = 0, min: float = 0):  # noqa: A002
+    def tracking_page(request: Request, status: str = "new", lens: int = 0, min: float = 0,  # noqa: A002
+                      offset: int = 0, candidate: int = 0):
         if status not in tracking.STATUSES:
             status = "new"
         try:
@@ -33,10 +34,25 @@ def mount_tracking(app, config, registry, pipeline, render, csrf_token):
             tracking.maybe_migrate_wanted(pipeline)
         except Exception:  # noqa: BLE001 - the page still opens
             pass
+        page_size = 25
+        offset = max(0, offset) if offset < 2**63 else 0
+        if 0 < candidate < 2**63:
+            # Follow a digest/bookmark even after the paper has moved to another tab.
+            tracking.sync_library(registry)
+            target = registry.one("""SELECT status, pos FROM (
+                SELECT id, status, row_number() OVER (ORDER BY score DESC, pub_date DESC, id DESC) - 1 AS pos
+                FROM track_candidates WHERE status=(SELECT status FROM track_candidates WHERE id=?)
+                ) WHERE id=?""", (candidate, candidate))
+            if target:
+                status, offset = target["status"], target["pos"] // page_size * page_size
+                lens, min = 0, 0
         all_lenses = screening.lenses(registry, config)
         cur = next((x for x in all_lenses if x["id"] == lens), None)
         min_score = float(min) if cur and min > 0 else None
-        items = tracking.candidates(registry, status, lens=cur, min_score=min_score)
+        items = tracking.candidates(registry, status, limit=page_size + 1, lens=cur,
+                                    min_score=min_score, offset=offset)
+        has_next = len(items) > page_size
+        items = items[:page_size]
         if cur:
             ai = screening.scores(registry, cur, [c["id"] for c in items])
             for c in items:
@@ -45,7 +61,8 @@ def mount_tracking(app, config, registry, pipeline, render, csrf_token):
         tr_lang = tracking_translate.target(config) if tracking_translate.enabled(config) else None
         if tr_lang and any(c["status"] in tracking_translate.ACTIVE and not c["title_tr"] for c in items):
             tracking_translate.start(pipeline)
-        return render(request, "tracking.html", status=status, items=items,
+        return render(request, "tracking.html", status=status, items=items, item_ids={c["id"] for c in items},
+                      offset=offset, page_size=page_size, has_next=has_next,
                       tr_lang=tr_lang, tr_running=tracking_translate.running(),
                       trial_settings=trial.settings(config),
                       counts=tracking.counts(registry), statuses=tracking.STATUSES, watches=tracking.watches(registry),
@@ -56,8 +73,7 @@ def mount_tracking(app, config, registry, pipeline, render, csrf_token):
                       digest=tracking.digest_for_page(registry),
                       lenses=all_lenses, lens=cur, min_score=min_score or 0, screen=screen,
                       lens_status=screening.status(cur["id"]) if cur else {},
-                      lens_estimate=screening.estimate(pipeline, cur["pending"]) if cur and cur["pending"] else None,
-                      projects=_projects(), model_choices=chat.model_choices(config),
+                      projects=_projects(),
                       lens_kinds=screening.LABELS)
 
     def _projects():
@@ -113,6 +129,10 @@ def mount_tracking(app, config, registry, pipeline, render, csrf_token):
             return {"ok": True, **screening.low_scores(registry, config, lid, body.get("threshold"), body.get("preview"))}
         except ValueError as exc:
             return {"ok": False, "message": msg(exc)}
+
+    @app.get("/api/tracking/screen/models")
+    def tracking_models():
+        return {"models": [{"key": m["key"], "label": m["label"]} for m in chat.model_choices(config)]}
 
     @app.get("/api/tracking/lenses/{lid}/estimate")
     def tracking_lens_estimate(lid: int, n: int = 0):

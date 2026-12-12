@@ -12,6 +12,8 @@
   let info = null, zoom = 1, fitWidth = 800, anns = [];
   if (document.body.classList.contains("bare")) root.classList.add("side-hidden");
   const pageEls = [];
+  // Keep a small number of evicted pages' words for scrolling back.
+  const recentWords = new Set();
   const ocrButton = document.getElementById("reader_ocr");
   let activeEvidence = null;
   const measure = document.createElement("canvas").getContext("2d");
@@ -54,8 +56,10 @@
   const progress = window.pmReadingProgress(root, pagesEl, pageEls, csrf);
 
   async function post(url, body) {
-    const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ csrf, ...body }) });
-    return r.json().catch(() => ({ ok: false, message: "HTTP " + r.status }));
+    try {
+      const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ csrf, ...body }) });
+      return r.json().catch(() => ({ ok: false, message: "HTTP " + r.status }));
+    } catch { return { ok: false, message: t("网络错误") }; }
   }
 
   // ------------------------------------------------------------ layout
@@ -70,32 +74,50 @@
       const el = pageEls[i], s = ps(i);
       el.style.width = p.w * s + "px"; el.style.height = p.h * s + "px";
       el.dataset.scale = s;
-      if (el.dataset.loaded) { loadImage(i, true); buildText(i); drawHighlights(i); }
+      if (el.dataset.loaded) {
+        loadImage(i);
+        const words = el.querySelector(".text-layer").firstElementChild;
+        if (words) words.style.transform = `scale(${s})`;
+        drawHighlights(i);
+      }
     });
     document.getElementById("zoom_label").textContent = Math.round(zoom * 100) + "%";
   }
-  function loadImage(i, force) {
+  function loadImage(i) {
     const el = pageEls[i];
     const want = Math.min(3, Math.max(1, ps(i) * (window.devicePixelRatio || 1)));
     const scale = [1, 1.5, 2, 2.5, 3].reduce((a, b) => Math.abs(b - want) < Math.abs(a - want) ? b : a);
-    if (!force && el.dataset.imgScale == scale) return;
+    if (el.dataset.imgScale == scale) return;
     el.dataset.imgScale = scale;
     const pv = new URLSearchParams(location.search).get("pv");
     el.querySelector("img").src = `/api/reader/${pid}/page/${i}.png?scale=${scale}&revision=${encodeURIComponent(info.revision)}${pv ? "&pv=" + encodeURIComponent(pv) : ""}`;
+  }
+  function cacheOffscreen(el) {
+    if (!el._words) return;
+    recentWords.add(el);
+    if (recentWords.size > 16) {
+      const oldest = recentWords.values().next().value;
+      recentWords.delete(oldest);
+      delete oldest._words;
+    }
   }
   function setPageWords(i, result) {
     const el = pageEls[i];
     el._words = result.words;
     el.dataset.source = result.source === "ocr" ? "ocr" : "native";
-    buildText(i);
-    drawHighlights(i);
+    // A slow text or OCR result may arrive after the page was evicted.
+    if (el.dataset.loaded) {
+      buildText(i);
+      drawHighlights(i);
+    } else cacheOffscreen(el);
     syncOcrButton();
   }
   async function loadPage(i) {
     const el = pageEls[i];
     if (!el.dataset.loaded) {  // (re)entering the view: image, words and highlights come back
       el.dataset.loaded = "1";
-      loadImage(i, true);
+      recentWords.delete(el);
+      loadImage(i);
       if (el._words) buildText(i);
       drawHighlights(i);
     }
@@ -150,20 +172,22 @@
     return " ";
   }
   function buildText(i) {
-    const el = pageEls[i], layer = el.querySelector(".text-layer"), s = ps(i);
+    const el = pageEls[i], layer = el.querySelector(".text-layer");
     layer.innerHTML = "";
     if (!el._words) return;
-    const frag = document.createDocumentFragment();
+    // Lay out words once in PDF points. Zoom the whole layer, retaining the selection.
+    const frag = document.createElement("div");
+    frag.style.cssText = `position:absolute;inset:0;transform-origin:0 0;transform:scale(${ps(i)})`;
     let line = null;
     for (const [index, word] of el._words.entries()) {
       const [x0, y0, x1, y1, text, lk] = word;
       if (line !== null && lk !== line) frag.appendChild(document.createTextNode("\n"));
       line = lk;
       const span = document.createElement("span");
-      const h = (y1 - y0) * s, w = (x1 - x0) * s, fs = h * 0.88;
+      const h = y1 - y0, w = x1 - x0, fs = h * 0.88;
       span.textContent = text + wordSeparator(word, el._words[index + 1]);
       const natural = (measure.measureText(span.textContent).width * fs / 100) || w;
-      span.style.cssText = `left:${x0 * s}px;top:${y0 * s}px;height:${h}px;font-size:${fs}px;transform:scaleX(${w / natural})`;
+      span.style.cssText = `left:${x0}px;top:${y0}px;height:${h}px;font-size:${fs}px;transform:scaleX(${w / natural})`;
       frag.appendChild(span);
     }
     layer.appendChild(frag);
@@ -199,21 +223,26 @@
     ocrButton.hidden = !info.ocr_available;
     syncOcrButton();
     document.getElementById("page_total").textContent = info.pages.length;
+    pageNo.max = info.pages.length;
     info.pages.forEach((p, i) => {
       const el = document.createElement("div");
       el.className = "page"; el.dataset.page = i;
-      el.innerHTML = `<img decoding="async" alt="第 ${i + 1} ${t("页\" draggable=\"false\">")}<div class="hl-layer"></div><div class="text-layer"></div><div class="flash-layer"></div><span class="page-num">${i + 1}</span>`;
+      el.innerHTML = `<img decoding="async" draggable="false"><div class="hl-layer"></div><div class="text-layer"></div><div class="flash-layer"></div><span class="page-num">${i + 1}</span>`;
+      const img = el.querySelector("img");
+      img.alt = `${t("第")} ${i + 1} ${t("页")}`;
+      img.onerror = () => { delete el.dataset.imgScale; };
       pagesEl.appendChild(el); pageEls.push(el);
     });
     computeFit(); layout();
     const io = new IntersectionObserver(entries => entries.forEach(e => { if (e.isIntersecting) loadPage(+e.target.dataset.page); }),
       { root: pagesEl, rootMargin: "800px 0px" });
     pageEls.forEach(el => io.observe(el));
-    // Far from the view, drop a page's picture and word layer (its words stay cached): long PDFs
+    // Far from the view, drop a page's picture and word layer. Long PDFs
     // otherwise keep every decoded page and thousands of word boxes alive, and scrolling stutters.
     const far = new IntersectionObserver(entries => entries.forEach(e => {
       const el = e.target;
-      if (e.isIntersecting || !el.dataset.loaded || el._loading) return;
+      if (e.isIntersecting || !el.dataset.loaded) return;
+      cacheOffscreen(el);
       delete el.dataset.loaded; delete el.dataset.imgScale;
       el.querySelector("img").removeAttribute("src");
       el.querySelector(".text-layer").textContent = "";
@@ -247,12 +276,9 @@
       await openEvidence(evidenceId, start - 1);
     } else if (find) {  // opened from full-text search: show the hits on that page
       const q = find.split(/\s+/).sort((a, b) => b.length - a.length)[0];
-      document.getElementById("search_q").value = q;
-      const hits = await (await fetch(`/api/reader/${pid}/search?q=${encodeURIComponent(q)}`)).json();
-      const onPage = hits.filter(h => h.page === start - 1);
-      await loadPage(start - 1);
-      goto(start - 1, (onPage[0] || {}).rect);
-      onPage.slice(1).forEach(h => flash(h.page, h.rect));
+      searchInput.value = q;
+      goto(start - 1);
+      search(q, start - 1);
     } else if (root.dataset.start !== "") {
       goto(start - 1);
     } else {
@@ -338,7 +364,14 @@
       syncOcrButton();
     });
   }, { passive: true });
-  pageNo.addEventListener("change", () => goto(Math.max(0, Math.min(pageEls.length - 1, pageNo.value - 1))));
+  pageNo.addEventListener("change", () => {
+    if (!pageEls.length) return;
+    const entered = Number.isFinite(pageNo.valueAsNumber) ? Math.round(pageNo.valueAsNumber) : shownPage + 1;
+    const page = Math.max(1, Math.min(pageEls.length, entered));
+    pageNo.value = page;
+    goto(page - 1);
+    syncOcrButton();
+  });
   function relayout(update) {
     if (!info || !pageEls.length) return;
     const position = progress.position();
@@ -352,17 +385,22 @@
   let pendingZoom = null, anchor = null;
   function zoomAt(z, clientX, clientY) {
     z = Math.max(0.5, Math.min(3, z));
-    const r = pagesEl.getBoundingClientRect();
-    if (!anchor) anchor = { from: zoom, x: pagesEl.scrollLeft + clientX - r.left, y: pagesEl.scrollTop + clientY - r.top,
-                            ox: clientX - r.left, oy: clientY - r.top };
+    if (!anchor) anchor = { clientX, clientY };
     if (pendingZoom === null) requestAnimationFrame(() => {
       const a = anchor, target = pendingZoom;
       pendingZoom = null; anchor = null;
       if (!info || !pageEls.length || Math.abs(target - zoom) < 0.001) return;
+      // Page gaps, margins and centering don't scale. Anchor to a point on the
+      // actual paper, not the top of the document (drift grows on later pages).
+      const view = pagesEl.getBoundingClientRect();
+      const page = pageEls[progress.position(a.clientY - view.top).page];
+      const before = page.getBoundingClientRect();
+      const x = (a.clientX - before.left) / before.width;
+      const y = (a.clientY - before.top) / before.height;
       zoom = target; layout();
-      const k = zoom / a.from;
-      pagesEl.scrollLeft = a.x * k - a.ox;
-      pagesEl.scrollTop = a.y * k - a.oy;
+      const after = page.getBoundingClientRect();
+      pagesEl.scrollLeft += after.left + x * after.width - a.clientX;
+      pagesEl.scrollTop += after.top + y * after.height - a.clientY;
     });
     pendingZoom = z;
   }
@@ -409,20 +447,47 @@
   document.getElementById("toc").addEventListener("click", e => {
     const a = e.target.closest(".toc-item"); if (!a) return; e.preventDefault(); goto(+a.dataset.page);
   });
-  document.getElementById("search_q").addEventListener("keydown", async e => {
-    if (e.key !== "Enter") return;
-    const q = e.target.value.trim(), box = document.getElementById("search_results");
-    if (q.length < 2) return;
-    box.innerHTML = `<p class="muted small pad">${t("搜索中…")}</p>`;
-    const hits = await (await fetch(`/api/reader/${pid}/search?q=${encodeURIComponent(q)}`)).json();
-    box.innerHTML = hits.length ? `<p class="muted small pad">${hits.length} ${t("处")}</p>` + hits.map((h, k) =>
-      `<a href="#" class="hit" data-k="${k}"><b>p.${h.page + 1}</b> ${esc(h.context)}</a>`).join("") : `<p class="muted small pad">${t("没有找到。")}</p>`;
-    box._hits = hits;
-    if (hits.length) goto(hits[0].page, hits[0].rect);
+  const searchInput = document.getElementById("search_q"), results = document.getElementById("search_results");
+  let searchRequest = null, hits = [];
+  function clearSearch() {
+    searchRequest?.abort();
+    searchRequest = null;
+    hits = [];
+    results.textContent = "";
+  }
+  async function search(q, targetPage) {
+    clearSearch();
+    const request = searchRequest = new AbortController();
+    const top = pagesEl.scrollTop;
+    results.innerHTML = `<p class="muted small pad">${t("搜索中…")}</p>`;
+    try {
+      const response = await fetch(`/api/reader/${pid}/search?q=${encodeURIComponent(q)}`, {signal: request.signal});
+      if (!response.ok) throw Error();
+      const data = await response.json();
+      if (request.signal.aborted) return;
+      if (!Array.isArray(data)) throw Error();
+      hits = data;
+      results.innerHTML = hits.length ? `<p class="muted small pad">${hits.length} ${t("处")}</p>` + hits.map((h, k) =>
+        `<a href="#" class="hit" data-k="${k}"><b>p.${h.page + 1}</b> ${esc(h.context)}</a>`).join("") : `<p class="muted small pad">${t("没有找到。")}</p>`;
+      if (pagesEl.scrollTop !== top) return;  // the reader has moved on
+      const targets = targetPage === undefined ? hits.slice(0, 1) : hits.filter(h => h.page === targetPage);
+      if (targets.length) goto(targets[0].page, targets[0].rect);
+      targets.slice(1).forEach(h => flash(h.page, h.rect));
+    } catch {
+      if (!request.signal.aborted) results.textContent = t("资料加载失败");
+    } finally {
+      if (searchRequest === request) searchRequest = null;
+    }
+  }
+  searchInput.addEventListener("input", clearSearch);
+  searchInput.addEventListener("keydown", e => {
+    const q = searchInput.value.trim();
+    if (e.key === "Enter" && !e.isComposing && q.length >= 2) search(q);
   });
-  document.getElementById("search_results").addEventListener("click", e => {
+  results.addEventListener("click", e => {
     const a = e.target.closest(".hit"); if (!a) return; e.preventDefault();
-    const h = e.currentTarget._hits[+a.dataset.k]; loadPage(h.page).then(() => goto(h.page, h.rect));
+    const h = hits[+a.dataset.k];
+    if (h) goto(h.page, h.rect);  // the viewport observer loads the page independently
   });
   function renderAnnList() {
     document.getElementById("ann_count").textContent = anns.length || "";
@@ -433,7 +498,8 @@
   }
   document.getElementById("ann_list").addEventListener("click", e => {
     const a = e.target.closest(".ann-item"); if (!a) return; e.preventDefault();
-    const ann = anns.find(x => x.id == a.dataset.id); loadPage(ann.page).then(() => goto(ann.page, ann.rects[0]));
+    const ann = anns.find(x => x.id == a.dataset.id);
+    if (ann) goto(ann.page, ann.rects[0]);
   });
 
   // --------------------------------------------------------------- selection
@@ -478,13 +544,18 @@
   }, 10));
   document.addEventListener("mousedown", e => { if (!bar.contains(e.target) && !e.target.closest(".page")) hideToolbar(); });
 
-  async function addAnnotation(color, note = "") {
-    if (!selInfo) return;
-    const j = await post(`/api/reader/${pid}/annotations`, { page: selInfo.page, rects: selInfo.rects, text: selInfo.text, color, note });
+  const saving = new WeakSet();
+  async function addAnnotation(color, note = "", selection = selInfo) {
+    if (!selection || saving.has(selection)) return;
+    const {page, rects, text} = selection;
+    saving.add(selection);
+    const j = await post(`/api/reader/${pid}/annotations`, { page, rects, text, color, note });
+    saving.delete(selection);
     if (!j.ok) { toast(j.message || t("保存失败")); return; }
-    anns.push({ id: j.id, page: selInfo.page, rects: selInfo.rects.map(r => r.map(v => Math.round(v * 100) / 100)), text: selInfo.text, color, note });
-    drawHighlights(selInfo.page); renderAnnList();
-    window.getSelection().removeAllRanges(); hideToolbar();
+    anns.push({ id: j.id, page, rects: rects.map(r => r.map(v => Math.round(v * 100) / 100)), text, color, note });
+    if (pageEls[page].dataset.loaded) drawHighlights(page);
+    renderAnnList();
+    if (selInfo === selection) { window.getSelection().removeAllRanges(); hideToolbar(); }
   }
   bar.addEventListener("mousedown", e => e.preventDefault());  // keep the selection
   bar.addEventListener("click", async e => {
@@ -504,7 +575,7 @@
     if (b.dataset.act === "note") {
       const keep = selInfo;
       const note = await window.pmDialog(t("批注："), { input: true, okText: t("保存") });
-      selInfo = keep; if (note) addAnnotation("yellow", note);
+      if (note) addAnnotation("yellow", note, keep);
     }
     if (b.dataset.act === "translate") translateSelection();
     if (b.dataset.act === "clip") {
@@ -521,8 +592,17 @@
 
   // ------------------------------------------------------- select-to-translate
   const pop = document.getElementById("tr_popup");
-  let lastTr = null;
+  const copyTr = document.getElementById("tr_copy"), saveTr = document.getElementById("tr_save");
+  let lastTr = null, translationRequest = 0;
+  function closeTranslation() {
+    translationRequest++;
+    lastTr = null;
+    pop.hidden = true;
+  }
   async function translateSelection() {
+    const request = ++translationRequest;
+    lastTr = null;
+    copyTr.disabled = saveTr.disabled = true;
     const keep = selInfo; hideToolbar();
     const r = keep.end;
     pop.hidden = false;
@@ -530,17 +610,22 @@
     pop.style.top = Math.min(innerHeight - 220, r.bottom + 10) + "px";
     document.getElementById("tr_text").textContent = t("翻译中…"); document.getElementById("tr_model").textContent = "";
     let j = await post("/api/translate-text", { text: keep.text, paper_id: +pid });
+    if (request !== translationRequest) return;
     if (j.need_ack) {
-      if (!(await window.pmDialog(t("使用 bilibili 免费翻译时，选中的文字会发送到 B 站的服务器（index-translate.bilibili.com）。确定继续？以后不再询问。"), { okText: t("继续") }))) { pop.hidden = true; return; }
+      const accepted = await window.pmDialog(t("使用 bilibili 免费翻译时，选中的文字会发送到 B 站的服务器（index-translate.bilibili.com）。确定继续？以后不再询问。"), { okText: t("继续") });
+      if (request !== translationRequest) return;
+      if (!accepted) { closeTranslation(); return; }
       j = await post("/api/translate-text", { text: keep.text, paper_id: +pid, ack: true });
+      if (request !== translationRequest) return;
     }
     document.getElementById("tr_text").textContent = j.ok ? j.translation : (j.message || t("翻译失败"));
     document.getElementById("tr_model").textContent = j.ok ? j.model : "";
     lastTr = j.ok ? { sel: keep, text: j.translation } : null;
+    copyTr.disabled = saveTr.disabled = !lastTr;
   }
-  document.getElementById("tr_close").onclick = () => pop.hidden = true;
-  document.getElementById("tr_copy").onclick = () => { if (lastTr) { navigator.clipboard && navigator.clipboard.writeText(lastTr.text); toast(t("已复制译文")); } };
-  document.getElementById("tr_save").onclick = () => { if (lastTr) { selInfo = lastTr.sel; addAnnotation("blue", lastTr.text); pop.hidden = true; } };
+  document.getElementById("tr_close").onclick = closeTranslation;
+  copyTr.onclick = () => { if (lastTr) { navigator.clipboard && navigator.clipboard.writeText(lastTr.text); toast(t("已复制译文")); } };
+  saveTr.onclick = () => { if (lastTr) { addAnnotation("blue", lastTr.text, lastTr.sel); closeTranslation(); } };
 
   // ------------------------------------------------- click a highlight to edit
   pagesEl.addEventListener("click", e => {

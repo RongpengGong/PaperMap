@@ -6,22 +6,13 @@
 {% block content %}
 <script type="application/json" id="purpose_tags">[{% for u in purposes_menu %}{{ {"tag": u.tag, "label": _(u.label|string)}|tojson }}{% if not loop.last %},{% endif %}{% endfor %}]</script>
 <script type="application/json" id="plugin_exports">{{ plugin_exports|tojson }}</script>
+<script src="/static/paper-list.js?v={{ static_v }}"></script>
 <div class="split">
   <section class="list-pane" id="paper-list-pane">
     <div class="list-head">
       <input type="search" id="q" value="{{ q|keep }}" placeholder="{{ _("搜索标题、作者、期刊、DOI") }}" autocomplete="off">
       <select id="status_filter" title="{{ _("按状态筛选") }}">
-        <option value="">{{ _("全部 (") }}{{ counts.values()|sum }})</option>
-        {% set names = {'awaiting_pdf':_('缺 PDF'),'done':_('已完成'),'new':_('等待处理'),'extracting':_('处理中'),'doi_unverified':_('DOI 待确认'),'skipped_supplement':_('补充材料'),'error':_('出错'),'ignored':_('已删除 / 已忽略')} %}
-        <optgroup label="{{ _("阅读") }}">
-          <option value="starred" {{ 'selected' if status == 'starred' }}>{{ _("★ 星标 (") }}{{ rcounts.get('starred', 0) }})</option>
-          <option value="r:unread" {{ 'selected' if status == 'r:unread' }}>{{ _("未读 (") }}{{ rcounts.get('unread', 0) }})</option>
-          <option value="r:reading" {{ 'selected' if status == 'r:reading' }}>{{ _("在读 (") }}{{ rcounts.get('reading', 0) }})</option>
-          <option value="r:read" {{ 'selected' if status == 'r:read' }}>{{ _("已读 (") }}{{ rcounts.get('read', 0) }})</option>
-        </optgroup>
-        <optgroup label="{{ _("处理状态") }}">
-        {% for s, n in counts.items() %}<option value="{{ s }}" {{ 'selected' if status == s }}>{{ names.get(s, s) }} ({{ n }})</option>{% endfor %}
-        </optgroup>
+        {% include "_library_options.html" %}
       </select>
       <button type="button" class="icon-btn" id="export_btn" title="{{ _("导出参考文献（BibTeX / RIS）") }}">⇪</button>
     </div>
@@ -34,11 +25,11 @@
     </div>
     {% endif %}
     {% if c == 'trial' %}
-    <div class="list-title">{{ icon('trial') }}<span>{{ _("试读区") }}</span><i class="muted small">{{ papers|length }} {{ _("篇") }}</i></div>
+    <div class="list-title">{{ icon('trial') }}<span>{{ _("试读区") }}</span><i class="muted small"><span data-list-count>{{ list_total }}</span> {{ _("篇") }}</i></div>
     <p class="muted small trial-intro">{{ _("从「新文献」收进来的论文先放在这里：可以读全文、翻译、记笔记、问 AI。读完点「收录到文献库」或「丢掉」。试读期间不分类，也不会进学科页、知识地图和回顾。") }}</p>
     {% endif %}
     {% if current_collection or c == 'none' %}
-    <div class="list-title">{{ icon('folder') if current_collection else icon('inbox') }}<span>{{ current_collection.name if current_collection else _('未分组') }}</span><i class="muted small">{{ papers|length }} {{ _("篇") }}{% if current_collection %} {{ _("· 导入的 PDF 会自动放进这个分组") }}{% endif %}</i></div>
+    <div class="list-title">{{ icon('folder') if current_collection else icon('inbox') }}<span>{{ current_collection.name if current_collection else _('未分组') }}</span><i class="muted small"><span data-list-count>{{ list_total }}</span> {{ _("篇") }}{% if current_collection %} {{ _("· 导入的 PDF 会自动放进这个分组") }}{% endif %}</i></div>
     {% endif %}
     <div class="library-list-scroll">
       {% if not c %}{% include "_today.html" %}{% include "_recent_reading.html" %}{% endif %}

@@ -242,3 +242,31 @@ def test_biorxiv_window_matched_locally_and_preprint_dedup(config, registry, pdf
     # and a preprint whose published version is already in the library is not proposed at all
     lib[0].add("10.1038/s41586-026-00002-2")
     assert tracking.upsert(registry, {**recs[0], "doi": "10.1101/x", "related_dois": ["10.1038/s41586-026-00002-2"]}, wid, "biorxiv", lib) == (None, False)
+
+
+def test_tracking_pages_and_digest_deep_links(config, registry, pdfs):
+    import json
+    import re
+
+    config.raw.setdefault("tracking", {})["translate"] = False  # no external service for pagination fixtures
+    c, _, _ = client(config, registry, pdfs)
+    with registry.transaction() as conn:
+        conn.executemany("INSERT INTO track_candidates(title,title_key,status,created_at,updated_at) "
+                         "VALUES (?,?,?,'2026-01-01','2026-01-01')",
+                         [(f"Candidate {i}", str(i), "new" if i <= 56 else "later") for i in range(90)])
+    later = registry.one("SELECT min(id) AS id FROM track_candidates WHERE status='later'")["id"]
+    tracking._state(registry, "last_digest", json.dumps({"at": "2026-01-01", "ids": [later]}))
+
+    def ids(page):
+        return [int(cid) for cid in re.findall(r'<article class="tr-card" data-cand="(\d+)"', page)]
+
+    first = c.get("/tracking").text
+    second = c.get("/tracking?offset=25").text
+    third = c.get("/tracking?offset=50").text
+    combined = ids(first) + ids(second) + ids(third)
+    assert [len(ids(page)) for page in [first, second, third]] == [25, 25, 7]
+    assert len(set(combined)) == 57 and combined == sorted(combined, reverse=True)
+    assert "data-next-candidates" in second and "data-next-candidates" not in third
+    assert f'/tracking?candidate={later}#cand-{later}' in first
+    target = c.get(f"/tracking?candidate={later}").text
+    assert 'id="tracking" data-status="later"' in target and later in ids(target)

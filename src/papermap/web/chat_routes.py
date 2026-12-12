@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from functools import partial
+from typing import Literal
 
 from fastapi import HTTPException, Request
 from starlette.concurrency import run_in_threadpool
@@ -12,6 +13,7 @@ from ..llm import BudgetExceeded, LLMNotConfigured
 
 
 MAX_SHOWN = 15
+ChatPart = Literal["all", "models", "archive"]
 
 
 def mount_chat(app, config, registry, pipeline, md_html, json_body, pdf_file, background, kb_notes_path, tr=lambda s: s):
@@ -47,13 +49,21 @@ def mount_chat(app, config, registry, pipeline, md_html, json_body, pdf_file, ba
             return {"ok": False, "message": tr(str(exc))}
         return {"ok": False, "message": f"{type(exc).__name__}: {str(exc)[:300]}"}
 
-    @app.get("/api/paper/{paper_id}/chat")
-    def chat_get(paper_id: int):
-        _, card = paper(paper_id)
-        data = chat.load(chat.chat_path(card))
+    def read_chat(store, part: ChatPart):
+        # A picker refresh never opens the transcript, and archiving never needs a provider lookup.
+        if part == "models":
+            return {"ok": True, "models": models()}
+        data = chat.load(store)
+        if part == "archive":
+            return {"ok": True, "archive": archived(data)}
         return {"ok": True, "messages": [render(m) for m in data["messages"]],
                 "models": models(), "model": data.get("model") or "main",
                 "effort": data.get("effort") or "", "archive": archived(data)}
+
+    @app.get("/api/paper/{paper_id}/chat")
+    def chat_get(paper_id: int, part: ChatPart = "all"):
+        _, card = paper(paper_id)
+        return read_chat(chat.chat_path(card), part)
 
     @app.post("/api/paper/{paper_id}/chat")
     async def chat_send(paper_id: int, request: Request):
@@ -143,11 +153,8 @@ def mount_chat(app, config, registry, pipeline, md_html, json_body, pdf_file, ba
         return key
 
     @app.get("/api/page-chat")
-    def page_chat_get(key: str):
-        data = chat.load(chat.page_store(config.data_dir, page_key(key)))
-        return {"ok": True, "messages": [render(m) for m in data["messages"]],
-                "models": models(), "model": data.get("model") or "main",
-                "effort": data.get("effort") or "", "archive": archived(data)}
+    def page_chat_get(key: str, part: ChatPart = "all"):
+        return read_chat(chat.page_store(config.data_dir, page_key(key)), part)
 
     @app.post("/api/page-chat")
     async def page_chat_send(request: Request):

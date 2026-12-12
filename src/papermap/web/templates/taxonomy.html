@@ -10,7 +10,7 @@
   <h3>{{ _("当前使用") }}</h3>
   <p>{% if tax %}<strong>{{ tax.name }}</strong> · {{ tax.axis('method')|length }} {{ _("个方法学类别、") }}{{ tax.axis('topic')|length }} {{ _("个主题") }}{% endif %}
   <span class="muted">（{{ _('内置预设 ') ~ spec if is_builtin else _('自定义文件 ') ~ custom_path }}）</span></p>
-  <form method="post" action="/taxonomy/preset" class="row">
+  <form method="post" action="/taxonomy/preset" class="row taxonomy-preset">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <select name="preset">
       {% for k, label in builtin.items() %}<option value="{{ k }}" {{ 'selected' if spec == k }}>{{ _("预设：") }}{{ label }}</option>{% endfor %}

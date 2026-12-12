@@ -204,8 +204,6 @@ def mount_extras(app, config, registry, pipeline, render, tr, fname, check_csrf=
         return render(request, "status.html", groups=groups, worst=worst)
 
     # ------------------------------------------------------------ update check
-    appupdate.check_in_background(config)
-
     @app.get("/api/update")
     def update_state():
         st = appupdate.state(config)

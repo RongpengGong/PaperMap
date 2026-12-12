@@ -117,6 +117,11 @@ window.pmSquadLive = (() => {
       sendBtn.title = p ? t("停止这次回答，问题回到输入框里，可以改了再发") : t("发送");
     };
     const keyOnly = () => (isPage ? { key } : {});
+    function chatUrl(part) {
+      const query = new URLSearchParams(keyOnly());
+      if (part) query.set("part", part);
+      return isPage || part ? base + "?" + query : base;
+    }
     const newTurn = () => (window.crypto && crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 10));
     const putBack = (text, q) => {
       if (!input.value.trim()) { input.value = text; setQuote(q && q.text ? q : null); }
@@ -171,19 +176,42 @@ window.pmSquadLive = (() => {
         + `<p>${t("回答会尽量标出页码，点页码会跳到 PDF 对应位置。讨论完点「结束讨论，总结到笔记」，你看过、改过之后才会写进笔记。")}</p></div>`;
     }
 
+    let modelsLoading = null, modelsLoadedAt = 0;
+    function fillModels(rows, model, wantEffort) {
+      const keys = rows.filter(m => m.ready).map(m => m.key);
+      const pref = localStorage.getItem(MODEL_PREF);
+      sel.innerHTML = rows.map(m => `<option value="${esc(m.key)}" ${m.ready ? "" : "disabled"}>${esc(m.label)}${m.ready ? "" : " — " + esc(t("未配置"))}</option>`).join("");
+      sel.value = keys.includes(model) ? model : keys.includes(pref) ? pref : (keys[0] || "main");
+      models = rows;
+      fillEfforts(wantEffort);
+      modelsLoadedAt = Date.now();
+    }
+    function refreshModels() {
+      if (modelsLoading) return modelsLoading;
+      // Reopening a drawer must recover from an earlier unavailable catalog,
+      // without replacing messages, drafts, attachments or an in-flight reply.
+      const selected = models.find(m => m.key === sel.value);
+      const retryAfter = selected?.efforts?.length ? 30000 : 3000;
+      if (Date.now() - modelsLoadedAt < retryAfter) return Promise.resolve(true);
+      modelsLoading = fetch(chatUrl("models"), { cache: "no-store" })
+        .then(r => r.json()).then(j => {
+          if (!j?.ok || !Array.isArray(j.models)) return false;
+          // Read the current selection after the request: the user may have
+          // changed model or effort while the catalog was loading.
+          fillModels(j.models, sel.value, effSel.value);
+          return true;
+        }).catch(() => false).finally(() => { modelsLoading = null; });
+      return modelsLoading;
+    }
     function load() {
-      if (loaded) return true;
+      if (loaded) return refreshModels();
       if (!loading) loading = readChat().finally(() => { loading = null; });
       return loading;
     }
     async function readChat() {
-      const j = await fetch(isPage ? `${base}?key=${encodeURIComponent(key)}` : base).then(r => r.json()).catch(() => null);
+      const j = await fetch(chatUrl()).then(r => r.json()).catch(() => null);
       if (!j || !j.ok) { log.textContent = t("读取对话失败"); return false; }
-      const pref = localStorage.getItem(MODEL_PREF);
-      sel.innerHTML = j.models.map(m => `<option value="${esc(m.key)}" ${m.ready ? "" : "disabled"}>${esc(m.label)}${m.ready ? "" : " — " + esc(t("未配置"))}</option>`).join("");
-      const keys = j.models.filter(m => m.ready).map(m => m.key);
-      sel.value = keys.includes(j.model) ? j.model : keys.includes(pref) ? pref : (keys[0] || "main");
-      models = j.models; fillEfforts(j.effort || localStorage.getItem(MODEL_PREF + "_effort") || "");
+      fillModels(j.models, j.model, j.effort || localStorage.getItem(MODEL_PREF + "_effort") || "");
       log.innerHTML = ""; count = 0;
       if (!j.messages.length) empty(); else j.messages.forEach(bubble);
       showArchive(j.archive || []);
@@ -192,6 +220,7 @@ window.pmSquadLive = (() => {
       return true;
     }
     sel.addEventListener("change", () => { try { localStorage.setItem(MODEL_PREF, sel.value); } catch (e) { /* private mode */ } fillEfforts(effSel.value); });
+    sel.addEventListener("focus", () => { if (loaded) refreshModels(); });
     effSel.addEventListener("change", () => { try { localStorage.setItem(MODEL_PREF + "_effort", effSel.value); } catch (e) { /* private mode */ } });
 
     async function send() {
@@ -417,7 +446,7 @@ window.pmSquadLive = (() => {
                                                 : `<div class="chat-msg assistant"><div class="md">${m.html}</div></div>`).join("") + "</details>").join("");
     }
     async function reloadArchive() {
-      const j = await fetch(isPage ? `${base}?key=${encodeURIComponent(key)}` : base).then(r => r.json()).catch(() => null);
+      const j = await fetch(chatUrl("archive")).then(r => r.json()).catch(() => null);
       if (j && j.ok) showArchive(j.archive || []);
     }
     histBtn.addEventListener("click", () => { arch.hidden = !arch.hidden; });

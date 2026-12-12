@@ -5,10 +5,16 @@ window.pmReadingProgress = function (root, pagesEl, pageEls, csrf) {
   let ready = false, engaged = false, timer = 0, pending = null, latest = null, inFlight = null;
   let placedTop = null;
 
-  function position() {
-    const top = pagesEl.scrollTop + 12;
-    let page = pageEls.findIndex(el => top <= el.offsetTop + el.offsetHeight);
-    if (page < 0) page = pageEls.length - 1;
+  function position(y = 12) {
+    const top = pagesEl.scrollTop + y;
+    // Page bottoms are ordered, even with mixed page heights and gaps.
+    let page = 0, end = pageEls.length - 1;
+    while (page < end) {
+      const mid = (page + end) >> 1;
+      const el = pageEls[mid];
+      if (top <= el.offsetTop + el.offsetHeight) end = mid;
+      else page = mid + 1;
+    }
     const el = pageEls[page];
     return {page, offset: Math.min(1, Math.max(0, (top - el.offsetTop) / Math.max(1, el.offsetHeight)))};
   }
@@ -44,8 +50,8 @@ window.pmReadingProgress = function (root, pagesEl, pageEls, csrf) {
     } catch (_) { if (latest?.at === pos.at) pending = pos; }
     finally { if (inFlight === pos) inFlight = null; }
   }
-  function record() {
-    if (!ready || !engaged || document.hidden || !pagesEl.clientHeight) return;
+  function record(visibleScroll = false) {
+    if (!ready || !engaged || (document.hidden && !visibleScroll) || !pagesEl.clientHeight) return;
     const pos = position();
     if (latest && latest.page === pos.page && Math.abs(latest.offset - pos.offset) < 0.0001) return;
     pos.at = Math.max((latest?.at || 0) + 1, Math.round((performance.timeOrigin + performance.now()) * 1000));
@@ -62,13 +68,14 @@ window.pmReadingProgress = function (root, pagesEl, pageEls, csrf) {
   pagesEl.addEventListener("wheel", engage, {passive:true});
   let queued = false;
   pagesEl.addEventListener("scroll", () => {
-    if (pagesEl.scrollTop === placedTop) return;  // Restoration and reflow are passive.
+    if (document.hidden || pagesEl.scrollTop === placedTop) return;  // Restoration and reflow are passive.
     placedTop = null;
     if (queued) return;  // once per frame is plenty
     queued = true;
     (window.requestAnimationFrame || setTimeout)(flushQueued);
   }, {passive:true});
-  function flushQueued() { if (queued) { queued = false; record(); } }
+  // A scroll observed while visible can still be queued when the tab is hidden.
+  function flushQueued() { if (queued) { queued = false; record(true); } }
   window.addEventListener("pagehide", () => { flushQueued(); send(true); });
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) { flushQueued(); send(true); }

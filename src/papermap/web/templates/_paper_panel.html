@@ -4,7 +4,7 @@
 {% from "_version_checks.html" import vcheck %}
 {% set jobnames = {'translate': _('翻译'), 'skill': _('技能解读'), 'update': _('判断「这篇论文改变了什么」'), 'zotero': _('Zotero 导入'), 'recard': _('按新语言重新生成卡片')} %}
 {% set names = {'awaiting_pdf':_('缺 PDF'),'new':_('等待处理'),'extracting':_('处理中…'),'doi_unverified':_('DOI 待确认'),'skipped_supplement':_('补充材料（已跳过）'),'error':_('出错'),'done':_('已完成')} %}
-<article class="panel {{ 'has-pdf' if has_pdf }}" data-paper="{{ p.id }}">
+<article class="panel {{ 'has-pdf' if has_pdf }}" data-paper="{{ p.id }}" data-panel-version="{{ panel_version }}">
   {% if p.status == 'ignored' %}<div class="notice deleted-notice">{% if p.trash_path %}{{ _("这篇论文已删除，文件在回收站：") }}<code>{{ p.trash_path }}</code>
     <button type="button" data-action="restore-paper">{{ _("恢复") }}</button>{% elif p.status_detail == 'Deleted permanently' %}{{ _("这篇论文已从回收站永久删除；同一个 PDF 以后也不会再被自动导入。") }}{% else %}{{ _("这个文件在待审核里被忽略了。") }}{% endif %}</div>{% endif %}
   {% if p.trial and p.status != 'ignored' %}<div class="notice trial-notice" data-trial-bar>
@@ -149,24 +149,12 @@
     {{ note_stream("/paper/" ~ p.id ~ "/notes/card", "/paper/" ~ p.id ~ "/notes/card/delete", "../../attachments/", note_draft, note_cards,
                    _("还没有笔记。读到和你研究相关的点、疑问、想法，就记一条；写完点「结束这条」，下次再写是新的一张。")) }}
     <p class="muted small note-foot">{{ _("每张卡片都存在这篇论文文件夹的笔记文件里，PaperMap 永远不会改写你的内容。跨论文的想法可以记到") }} <a href="/notes">{{ _("随笔") }}</a>{{ _("。") }}</p>
-    {% if backlinks %}<h3>{{ _("提到这篇论文的地方") }}</h3><ul class="backlinks">{% for b in backlinks %}<li>{% if b.paper_id %}<a href="/?id={{ b.paper_id }}">{{ b.label }}</a>{% elif b.url %}<a href="{{ b.url }}">{{ b.label }}</a>{% else %}{{ b.label }}{% endif %}<br><span class="muted small">{{ b.snippet }}</span></li>{% endfor %}</ul>{% endif %}
+    {% if lazy_reading %}<div data-reading-fragment="backlinks"></div>{% else %}{% include "_paper_backlinks.html" %}{% endif %}
   </div>
   {% endif %}
   {% if translation %}
   <div class="tab-body" data-body="translation" data-translation-version="{{ translation_version }}" hidden>
-    <p class="muted small">{{ _("由") }} {{ translation.service }}（{{ translation.model }}{{ _("）翻译，") }}{{ translation.generated }}{{ _("。仅供阅读参考，引用以原文为准。") }}{% for n in translation.notes %}<br>⚠️ {{ n }}{% endfor %}</p>
-    {% if has_pdf %}
-    <button type="button" class="ghost-btn" data-check-translation>{{ _("核对漏译") }}</button>
-    <span class="small" role="status" data-coverage-message>{% if translation.review_pages %}{{ _("PDF 第 {pages} 页可能漏译，请对照原文核对。", pages=translation.review_pages|join(", ")) }}{% endif %}</span>
-    {% endif %}
-    <div class="bilingual">
-      {% for para in translation.paragraphs %}
-      {% set page = para.page + 1 if translation_pages_current and para.page is integer and para.page >= 0 and para.endPage == para.page else none %}
-      {% set tag = 'h3' if para.kind == 'heading' else 'p' %}
-      <{{ tag }} class="bi-src{% if para.kind == 'meta' %} bi-meta{% endif %}" data-tr-anchor="{{ loop.index0 }}-src"{% if page is not none %} data-quote-page="{{ page }}"{% endif %}>{{ para.src }}</{{ tag }}>
-      {% if para.kind != 'meta' %}<{{ tag }} class="bi-tr" data-tr-anchor="{{ loop.index0 }}-tr"{% if page is not none %} data-quote-page="{{ page }}"{% endif %}>{{ para.tr }}</{{ tag }}>{% endif %}
-      {% endfor %}
-    </div>
+    {% if lazy_reading %}<div data-reading-fragment="translation">{{ _("加载中…") }}</div>{% else %}{% include "_paper_translation.html" %}{% endif %}
   </div>
   {% endif %}
   {% for o in skill_outputs %}<div class="tab-body" data-body="skill-{{ o.id }}" hidden><div class="md card-view">{{ o.html|safe }}</div></div>{% endfor %}

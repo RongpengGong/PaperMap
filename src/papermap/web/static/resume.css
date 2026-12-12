@@ -7,3 +7,5 @@
 #recent-reading a:hover { color:var(--accent); }
 #recent-reading span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #recent-reading small { flex:none; color:var(--muted); }
+
+#paper_list .list-more { display:block; width:100%; margin:4px 0; padding:9px; }

@@ -10,8 +10,9 @@
   const post = (url, body) => {
     const data = JSON.stringify({ csrf, ...body });
     // keepalive lets the last save finish when the window or the page goes away (small notes only)
-    return fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: data, keepalive: data.length < 60000 })
-      .then(r => r.json()).catch(() => ({ ok: false }));
+    const keepalive = data.length < 60000 && new Blob([data]).size < 60000;
+    return fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: data, keepalive })
+      .then(r => r.ok ? r.json() : { ok: false }).catch(() => ({ ok: false }));
   };
   const uploader = prefix => async file => {
     const r = await fetch("/api/kb/attachments", { method: "POST", body: file,
@@ -26,7 +27,7 @@
   function linkSuggest(editor) {
     const pop = document.createElement("div"); pop.className = "link-pop"; pop.hidden = true; document.body.appendChild(pop);
     let items = [], sel = 0, range = null, seq = 0, timer = 0;
-    const close = () => { pop.hidden = true; range = null; };
+    const close = () => { clearTimeout(timer); timer = 0; seq++; pop.hidden = true; range = null; };
     const render = () => {
       pop.innerHTML = items.map((it, i) => `<div class="lp-item ${i === sel ? "on" : ""}" data-i="${i}">${esc(it.label)}</div>`).join("")
         || `<div class="lp-empty">${t("没有匹配的论文或学科")}</div>`;
@@ -53,8 +54,12 @@
     };
     // only look when "[[" is near the cursor; never block typing on it
     editor.on("update", () => {
-      if (pop.hidden && !editor.state.doc.textBetween(Math.max(0, editor.state.selection.from - 80), editor.state.selection.from, "\n", "\n").includes("[[")) return;
-      clearTimeout(timer); timer = setTimeout(lookup, 120);
+      const { from } = editor.state.selection;
+      if (!editor.state.doc.textBetween(Math.max(0, from - 80), from, "\n", "\n").includes("[[")) {
+        if (range || timer) close();
+        return;
+      }
+      seq++; clearTimeout(timer); timer = setTimeout(lookup, 120);
     });
     editor.view.dom.addEventListener("keydown", e => {
       if (pop.hidden) return;
@@ -65,43 +70,69 @@
     }, true);
     pop.addEventListener("mousedown", e => { const d = e.target.closest(".lp-item"); if (d) { e.preventDefault(); pick(+d.dataset.i); } });
     editor.on("blur", () => setTimeout(close, 150));
-    editor.on("destroy", () => pop.remove());
+    editor.on("destroy", () => { close(); pop.remove(); });
   }
 
   // A writing session on one card (new or existing). Saves while typing, finishes on request.
-  function session(host, { id, text, placeholder, prefix, save, onSaved, onStatus, onFinishKey }) {
+  function session(host, { id, text, placeholder, prefix, save, onSaved, onStatus, onFinishKey, published = false }) {
     let editor = null, fallback = null, dirty = false, timer = 0, saving = null, cardId = id || "", last = text || "";
+    let disposed = false, lastCard;
     let inserted = "";  // a link put in for the user: on its own it is not worth a card
+    const uploads = new Set(), upload = uploader(prefix);
+    function attach(file) {
+      const job = upload(file);
+      uploads.add(job);
+      job.finally(() => uploads.delete(job));
+      return job;
+    }
     const current = () => editor ? tidy(editor.getMarkdown()) : (fallback ? fallback.value.trim() : last);
     const touched = () => { dirty = true; onStatus(t("编辑中…")); clearTimeout(timer); timer = setTimeout(flush, 900); };
-    async function flush(finish = false) {
-      clearTimeout(timer); timer = 0;
-      if (saving) await saving;
-      const body = current();
-      if (!dirty && !finish) return;
-      if (!cardId && (!body || body === inserted)) { dirty = false; return null; }
-      dirty = false;
-      saving = (async () => {
-        const r = await save({ id: cardId || undefined, body, finish });
-        if (!r.ok) { dirty = true; onStatus(t("保存失败")); return null; }
+
+    // Blur, autosave, Finish and navigation can all request a write at the same time.
+    // Waiters re-check the lock. Only Finish and navigation drain edits made during the write.
+    async function flush(finish = false, leaving = false) {
+      const drain = finish || leaving;
+      do {
+        clearTimeout(timer);
+        while (saving || (drain && uploads.size)) {
+          if (saving) {
+            if (!(await saving).ok) return { ok: false };
+          } else await Promise.all(uploads);
+        }
+        if (disposed) return { ok: false };
+        if (!dirty && (!finish || published)) break;
+        const body = current();
+        // Keep a published card intact while replacing all its text.
+        if (published && !finish && !body) break;
+        dirty = false;
+        if (!cardId && (!body || body === inserted)) return { ok: true, card: null };
+        // A retry after a lost response must update the original card, not create a duplicate.
+        if (!cardId) cardId = Array.from(crypto.getRandomValues(new Uint8Array(8)), n => n.toString(16).padStart(2, "0")).join("");
+        saving = save({ id: cardId, body, finish: finish || published });
+        const r = await saving;
+        saving = null;
+        if (disposed) return { ok: false };
+        if (!r.ok) { dirty = true; onStatus(t("保存失败")); return { ok: false }; }
         last = body;
-        if (r.card || r.jot) cardId = (r.card || r.jot).id;
-        onStatus(t("已保存 ") + new Date().toLocaleTimeString());
-        onSaved && onSaved(r.card || r.jot || null, finish);
-        return r.card || r.jot || null;
-      })();
-      const out = await saving; saving = null; return out;
+        lastCard = r.card || r.jot || null;
+        if (!published) cardId = lastCard?.id || "";
+        if (!dirty) onStatus(t("已保存 ") + new Date().toLocaleTimeString());
+        onSaved && onSaved(lastCard, finish);
+      } while (drain && (dirty || uploads.size || saving));
+      return { ok: true, card: lastCard };
     }
     const keys = e => {
       if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); flush(); }
       if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); onFinishKey && onFinishKey(); }
     };
     const ready = loadEditor().then(() => {
-      editor = window.PMEditor.create(host, text || "", placeholder, touched, () => flush(), uploader(prefix));
+      if (disposed || !host.isConnected) return;
+      editor = window.PMEditor.create(host, text || "", placeholder, touched, () => flush(), attach);
       linkSuggest(editor);
       editor.view.dom.addEventListener("keydown", keys);
       editor.commands.focus("end");
     }).catch(() => {  // no editor bundle: a plain Markdown box still works
+      if (disposed || !host.isConnected) return;
       fallback = document.createElement("textarea"); fallback.className = "notes note-fallback"; fallback.value = text || "";
       fallback.placeholder = placeholder; host.appendChild(fallback);
       fallback.addEventListener("input", touched); fallback.addEventListener("blur", () => flush());
@@ -110,11 +141,12 @@
     return {
       ready,
       get id() { return cardId; },
+      get pending() { return !!(dirty || saving || uploads.size); },
       flush,
       insert(textToAdd) { if (!cardId && !current()) inserted = tidy(textToAdd); ready.then(() => { if (editor) editor.chain().focus().insertContent(textToAdd + " ").run(); else if (fallback) { fallback.value += textToAdd + " "; touched(); } }); },
       empty: () => !current() || (!cardId && current() === inserted),
       text: () => current(),
-      destroy() { clearTimeout(timer); if (editor) editor.destroy(); if (fallback) fallback.remove(); editor = fallback = null; },
+      destroy() { disposed = true; clearTimeout(timer); if (editor) editor.destroy(); if (fallback) fallback.remove(); editor = fallback = null; },
     };
   }
 
@@ -126,7 +158,7 @@
     const status = root.querySelector("[data-note-status]");
     const setStatus = m => { if (status) status.textContent = m; };
     const save = body => post(saveUrl, body);
-    let writing = null, editing = null;
+    let writing = null, editing = null, disposed = false;
 
     const cardHtml = c => `<article class="note-card" data-card="${esc(c.id)}" id="${opts.anchor ? opts.anchor + esc(c.id) : ""}">
       <header class="note-card-head"><time>${esc(c.when || "")}</time>${opts.cardExtra ? opts.cardExtra(c) : ""}<span class="grow"></span>${opts.cardActions ? opts.cardActions(c) : ""}
@@ -140,26 +172,27 @@
     const start = compose.querySelector("[data-compose-start]"), area = compose.querySelector("[data-compose-editor]");
     const finishBtn = compose.querySelector("[data-compose-finish]"), draftSrc = compose.querySelector("[data-compose-src]");
     const preview = compose.querySelector("[data-compose-preview]");
-    function begin(prefill) {
-      if (editing) stopEditing();
+    async function begin(prefill) {
+      if (editing && !await stopEditing()) return;
+      if (disposed || editing) return;
       if (writing) { if (prefill) writing.insert(prefill); return writing.ready; }
       compose.classList.add("writing"); start.hidden = true; if (preview) preview.hidden = true; finishBtn.hidden = false;
       writing = session(area, { id: compose.dataset.id || "", text: draftSrc ? draftSrc.value : "",
         placeholder: opts.placeholder || t("写下这一条… 直接粘贴图片；输入 [[ 链接论文或学科；⌘↩ 结束这条"),
         prefix, save, onStatus: setStatus, onFinishKey: finish,
-        onSaved: c => { if (c) compose.dataset.id = c.id; if (draftSrc && c) draftSrc.value = c.body; opts.onChange && opts.onChange(); } });
+        onSaved: c => { compose.dataset.id = c?.id || ""; if (draftSrc) draftSrc.value = c?.body || ""; opts.onChange && opts.onChange(); } });
       if (prefill) writing.insert(prefill);
       return writing.ready;
     }
     async function finish() {
-      if (!writing) return;
+      if (!writing || finishBtn.disabled) return;
       finishBtn.disabled = true;
       const w = writing;
-      const card = await w.flush(true);
+      const { ok, card } = await w.flush(true);
       finishBtn.disabled = false;
-      if (w.empty() && !card) { reset(); return; }
-      if (!card) return;  // save failed; keep writing
+      if (!ok || disposed || writing !== w) return;
       reset();
+      if (!card) return;
       list.insertAdjacentHTML("afterbegin", cardHtml(card));
       refreshEmpty();
       say(t("已存成一张卡片。再写就是新的一张。"));
@@ -176,26 +209,37 @@
     finishBtn.addEventListener("click", finish);
 
     // --- an existing card, edited in place
-    async function stopEditing() {
-      const ed = editing; if (!ed) return;
-      editing = null;
-      const card = await ed.s.flush(true);
-      ed.s.destroy();
-      ed.art.classList.remove("editing");
-      if (card === null && ed.s.empty()) { ed.art.remove(); refreshEmpty(); return; }
-      if (card) { ed.art.querySelector("[data-note-body]").innerHTML = card.html; ed.art.querySelector("[data-note-src]").value = card.body; }
-      ed.art.querySelector("[data-note-body]").hidden = false;
-      ed.art.querySelector("[data-note-edit]").textContent = t("编辑");
+    function stopEditing() {
+      const ed = editing;
+      if (!ed) return true;
+      if (ed.stopping) return ed.stopping;
+      ed.stopping = ed.s.flush(true).then(({ ok, card }) => {
+        ed.stopping = null;
+        if (disposed || editing !== ed) return false;
+        if (!ok) { ed.art.querySelector("[data-note-edit]").textContent = t("重试"); return false; }
+        editing = null;
+        ed.s.destroy();
+        ed.art.classList.remove("editing");
+        if (card === null) { ed.art.remove(); refreshEmpty(); return true; }
+        if (card) { ed.art.querySelector("[data-note-body]").innerHTML = card.html; ed.art.querySelector("[data-note-src]").value = card.body; }
+        ed.art.querySelector("[data-note-body]").hidden = false;
+        ed.art.querySelector("[data-note-edit]").textContent = t("编辑");
+        return true;
+      });
+      return ed.stopping;
     }
-    function edit(art) {
-      if (editing && editing.art === art) { stopEditing(); return; }
-      if (editing) stopEditing();
-      if (writing && writing.empty()) reset();
+    async function edit(art) {
+      if (editing?.art === art) { stopEditing(); return; }
+      if (editing && !await stopEditing()) return;
+      if (disposed || editing || art.dataset.deleting || !art.isConnected) return;
+      if (writing && !writing.id && !writing.pending && writing.empty()) reset();
       const body = art.querySelector("[data-note-body]"), host = document.createElement("div");
       host.className = "note-card-editor"; body.hidden = true; body.after(host);
       art.classList.add("editing"); art.querySelector("[data-note-edit]").textContent = t("完成");
       const s = session(host, { id: art.dataset.card, text: art.querySelector("[data-note-src]").value, placeholder: "",
-        prefix, save, onStatus: setStatus, onFinishKey: () => stopEditing(), onSaved: () => opts.onChange && opts.onChange() });
+        // An intentionally emptied card belongs in the same trash as an explicit deletion.
+        save: data => data.body ? save(data) : post(deleteUrl, { id: data.id }),
+        prefix, published: true, onStatus: setStatus, onFinishKey: stopEditing, onSaved: () => opts.onChange && opts.onChange() });
       const origDestroy = s.destroy; s.destroy = () => { origDestroy(); host.remove(); };
       editing = { art, s };
     }
@@ -205,30 +249,55 @@
       if (e.target.closest("[data-note-delete]")) {
         const ok = window.pmDialog ? await window.pmDialog(t("删除这张笔记卡片？") + "\n\n" + t("会移到资料目录的回收站（trash/notes），需要时可以从那里找回。"), { okText: t("删除"), danger: true })
           : confirm(t("删除这张笔记卡片？"));
-        if (!ok) return;
-        if (editing && editing.art === art) { editing.s.destroy(); editing = null; }
-        const r = await post(deleteUrl, { id: art.dataset.card });
-        if (r.ok) { art.remove(); refreshEmpty(); opts.onChange && opts.onChange(); } else say(t("删除失败"));
+        if (!ok || disposed || art.dataset.deleting) return;
+        // A late autosave after deletion would recreate the card with the same id.
+        art.dataset.deleting = "1";
+        try {
+          if (editing?.art === art && !await stopEditing()) return;
+          if (!art.isConnected || disposed) return;
+          const r = await post(deleteUrl, { id: art.dataset.card });
+          if (r.ok) { art.remove(); refreshEmpty(); opts.onChange && opts.onChange(); } else say(t("删除失败"));
+        } finally { delete art.dataset.deleting; }
       }
     });
     list.addEventListener("dblclick", e => { const art = e.target.closest(".note-card"); if (art && !art.classList.contains("editing") && !e.target.closest("a")) edit(art); });
 
     const api = {
       begin, finish,
+      addFinished(card) {
+        if (list.querySelector(`.note-card[data-card="${CSS.escape(card.id)}"]`)) return;
+        list.insertAdjacentHTML("afterbegin", cardHtml(card));
+        refreshEmpty();
+        opts.onChange && opts.onChange();
+      },
       // leaving this paper / closing the drawer: save what is there, keep the draft for later
-      async leave() { if (writing) await writing.flush(); if (editing) await stopEditing(); },
+      get pending() { return !!(writing?.pending || editing?.s.pending); },
+      async leave() {
+        if (editing && !await stopEditing()) return false;
+        if (writing && !(await writing.flush(false, true)).ok) return false;
+        return !editing && !writing?.pending;
+      },
+      dispose() {
+        disposed = true;
+        writing?.destroy(); editing?.s.destroy();
+        writing = editing = null;
+        delete root._pmStream;
+      },
       latest() {  // the first lines of the newest card, for the card tab's "My notes" tile
         const src = (writing && !writing.empty()) ? null : list.querySelector(".note-card [data-note-src]");
         return src ? src.value : (draftSrc ? draftSrc.value : "");
       },
       count: () => list.querySelectorAll(".note-card").length,
+      flush() { writing?.flush(); editing?.s.flush(); },
       composing: () => writing ? writing.text() : (draftSrc ? draftSrc.value : ""),
       card: cardHtml,
     };
-    window.addEventListener("pagehide", () => { writing && writing.flush(); editing && editing.s.flush(); });
     root._pmStream = api;
     return api;
   };
+  window.addEventListener("pagehide", () => {
+    document.querySelectorAll("[data-note-stream]").forEach(root => root._pmStream?.flush());
+  });
 })();
 
 // Jots (随笔): the /notes page, and a drawer on every other page (⇧⌘J, or "随笔" on a paper).
@@ -290,17 +359,24 @@
   const drawer = document.getElementById("jot_drawer");
   if (!drawer) return;
   const root = drawer.querySelector("[data-note-stream]");
-  let stream = null, loaded = null;
+  let stream = null, loaded = null, intent = 0;
   const load = () => loaded = loaded || fetch("/api/jots?limit=20").then(r => r.json()).then(j => {
+    if (!Array.isArray(j.jots)) throw Error();
     const compose = root.querySelector("[data-compose]");
     if (j.draft) { compose.dataset.id = j.draft.id; compose.querySelector("[data-compose-src]").value = j.draft.body; }
     root.querySelector("[data-note-list]").innerHTML = (j.jots || []).map(stream.card).join("");
     root.querySelector("[data-note-empty]").hidden = !!(j.jots || []).length;
-  }).catch(() => { loaded = null; });
+    return true;
+  }).catch(() => { loaded = null; return false; });
   async function open({ paper, link } = {}) {
+    const request = ++intent;
     drawer.hidden = false; document.body.classList.add("jot-open");
     stream = stream || window.pmNoteStream(root, opts);
-    await load();
+    if (!loaded) root.hidden = true;
+    const ok = await load();
+    if (request !== intent) return;
+    if (!ok) { close(); window.pmToast?.(t("资料加载失败")); return; }
+    root.hidden = false;
     let prefill = "";
     if (link) {  // e.g. a project page: [[projects/3|name]]
       const now = stream.composing() || "";
@@ -311,10 +387,12 @@
       const now = stream.composing() || "";
       if (l && l.insert && !now.includes(l.insert) && !(label && now.includes("|" + label + "]]"))) prefill = l.insert;
     }
-    stream.begin(prefill);
+    if (request === intent) stream.begin(prefill);
   }
-  function close() {
-    if (stream) stream.leave();
+  async function close() {
+    const request = ++intent;
+    if (stream && !await stream.leave()) { window.pmToast?.(t("保存失败")); return; }
+    if (request !== intent) return;
     drawer.hidden = true; document.body.classList.remove("jot-open");
   }
   window.pmJot = open;

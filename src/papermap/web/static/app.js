@@ -35,7 +35,21 @@
   try { libraryReturn = libraryLocation(sessionStorage.getItem("papermap.libraryReturn") || "") || libraryLocation(document.referrer) || "/"; }
   catch (_) { libraryReturn = libraryLocation(document.referrer) || "/"; }
   document.querySelectorAll("[data-settings-back]").forEach(link => { link.href = libraryReturn; });
+  // Navigate directly to the saved screening lens on the first request.
+  function restoreTrackingLink() {
+    try {
+      const lens = localStorage.getItem("pm_tracking_lens");
+      const tracking = sidebar?.querySelector('a[href="/tracking"]');
+      if (tracking && /^[1-9]\d*$/.test(lens || "")) tracking.setAttribute("href", "/tracking?lens=" + lens);
+    } catch { /* Storage is optional. */ }
+  }
+  restoreTrackingLink();
   if (sidebar) {
+    sidebar.addEventListener("click", event => {
+      if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const link = event.target.closest("a");
+      if (link?.pathname === "/tracking" && link.href === location.href) event.preventDefault();
+    });
     // Navigating between server-rendered pages replaces the sidebar DOM.
     // Restore this window's scroll position so its lower items stay in reach.
     window.addEventListener("pagehide", () => {
@@ -253,51 +267,85 @@
   // ------------------------------------------------------------ split view
   const list = document.getElementById("paper_list");
   const detail = document.getElementById("detail");
-  const q = document.getElementById("q");
-  const statusSel = document.getElementById("status_filter");
+  const library = list && window.pmLibraryList(list, openPaper, toast);
+  const refreshList = () => library?.refresh();
+  const selectRow = id => library.select(id);
 
-  function listParams() {
-    const p = new URLSearchParams();
-    if (q && q.value.trim()) p.set("q", q.value.trim());
-    if (statusSel && statusSel.value) p.set("status", statusSel.value);
-    if (list && list.dataset.c) p.set("c", list.dataset.c);
-    if (list && list.dataset.selected) p.set("selected", list.dataset.selected);
-    return p;
+  let panelRequest = 0, pending = null, hover = null, hoverTimer;
+  function fetchPanel(id, compact = true) {
+    const controller = new AbortController();
+    const html = fetch(`/paper/${id}/panel?compact=${compact}`, { signal: controller.signal })
+      .then(r => r.ok ? r.text() : null).catch(() => null);
+    return { id, controller, html, at: Date.now() };
   }
-  async function refreshList() {
-    if (!list) return;
-    const r = await fetch("/papers/list?" + listParams());
-    const html = await r.text();
-    if (html !== list._pmHtml) { list.innerHTML = html; list._pmHtml = html; }  // unchanged list: no relayout
-  }
-  let panelRequest = 0;
-  // Hovering a row fetches its panel, so the click shows the paper without waiting for the server.
-  const prefetched = new Map();
-  const fetchPanel = id => fetch(`/paper/${id}/panel`).then(r => r.ok ? r.text() : null).catch(() => null);
-  list && list.addEventListener("pointerover", e => {
-    const a = e.target.closest(".paper-row"); if (!a || a.classList.contains("selected")) return;
-    clearTimeout(list._pmHover);
-    list._pmHover = setTimeout(() => {
-      if (!prefetched.has(a.dataset.id)) prefetched.set(a.dataset.id, { at: Date.now(), html: fetchPanel(a.dataset.id) });
+  list?.addEventListener("pointerover", e => {
+    const row = e.target.closest(".paper-row");
+    clearTimeout(hoverTimer);
+    if (!row || row.classList.contains("selected") || pending) return;
+    hoverTimer = setTimeout(() => {
+      if (hover?.id === row.dataset.id && Date.now() - hover.at < 8000) return;
+      hover?.controller.abort();
+      hover = fetchPanel(row.dataset.id);
     }, 90);
   });
-  async function openPaper(id, push = true) {
+  list?.addEventListener("pointerleave", () => clearTimeout(hoverTimer));
+  async function openPaper(id, push = true, link = null) {
     if (!detail) { location.href = "/?id=" + id; return; }
-    // A background refresh for the previous paper must not interrupt navigation.
-    if (!push && (list.dataset.selected !== String(id) || detail.querySelector(".panel")?.dataset.paper !== String(id))) return;
+    id = String(id);
+    if (!push && (list.dataset.selected !== id || detail.querySelector(".panel")?.dataset.paper !== id || pending)) return;
+    if (push && !link && detail.querySelector(".panel")?.dataset.paper === id) {
+      // Returning to the current paper cancels a pending switch, without remounting its editors.
+      ++panelRequest;
+      pending?.controller.abort(); pending = null;
+      list.dataset.selected = id;
+      selectRow(id);
+      return;
+    }
+    clearTimeout(hoverTimer);
     const request = ++panelRequest;
     list.dataset.selected = id;
-    list.querySelectorAll(".paper-row").forEach(a => a.classList.toggle("selected", a.dataset.id == id));
-    const cached = push && prefetched.get(String(id));
-    prefetched.clear();
-    const html = await (cached && Date.now() - cached.at < 8000 ? cached.html : fetchPanel(id));
-    if (html === null) return;
+    selectRow(id);
+    if (pending?.id !== id) {
+      pending?.controller.abort();
+      if (hover && (!push || hover.id !== id || Date.now() - hover.at >= 8000)) {
+        hover.controller.abort(); hover = null;
+      }
+      pending = hover || fetchPanel(id, push || !["translation", "notes"].includes(shownTab.tab));
+      hover = null;
+    }
+    const html = await pending.html;
     if (request !== panelRequest) return;
-    const next = new DOMParser().parseFromString(html, "text/html").querySelector(".panel");
-    if (!next) return;
     const old = detail.querySelector(".panel");
+    const stay = message => {
+      pending = null;
+      list.dataset.selected = old?.dataset.paper || "";
+      selectRow(list.dataset.selected);
+      if (message) toast(message);
+    };
+    const next = html && new DOMParser().parseFromString(html, "text/html").querySelector(".panel");
+    if (!next || next.dataset.paper !== id) return stay(t("资料加载失败"));
+    const samePaper = old?.dataset.paper === id;
+    if (samePaper && old.querySelector(".note-compose.writing, .note-card.editing, .card-editing")) {
+      // The response predates the edit. Keep the live side column, even without a loaded PDF.
+      for (const selector of [".star-btn", "[data-read]"]) {
+        const updated = next.querySelector(selector);
+        if (updated) old.querySelector(selector)?.replaceWith(updated);
+      }
+      if (link?.get("tab")) old.querySelector('.tab[data-tab="' + CSS.escape(link.get("tab")) + '"]')?.click();
+      if (link?.get("read") === "1" && old.classList.contains("pdf-hidden")) old.querySelector('[data-action="toggle-pdf"]')?.click();
+      return stay();
+    }
+    if (old) {
+      do {
+        const saved = await Promise.all([old._pmCard?.save(), old._pmNotes?.leave()]);
+        if (request !== panelRequest) return;
+        if (saved.includes(false)) return stay(t("保存失败"));
+      } while (old._pmCard?.pending || old._pmNotes?.pending);
+      old._pmCard?.dispose();
+      old._pmNotes?.dispose();
+    }
+    pending = null;
     window.pmTranslationPosition?.capture();
-    const samePaper = old?.dataset.paper === String(id);
     const drawer = samePaper && old.querySelector("[data-paper-chat-drawer]");
     const freshDrawer = next.querySelector("[data-paper-chat-drawer]");
     const preserveUpload = () => {
@@ -306,51 +354,34 @@
     };
     if (samePaper && old.querySelector(".pdf-col iframe[src]") && next.querySelector(".pdf-col")) {
       // Keep the live PDF and conversation while updating the paper's metadata.
-      // never take away a note that is being written (focused or not)
-      const typing = (document.activeElement && document.activeElement.closest(".side-col .ProseMirror, .side-col textarea"))
-        || old.querySelector(".note-compose.writing, .note-card.editing, .card-editing");
+      old.dataset.panelVersion = next.dataset.panelVersion;
       old.querySelector(".panel-head").replaceWith(next.querySelector(".panel-head"));
-      if (!typing) {
-        preserveUpload();
-        old.querySelector(".side-col").replaceWith(next.querySelector(".side-col"));
-      }
+      preserveUpload();
+      old.querySelector(".side-col").replaceWith(next.querySelector(".side-col"));
       if (!drawer && freshDrawer) old.querySelector(".paper-workbench").append(freshDrawer);
       if (drawer && !freshDrawer) drawer.remove();
     } else {
       preserveUpload();
-      old?._pmNotes?.leave();  // save the note being written before the panel goes
       if (drawer && freshDrawer) freshDrawer.replaceWith(drawer);
       detail.replaceChildren(next);
-      if (push && old) { next.classList.add("pm-swap"); setTimeout(() => next.classList.remove("pm-swap"), 260); }
+    }
+    if (push) {
+      const params = library.params();
+      params.set("id", id);
+      for (const [k,v] of link || []) params.set(k, v);
+      history.replaceState(null, "", "/?" + params);
     }
     initPanel();
-    if (push) history.replaceState(null, "", "/?" + new URLSearchParams({ ...Object.fromEntries(listParams()), id }));
   }
   if (list) {
-    let anchor = null;
-    list.addEventListener("click", e => {
-      const a = e.target.closest(".paper-row"); if (!a) return;
+    document.querySelector(".library-list-scroll")?.addEventListener("click", e => {
+      const a = e.target.closest("#recent-reading a, .today a");
+      if (!a || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || a.target) return;
+      const url = new URL(a.href);
+      if (url.origin !== location.origin || url.pathname !== "/" || !/^\d+$/.test(url.searchParams.get("id"))
+          || [...url.searchParams.keys()].some(k => !["id", "read", "tab"].includes(k))) return;
       e.preventDefault();
-      const rows = [...list.querySelectorAll(".paper-row")];
-      if (e.metaKey || e.ctrlKey) {           // toggle multi-selection
-        if (!list.querySelector(".multi")) { const cur = list.querySelector(".selected"); cur && cur.classList.add("multi"); }
-        a.classList.toggle("multi"); anchor = a; return;
-      }
-      if (e.shiftKey && anchor) {             // range selection
-        const [i, j] = [rows.indexOf(anchor), rows.indexOf(a)].sort((x, y) => x - y);
-        rows.forEach((r, k) => r.classList.toggle("multi", k >= i && k <= j)); return;
-      }
-      rows.forEach(r => r.classList.remove("multi")); anchor = a;
-      openPaper(a.dataset.id);
-    });
-    let t; q && q.addEventListener("input", () => { clearTimeout(t); t = setTimeout(refreshList, 250); });
-    statusSel && statusSel.addEventListener("change", refreshList);
-    document.addEventListener("keydown", e => {
-      if (!["ArrowDown", "ArrowUp"].includes(e.key) || ["TEXTAREA", "INPUT", "SELECT"].includes(document.activeElement.tagName)) return;
-      const rows = [...list.querySelectorAll(".paper-row")];
-      const i = rows.findIndex(r => r.classList.contains("selected"));
-      const next = rows[Math.max(0, Math.min(rows.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))];
-      if (next) { e.preventDefault(); openPaper(next.dataset.id); next.scrollIntoView({ block: "nearest" }); }
+      openPaper(url.searchParams.get("id"), true, url.searchParams);
     });
   }
 
@@ -366,28 +397,58 @@
     const panel = document.querySelector(".panel"); if (!panel) return;
     const id = panel.dataset.paper;
     if (window.pmPanelEditors) window.pmPanelEditors(panel);
-    const translationPosition = window.pmTranslationPosition?.attach(panel);
-    const coverageButton = panel.querySelector("[data-check-translation]");
-    coverageButton?.addEventListener("click", async () => {
-      const message = panel.querySelector("[data-coverage-message]");
-      coverageButton.disabled = true;
-      message.textContent = t("正在核对 PDF…");
+    let translationPosition = window.pmTranslationPosition?.attach(panel);
+    async function loadReadingFragment(name) {
+      const slot = panel.querySelector(`[data-reading-fragment="${name}"]`);
+      if (!slot || slot.dataset.loading) return;
+      slot.dataset.loading = "1";
       try {
-        const version = coverageButton.closest("[data-translation-version]").dataset.translationVersion;
-        const reply = await api(`/paper/${id}/translation-coverage`, { version });
-        message.textContent = reply.message || t("操作失败");
-        if (reply.ok && reply.pages && reply.pages.length) {
-          const patch = document.createElement("button");
-          patch.type = "button"; patch.className = "ghost-btn"; patch.dataset.patchTranslation = id;
-          patch.textContent = t("只补译漏掉的部分");
-          message.append(" ", patch);
+        const response = await fetch(`/paper/${id}/reading-tab/${name}`);
+        if (!response.ok) throw Error();
+        const html = await response.text();
+        if (!slot.isConnected) return;
+        const body = slot.closest(".tab-body");
+        slot.outerHTML = html;
+        if (name === "translation") {
+          body.dataset.translationVersion = response.headers.get("X-Translation-Version") || "";
+          bindCoverage();
+          translationPosition = window.pmTranslationPosition?.attach(panel);
+          if (!body.hidden) translationPosition?.show();
         }
-      } catch (_) {
-        message.textContent = t("操作失败");
-      } finally {
-        coverageButton.disabled = false;
+      } catch {
+        if (slot.isConnected) {
+          delete slot.dataset.loading;
+          slot.textContent = t("资料加载失败");
+          const retry = document.createElement("button");
+          retry.type = "button"; retry.textContent = t("重试"); retry.onclick = () => loadReadingFragment(name);
+          slot.append(" ", retry);
+        }
       }
-    });
+    }
+    function bindCoverage() {
+      const coverageButton = panel.querySelector("[data-check-translation]");
+      coverageButton?.addEventListener("click", async () => {
+        const message = panel.querySelector("[data-coverage-message]");
+        coverageButton.disabled = true;
+        message.textContent = t("正在核对 PDF…");
+        try {
+          const version = coverageButton.closest("[data-translation-version]").dataset.translationVersion;
+          const reply = await api(`/paper/${id}/translation-coverage`, { version });
+          message.textContent = reply.message || t("操作失败");
+          if (reply.ok && reply.pages && reply.pages.length) {
+            const patch = document.createElement("button");
+            patch.type = "button"; patch.className = "ghost-btn"; patch.dataset.patchTranslation = id;
+            patch.textContent = t("只补译漏掉的部分");
+            message.append(" ", patch);
+          }
+        } catch (_) {
+          message.textContent = t("操作失败");
+        } finally {
+          coverageButton.disabled = false;
+        }
+      });
+    }
+    bindCoverage();
     // right-hand tabs: a refresh of the same paper keeps the tab; another paper opens on its card
     const showTab = name => {
       const tab = panel.querySelector(`.tab[data-tab="${name}"]`) || panel.querySelector(".tab");
@@ -395,7 +456,10 @@
       if (tab.dataset.tab !== "translation") translationPosition?.leave();
       panel.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t === tab));
       panel.querySelectorAll(".tab-body").forEach(b => b.hidden = b.dataset.body !== tab.dataset.tab);
-      if (tab.dataset.tab === "translation") translationPosition?.show();
+      if (tab.dataset.tab === "translation") {
+        translationPosition?.show();
+        loadReadingFragment("translation");
+      } else if (tab.dataset.tab === "notes") loadReadingFragment("backlinks");
       shownTab = { paper: id, tab: tab.dataset.tab };
       if (tab.dataset.tab === "figures") { const box = panel.querySelector("[data-figures]"); box && !box.dataset.loaded && loadFigures(box); }
     };
@@ -418,7 +482,9 @@
         .filter(l => !/^\s*#/.test(l) && !/^\s*[（(][^）)]*(PaperMap|程序)[^）)]*[）)]\s*$/.test(l))
         .map(l => l.replace(/^\s*(?:[-*+]|\d+\.)\s+(\[[ xX]\]\s*)?/, "")).join(" ")
         .replace(/!\[[^\]]*\]\([^)]*\)/g, "").replace(/\[\[([^\]|]*\|)?([^\]]*)\]\]/g, "$2")
-        .replace(/<[^>]+>|[*_`>]/g, "").replace(/\s+/g, " ").trim();
+        .replace(/\[([^\]]+)\]\([^)\s]+\)/g, "$1")
+        .replace(/<[^>]+>|[*_`>]/g, "").replace(/&#(\d{1,3});/g, (_, code) => String.fromCharCode(Number(code)))
+        .replace(/\s+/g, " ").trim();
       notesTile.textContent = plain ? (plain.length > 280 ? plain.slice(0, 280) + "…" : plain) : notesTile.dataset.empty;
       notesTile.classList.toggle("muted", !plain);
     };
@@ -434,7 +500,18 @@
     const again = shownTab.paper === id ? shownTab.tab : null;
     const want = [asked, again].find(n => n && panel.querySelector(`.tab[data-tab="${CSS.escape(n)}"]`));
     showTab(want || "card");
-    if (asked) { const u = new URL(location.href); u.searchParams.delete("tab"); history.replaceState(history.state, "", u); }
+    if (asked) {
+      const u = new URL(location.href);
+      if (asked === "translation" && urlArgs.has("passage")) {
+        if (!translationPosition?.jump(urlArgs.get("passage"), urlArgs.get("revision"))) {
+          toast(t("对照版本已变化，无法定位原段落。"));
+        }
+        u.searchParams.delete("passage");
+        u.searchParams.delete("revision");
+      }
+      u.searchParams.delete("tab");
+      history.replaceState(history.state, "", u);
+    }
     if (window.pmChatInit) window.pmChatInit(panel);
     // PDF column
     const split = panel.querySelector(".panel-split");
@@ -560,31 +637,28 @@
   initPanel();
 
   // ---------------------------------------------------------- live refresh
-  let polling = null, lastEvent = null;
+  let polling = null, lastListVersion = null, checkingState = false;
   async function poll() {
-    if (document.hidden) return;  // a hidden window catches up when it is shown again
+    if (document.hidden || checkingState) return;
+    checkingState = true;
     try {
       const open = document.querySelector(".panel")?.dataset.paper || "";
       const s = await (await fetch("/api/state" + (open ? "?paper=" + open : ""))).json();
       // Other papers' translation jobs used to rebuild the list and this panel every 2.5 s.
-      const ver = { list: s.list_version + "|" + s.last_event, paper: open + "|" + s.paper_version };
-      let held = false;
-      if (lastEvent !== null) {
-        if (ver.list !== lastEvent.list) await refreshList();
-        const panel = document.querySelector(".panel");
-        const ae = document.activeElement;
-        const typing = (ae && (ae.classList.contains("notes") || ae.closest(".ProseMirror") || ae.closest(".chat-body") || ae.closest(".side-col textarea")))
-          || document.querySelector(".card-editing, .chat-busy, .chat-summary:not([hidden]), .note-compose.writing, .note-card.editing");
-        held = !!typing && ver.paper !== lastEvent.paper;  // refresh once the note is done
-        if (panel && !typing && ver.paper !== lastEvent.paper && panel.dataset.paper === open) openPaper(panel.dataset.paper, false);
+      const listVersion = s.list_version + "|" + s.last_event;
+      if (lastListVersion === null || (listVersion !== lastListVersion && await refreshList())) lastListVersion = listVersion;
+      const panel = document.querySelector(".panel");
+      if (panel && panel.dataset.paper === open && panel.dataset.panelVersion !== s.paper_version) {
+        const typing = document.activeElement?.closest(".notes, .ProseMirror, .chat-body, .side-col textarea")
+          || panel.querySelector(".card-editing, .chat-busy, .chat-summary:not([hidden]), .note-compose.writing, .note-card.editing");
+        if (!typing) openPaper(open, false);
       }
-      lastEvent = held ? { list: ver.list, paper: lastEvent.paper } : ver;
       const reviewLink = document.querySelector('.nav a[href="/review"]');
       const badge = reviewLink?.querySelector(".badge");
       if (s.review && !badge && reviewLink) reviewLink.insertAdjacentHTML("beforeend", `<b class="badge">${s.review}</b>`);
       else if (badge) { if (s.review) badge.textContent = s.review; else badge.remove(); }
       if (!s.pending && !s.busy && polling) { clearInterval(polling); polling = null; setTimeout(startPolling, 15000); }
-    } catch (e) { /* server restarting */ }
+    } catch (e) { /* server restarting */ } finally { checkingState = false; }
   }
   function startPolling() { if (!polling) { poll(); polling = setInterval(poll, 2500); } }
   document.addEventListener("visibilitychange", () => { if (!document.hidden && polling) poll(); });
@@ -692,21 +766,26 @@
     if (!j.ok && !j.need_ack && !j.confirm) toast(j.message || t("操作失败"));
     return j;
   }
-  // Only the sidebar's counts and entries (keeps the open paper as it is).
+  // Keep the search, import controls and navigation groups mounted during library changes.
+  let navRequest = 0;
   async function refreshSidebarCounts() {
     if (settingsPage || !sidebar) return;
-    const doc = new DOMParser().parseFromString(await (await fetch(location.href)).text(), "text/html");
-    const fresh = doc.querySelector("#collections"), cur = document.getElementById("collections");
-    if (fresh && cur) { cur.innerHTML = fresh.innerHTML; applyCollapsed(); }
+    const seq = ++navRequest;
+    const params = new URLSearchParams({ c: list?.dataset.c || "", library: String(!!list) });
+    try {
+      const response = await fetch("/papers/navigation?" + params);
+      if (!response.ok) throw Error();
+      const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+      if (seq !== navRequest) return;
+      for (const selector of [".coll-root", "#collections"]) {
+        const updated = doc.querySelector(selector);
+        if (updated) sidebar.querySelector(selector)?.replaceWith(updated);
+      }
+      applyCollapsed();
+    } catch { if (seq === navRequest) toast(t("资料加载失败")); }
   }
-  async function refreshSidebar() {
-    if (settingsPage || !sidebar) return;
-    const html = await (await fetch(location.href)).text();
-    const doc = new DOMParser().parseFromString(html, "text/html");
-    const replacement = doc.querySelector(".sidebar");
-    if (!replacement) return;
-    sidebar.innerHTML = replacement.innerHTML;
-    applyCollapsed();
+  function refreshSidebar() {
+    refreshSidebarCounts();
     if (list) refreshList();
     const panel = document.querySelector(".panel"); if (panel) openPaper(panel.dataset.paper, false);
   }
@@ -982,7 +1061,7 @@
     e.preventDefault(); e.stopPropagation();
     const pid = st.closest(".paper-row").dataset.id;
     if ((await api(`/paper/${pid}/meta`, { starred: st.dataset.rowStar !== "1" })).ok) {
-      refreshList();
+      refreshList(); refreshSidebarCounts();
       const panel = document.querySelector(`.panel[data-paper="${pid}"]`);
       if (panel) openPaper(pid, false);
     }
@@ -996,6 +1075,7 @@
     const body = star ? { starred: star.dataset.star !== "1" } : { read_status: seg.dataset.rsVal };
     if ((await api(`/paper/${pid}/meta`, body)).ok) {
       openPaper(pid, false); refreshList();
+      if (star) refreshSidebarCounts();
       if (seg) document.dispatchEvent(new Event("papermap:read-status"));
     }
   });
@@ -1012,7 +1092,7 @@
   }
   function exportMenu(x, y, ids) {
     const cur = list ? list.dataset.c || "" : "";
-    const scopeQ = ids.length ? `ids=${ids.join(",")}` : (cur ? `c=${cur}` : "");
+    const scopeQ = ids.length ? `ids=${ids.join(",")}` : (cur ? "c=" + encodeURIComponent(cur) : "");
     const what = ids.length ? `${t("所选")} ${ids.length} ${t("篇")}` : (cur ? t("当前分组") : t("全部论文"));
     const templates = JSON.parse(document.getElementById("plugin_exports")?.textContent || "[]");
     showMenu(x, y, [{ label: `${t("导出")}${what}` },
@@ -1214,24 +1294,24 @@
   });
   document.addEventListener("dragleave", e => { const t = targetOf(e); t && t.classList.remove("drop-target"); });
   document.addEventListener("drop", async e => {
-    const t = targetOf(e); if (!t) return;
-    t.classList.remove("drop-target");
+    const target = targetOf(e); if (!target) return;
+    target.classList.remove("drop-target");
     const papers = e.dataTransfer.getData(PAPERS), group = e.dataTransfer.getData(GROUP);
-    if (papers && (t.dataset.cid === "star" || (t.dataset.cid || "").startsWith("u:"))) {
+    if (papers && (target.dataset.cid === "star" || (target.dataset.cid || "").startsWith("u:"))) {
       e.preventDefault();
-      const ids = JSON.parse(papers), name = t.querySelector(".name").textContent;
-      const j = t.dataset.cid === "star"
+      const ids = JSON.parse(papers), name = target.querySelector(".name").textContent;
+      const j = target.dataset.cid === "star"
         ? await Promise.all(ids.map(id => api(`/paper/${id}/meta`, { starred: true }))).then(rs => ({ ok: rs.every(r => r.ok) }))
-        : await api("/api/purposes", { paper_ids: ids, tag: t.dataset.cid.slice(2), on: true });
+        : await api("/api/purposes", { paper_ids: ids, tag: target.dataset.cid.slice(2), on: true });
       if (j.ok) { toast(`${t("已加入「")}${name}」`); refreshSidebar(); }
-    } else if (papers && /^\d+$/.test(t.dataset.cid)) {
+    } else if (papers && /^\d+$/.test(target.dataset.cid)) {
       e.preventDefault();
-      const ids = JSON.parse(papers), name = t.querySelector(".name").textContent;
-      const j = await api(`/api/collections/${t.dataset.cid}/add`, { paper_ids: ids });
+      const ids = JSON.parse(papers), name = target.querySelector(".name").textContent;
+      const j = await api(`/api/collections/${target.dataset.cid}/add`, { paper_ids: ids });
       if (j.ok) { toast(j.added ? `${t("已加入「")}${name}」${ids.length > 1 ? `（${j.added} 篇）` : ""}` : `${t("已经在「")}${name}${t("」里了")}`); refreshSidebar(); }
     } else if (group) {
       e.preventDefault();
-      const parent = t.dataset.cid === "root" ? null : t.dataset.cid;
+      const parent = target.dataset.cid === "root" ? null : target.dataset.cid;
       if (parent === group) return;
       if ((await api(`/api/collections/${group}/move`, { parent_id: parent })).ok) refreshSidebar();
     }

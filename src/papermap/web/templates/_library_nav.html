@@ -1,0 +1,18 @@
+{%- from "_icons.html" import icon -%}
+    <a class="coll-root {{ 'active' if path == '/' and not cur_c }}" href="/" data-cid="root">{{ icon('papers') }}<span>{{ _("全部论文") }}</span><i class="n">{{ all_n }}</i><span class="caret has coll-fold" data-toggle="~root" title="{{ _("展开或收起试读区、星标、用途和分组") }}"></span></a>
+    <div class="collections" id="collections"><div class="coll-body" data-children-of="~root" {% if path == '/' and cur_c %}data-here{% endif %}>
+      <a class="coll coll-trial {{ 'active' if path == '/' and cur_c == 'trial' }}" href="/?c=trial" data-cid="trial" style="--d:0" title="{{ _("试读区：从新文献收进来的论文先放这里，读完再决定收录还是丢掉") }}"><span class="caret"></span>{{ icon('trial') }}<span class="name">{{ _("试读区") }}</span><i class="n">{{ trial_n }}</i></a>
+      <a class="coll {{ 'active' if path == '/' and cur_c == 'none' }}" href="/?c=none" data-cid="none" style="--d:0"><span class="caret"></span>{{ icon('inbox') }}<span class="name">{{ _("未分组") }}</span><i class="n">{{ unfiled_n }}</i></a>
+      <a class="coll coll-star {{ 'active' if path == '/' and cur_c == 'star' }}" href="/?c=star" data-cid="star" style="--d:0" title="{{ _("星标：表示你关心这篇，只影响展示和阅读顺序，不影响证据强弱") }}"><span class="caret"></span><span class="coll-ic star">★</span><span class="name">{{ _("星标") }}</span><i class="n">{{ starred_n }}</i></a>
+      {% set used = purpose_counts|selectattr('n')|list %}{% if used %}
+      <a class="coll coll-purpose-head" href="#" data-purpose-head style="--d:0"><span class="caret has" data-toggle="~purpose"></span><span class="coll-ic">#</span><span class="name">{{ _("用途") }}</span><i class="n">{{ used|length }}</i></a>
+      <div class="coll-children" data-children-of="~purpose" {% if path == '/' and cur_c.startswith('u:') %}data-here{% endif %}>
+      {% for u in used %}<a class="coll coll-purpose {{ 'active' if path == '/' and cur_c == 'u:' ~ u.tag }}" href="/?c={{ ('u:' ~ u.tag)|urlencode }}" data-cid="u:{{ u.tag }}" style="--d:1" title="{{ _("用途") }}：{{ u.label }}"><span class="caret"></span><span class="coll-ic">#</span><span class="name">{{ u.label }}</span><i class="n">{{ u.n }}</i></a>{% endfor %}
+      </div>{% endif %}
+      {%- for node in collection_tree recursive %}
+      <a class="coll {{ 'active' if path == '/' and cur_c == node.id|string }}" href="/?c={{ node.id }}" data-cid="{{ node.id }}" data-parent="{{ node.parent_id or '' }}" draggable="true" style="--d:{{ node.depth }}" title="{{ node.name }}">
+        <span class="caret {{ 'has' if node.children }}" data-toggle="{{ node.id }}"></span>{{ icon('folder') }}<span class="name">{{ node.name }}</span><i class="n">{{ node.n }}</i></a>
+      {%- if node.children %}<div class="coll-children" data-children-of="{{ node.id }}">{{ loop(node.children) }}</div>{% endif %}
+      {%- endfor %}
+      <button type="button" class="coll-new" id="coll_new">{{ _("＋ 新建分组") }}</button>
+    </div></div>

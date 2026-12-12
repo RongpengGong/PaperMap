@@ -58,12 +58,16 @@
       layout();
     }
     function save() {
+      const root = document.documentElement, name = handle.dataset.resizePane;
+      root.toggleAttribute('data-sized-' + name, preferred !== null);
+      if (preferred === null) root.style.removeProperty('--saved-' + name + '-width');
+      else root.style.setProperty('--saved-' + name + '-width', preferred + 'px');
       try {
         if (preferred === null) localStorage.removeItem(key);
         else localStorage.setItem(key, preferred);
       } catch {}
     }
-    function reset() { preferred = null;layout();save(); }
+    function reset() { preferred = null;save();layout(); }
     handle.addEventListener('pointerdown', e => {
       if (!e.isPrimary || e.button !== 0) return;
       e.preventDefault();

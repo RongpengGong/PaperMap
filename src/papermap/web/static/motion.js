@@ -110,8 +110,8 @@
 
   // the sidebar's counters (to review, new papers) follow the page
   function syncSidebar(doc) {
-    for (const a of document.querySelectorAll("aside a[href='/review'], aside a[href='/tracking']")) {
-      const n = doc.querySelector(`aside a[href='${a.getAttribute("href")}']`);
+    for (const a of document.querySelectorAll("aside a[href='/review'], aside a[href='/tracking'], aside a[href^='/tracking?lens=']")) {
+      const n = doc.querySelector(`aside a[href='${a.pathname}']`);
       if (n && n.innerHTML !== a.innerHTML) a.innerHTML = n.innerHTML;
     }
   }
@@ -135,10 +135,14 @@
   });
 
   // the page as served, taken before later scripts change it (motion.js loads ahead of them)
-  let served = document.getElementById("main_content")?.cloneNode(true) || null;
-  document.addEventListener("DOMContentLoaded", () => {
-    if (!served) served = document.getElementById("main_content")?.cloneNode(true) || null;
-  });
+  function snapshot() {
+    const main = document.getElementById("main_content");
+    return main?.querySelector("[data-soft], [data-soft-form]") ? main.cloneNode(true) : null;
+  }
+  let served = snapshot();
+  if (!document.getElementById("main_content")) {
+    document.addEventListener("DOMContentLoaded", () => { served = snapshot(); });
+  }
 
   let busy = Promise.resolve();
   // ``html``: the page as the server now renders it (e.g. the answer to a form post); fetched if absent
