@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import hashlib
 import json
@@ -32,11 +33,11 @@ from .. import kb_git, library, reading_progress, supplements
 from .. import ocr
 from .. import reader as reader_mod
 from ..llm import check_connection, list_chatgpt_model_options, list_models
-from ..pipeline import Pipeline
+from ..pipeline import NeedsConfirm, Pipeline
 from ..registry import Registry, now_iso
 from .card_view import cardify, notes_written
-from .. import appupdate, remote_web
-from .paper_list import PAGE_SIZE, completed_ids, library_page
+from .. import appupdate, perfmon, remote_web
+from .paper_list import recent_cutoff, PAGE_SIZE, completed_ids, library_page
 from .. import purposes as _purposes
 from .. import screening
 from .. import versions as _versions
@@ -61,7 +62,8 @@ SETTINGS_GROUPS = (
              ("application", L("后台运行"), "events"))),
     # Pages of their own, listed here instead of in the main sidebar (ids starting with "/" are links).
     (L("管理"), (("/skills", L("技能"), "skills"), ("/taxonomy", L("分类表"), "taxonomy"),
-               ("/costs", L("费用"), "costs"), ("/events", L("活动日志"), "events"), ("/status", L("状态检查"), "status"))),
+               ("/costs", L("费用"), "costs"), ("/events", L("活动日志"), "events"), ("/assistant", L("AI 操作记录"), "assistant"),
+               ("/status", L("状态检查"), "status"))),
 )
 SETTINGS_SECTIONS = {item[0]: (group, item[1]) for group, items in SETTINGS_GROUPS for item in items
                      if not item[0].startswith("/")}
@@ -83,6 +85,8 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
     @asynccontextmanager
     async def lifespan(app):
         async with hooks.lifespan(app), mcp_api.lifespan(registry, config.knowledge_dir) as transport:
+            perfmon.start(config.logs_dir)  # what makes the window stutter: see the status page
+            loop_probe = asyncio.get_running_loop().create_task(perfmon.loop_probe())
             appupdate.check_in_background(config)
             mobile.resume()  # a share that was on when PaperMap quit reopens with the same pairing
             try:  # discussion summaries older versions kept in knowledge/discussions/ become jots, once
@@ -96,6 +100,7 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
             try:
                 yield {"papermap_mcp": transport}
             finally:
+                loop_probe.cancel()
                 await run_in_threadpool(mobile.close)
                 bench = getattr(app.state, "workbench", None)
                 if bench is not None:
@@ -116,9 +121,12 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
         # Positive IDs select article versions; negative IDs select a paper's PDF supplements.
         value = int(pv) if re.fullmatch(r"-?[0-9]{1,17}", pv) else None
         token = _PDF_VERSION.set(value or None)
+        key = id(request)
+        perfmon.request_started(key, request.method + " " + request.url.path)  # named when the loop stalls
         try:
             return await call_next(request)
         finally:
+            perfmon.request_finished(key)
             _PDF_VERSION.reset(token)
 
     def _hl(text: str, terms: list[str]):
@@ -235,6 +243,8 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
             all_n=registry.one("SELECT count(*) AS n FROM papers WHERE status != 'ignored' AND trial=0")["n"],
             starred_n=registry.one("SELECT count(*) AS n FROM papers WHERE status != 'ignored' AND trial=0 AND starred=1")["n"],
             trial_n=_trial.count(registry),
+            recent_n=registry.one("SELECT count(*) AS n FROM papers WHERE status != 'ignored' AND created_at >= ?",
+                                  (recent_cutoff(),))["n"],
             purpose_counts=_purposes.counts(registry),
         )
 
@@ -722,10 +732,16 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
                 with tmp.open("wb") as out:
                     while chunk := await item.read(1024 * 1024):
                         out.write(chunk)
+                force = str(form.get("force", "")) == "1"
                 try:
-                    res = await run_in_threadpool(pipeline.replace_pdf, paper_id, tmp)
+                    res = await run_in_threadpool(lambda: pipeline.replace_pdf(paper_id, tmp, force=force))
+                except NeedsConfirm as exc:
+                    return {"ok": False, "confirm": True, "kind": exc.kind, "message": _gettext(str(exc))}
                 except ValueError as exc:
                     return {"ok": False, "message": _gettext(str(exc))}
+        if res.get("attached"):
+            background("attach", lambda: pipeline.process_attached(paper_id))
+            return {"ok": True, "message": _gettext("已添加 PDF，正在生成卡片…"), "file_id": None}
         msg = _gettext("已换成新的 PDF；原来的 PDF 保留为另一个版本，可在阅读器顶部切换。")
         if res["to_check"]:
             msg += " " + _gettext("有 {n} 处摘录或标注需要核对。").format(n=res["to_check"])
@@ -747,12 +763,90 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
                 with tmp.open("wb") as out:
                     while chunk := await item.read(1024 * 1024):
                         out.write(chunk)
+                force = str(form.get("force", "")) == "1"
                 try:
-                    await run_in_threadpool(pipeline.attach_pdf, paper_id, tmp)
+                    await run_in_threadpool(lambda: pipeline.attach_pdf(paper_id, tmp, force=force))
+                except NeedsConfirm as exc:
+                    return {"ok": False, "confirm": True, "kind": exc.kind, "message": _gettext(str(exc))}
                 except ValueError as exc:
                     return {"ok": False, "message": _gettext(str(exc))}
         background("attach", lambda: pipeline.process_attached(paper_id))
         return {"ok": True, "message": _gettext("已添加 PDF，正在生成卡片…")}
+
+    # ------------------------------------------------------------- metadata edits (title, DOI, ...)
+    @app.get("/paper/{paper_id}/meta-edit")
+    def paper_meta_form(paper_id: int):
+        from .. import paper_meta
+
+        row = registry.get_paper(paper_id)
+        if row is None:
+            raise HTTPException(404)
+        return {"ok": True, "values": paper_meta.values(row), "locked": paper_meta.locked(row),
+                "types": list(paper_meta.TYPES), "status": row["status"], "has_card": bool(row["card_json"])}
+
+    @app.post("/paper/{paper_id}/meta-edit")
+    async def paper_meta_save(paper_id: int, request: Request):
+        from .. import paper_meta
+
+        body = await json_body(request)
+        vals = body.get("values") or {}
+        if not isinstance(vals, dict):
+            return {"ok": False, "message": _gettext("操作失败")}
+        before = registry.get_paper(paper_id)
+        if before is None:
+            raise HTTPException(404)
+        try:
+            res = await run_in_threadpool(paper_meta.save, pipeline, paper_id, vals)
+        except paper_meta.DoiConflict as exc:
+            return {"ok": False, "message": _gettext(str(exc)), "conflict": {"id": exc.other_id, "title": exc.other_title}}
+        except ValueError as exc:
+            return {"ok": False, "message": _gettext(str(exc))}
+        if before["status"] == "doi_unverified" and "doi" in res["changed"]:
+            new_doi = registry.get_paper(paper_id)["doi"]
+            # the DOI to confirm was wrong: with the corrected one the paper is processed normally
+            background("review", lambda: pipeline.resolve_unverified(paper_id, new_doi))
+        return {"ok": True, **res}
+
+    @app.post("/paper/{paper_id}/meta-lookup")
+    async def paper_meta_lookup(paper_id: int, request: Request):
+        from .. import paper_meta
+
+        body = await json_body(request)
+        if registry.get_paper(paper_id) is None:
+            raise HTTPException(404)
+        try:
+            found = await run_in_threadpool(paper_meta.lookup, pipeline.metadata, str(body.get("doi", "")))
+        except ValueError as exc:
+            return {"ok": False, "message": _gettext(str(exc))}
+        except Exception as exc:  # noqa: BLE001 - metadata services down
+            return {"ok": False, "message": _gettext("查询失败，请稍后再试：") + f"{type(exc).__name__}"}
+        if not found:
+            return {"ok": False, "message": _gettext("Crossref 和 OpenAlex 都没有这个 DOI。")}
+        return {"ok": True, "values": found}
+
+    @app.post("/paper/{paper_id}/meta-unlock")
+    async def paper_meta_unlock(paper_id: int, request: Request):
+        from .. import paper_meta
+
+        body = await json_body(request)
+        try:
+            locks = paper_meta.unlock(registry, paper_id, str(body.get("field", "")))
+        except ValueError as exc:
+            return {"ok": False, "message": _gettext(str(exc))}
+        return {"ok": True, "locked": locks}
+
+    @app.post("/paper/{paper_id}/recard")
+    async def paper_recard(paper_id: int, request: Request):
+        """A fresh card after the user corrected the metadata (one model call; the old card is kept on failure)."""
+        from datetime import datetime, timezone
+
+        await json_body(request)
+        row = registry.get_paper(paper_id)
+        if row is None or not row["card_json"]:
+            return {"ok": False, "message": _gettext("这篇论文还没有卡片。")}
+        batch = f"{config.content_language}|meta-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S')}"
+        pipeline.jobs.submit("recard_meta", paper_id, batch)
+        return {"ok": True, "message": _gettext("正在按新信息重新生成卡片，完成后自动更新。")}
 
     # ------------------------------------------------------------- collections
     def refresh_cards_later(paper_ids) -> None:
@@ -1194,7 +1288,8 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
 
     # --------------------------------------------------------- data resources
     @app.get("/resources", response_class=HTMLResponse)
-    def resources_page(request: Request, kind: str = "", role: str = "", scope: str = "", q: str = "", view: str = ""):
+    def resources_page(request: Request, kind: str = "", role: str = "", scope: str = "", q: str = "", view: str = "",
+                       limit: int = 300):
         from .. import purposes as purp
         from .. import qa as qamod
         from .. import resources as res
@@ -1221,9 +1316,13 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
                 d = by.setdefault(key, {"accession": r["accession"], "label": r["label"], "url": r["url"], "papers": []})
                 d["papers"].append(r)
             datasets = sorted(by.values(), key=lambda d: (-len({p["paper_id"] for p in d["papers"]}), d["accession"]))
-        return render(request, "resources.html", items=items, kind=kind, role=role, scope=scope, q=q,
-                      view=view, datasets=datasets,
-                      shared=sum(1 for d in datasets if len({p["paper_id"] for p in d["papers"]}) > 1),
+        # thousands of rows made a 0.8 MB page that took a third of a second to lay out: show the first ones
+        limit = max(100, min(limit, 100000))
+        total = len(datasets) if view == "datasets" else len(items)
+        shared = sum(1 for d in datasets if len({p["paper_id"] for p in d["papers"]}) > 1)
+        return render(request, "resources.html", items=items[:limit], kind=kind, role=role, scope=scope, q=q,
+                      view=view, datasets=datasets[:limit], total=total, limit=limit,
+                      shared=shared,
                       kinds=[(k, lbl) for k, lbl, _, _ in res.PATTERNS], counts=counts, role_counts=role_counts,
                       roles=res.ROLE_LABELS, starred_n=starred_n, purpose_counts=purp.counts(registry),
                       groups=_flat_tree(registry.collection_tree()), fields=fields_with("data_resources"))
@@ -1442,7 +1541,8 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
 
         path = reader_pdf(paper_id)
         try:
-            layer = reader_mod.page_layer(path, n, ocr.cache_for(path, config.data_dir), force=force)
+            layer = reader_mod.page_layer_cached(path, n, ocr.cache_for(path, config.data_dir),
+                                                 config.data_dir / "cache" / "layers", force=force)
         except IndexError:
             raise HTTPException(404) from None
         if layer["source"] == "ocr" and (_PDF_VERSION.get() or 0) >= 0:
@@ -1627,7 +1727,7 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
             gid = gapmod.add_gap(registry, qid, text, terms, origin)
         except ValueError as exc:
             return {"ok": False, "message": str(exc)}
-        found = gapmod.scan_library(registry, gid)
+        found = await run_in_threadpool(gapmod.scan_library, registry, gid)
         return {"ok": True, "id": gid, "terms": gapmod.get_gap(registry, gid)["terms"], "found": found}
 
     @app.post("/api/gaps/{gid}")
@@ -1646,12 +1746,12 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
                 if body.get("regenerate"):
                     terms, origin = await run_in_threadpool(_gap_terms, g["question_id"], body.get("text") or g["text"], [])
                 gapmod.update_gap(registry, gid, body.get("text"), terms, origin)
-                return {"ok": True, "terms": gapmod.get_gap(registry, gid)["terms"], "found": gapmod.scan_library(registry, gid)}
+                return {"ok": True, "terms": gapmod.get_gap(registry, gid)["terms"], "found": await run_in_threadpool(gapmod.scan_library, registry, gid)}
             if action in ("close", "reopen"):
                 pid = body.get("paper_id")
                 gapmod.set_gap_status(registry, gid, "closed" if action == "close" else "open",
                                       int(pid) if str(pid).isdigit() else None)
-                return {"ok": True, "found": gapmod.scan_library(registry, gid) if action == "reopen" else 0}
+                return {"ok": True, "found": await run_in_threadpool(gapmod.scan_library, registry, gid) if action == "reopen" else 0}
             if action == "delete":
                 gapmod.delete_gap(registry, gid)
                 return {"ok": True}
@@ -1700,6 +1800,8 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
             return {"ok": False, "message": _gettext(str(exc))}
         return {"ok": True}
 
+    import_jobs: dict[str, dict] = {}  # token -> per-file results of one drop / import button use
+
     @app.post("/api/import")
     async def api_import(request: Request):
         """PDFs dropped onto the window or chosen with the import button.
@@ -1708,6 +1810,8 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
 
         form = await request.form()
         _check_csrf(str(form.get("csrf", "")), csrf_token)
+        # dropped while the trial area was open: the papers stay in the trial area; otherwise the library
+        dest = "trial" if str(form.get("dest", "")) == "trial" else "library"
         coll = str(form.get("collection", "") or "")
         coll_id = int(coll) if coll.isdigit() and registry.one("SELECT 1 FROM collections WHERE id=?", (int(coll),)) else None
         items = form.getlist("files")
@@ -1724,18 +1828,81 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
             registry.log("info", f"Imported {len(saved)} PDF(s) into the library")
             from ..pdf_extract import sha256_file
 
-            shas = [sha256_file(p) for p in saved]
+            shas = await run_in_threadpool(lambda: [sha256_file(p) for p in saved])  # large PDFs: not on the loop
+            if dest == "trial":
+                for p in saved:
+                    pipeline.import_dest[str(p.resolve())] = "trial"
+            token = secrets.token_urlsafe(8)
+            job = {"total": len(saved), "names": [p.name for p in saved], "items": [], "finished": False}
+            if len(import_jobs) > 20:
+                for k in [k for k, v in import_jobs.items() if v["finished"]][:10]:
+                    import_jobs.pop(k, None)
+            import_jobs[token] = job
 
             def run_import():
-                for p, sha in zip(saved, shas):
-                    pipeline.handle_path(p)
-                    f = registry.file_by_sha(sha)
-                    if coll_id and f is not None and f["paper_id"]:
-                        registry.add_to_collection(coll_id, [f["paper_id"]])
-                        pipeline._refresh_card(f["paper_id"])
+                try:
+                    for p, sha in zip(saved, shas):
+                        outcome = pipeline.handle_path(p)
+                        trashed = pipeline.trash_hits.pop(str(p.resolve()), None)
+                        f = registry.file_by_sha(sha)
+                        pid = trashed or (f["paper_id"] if f is not None else None)
+                        if coll_id and pid and not trashed:
+                            registry.add_to_collection(coll_id, [pid])
+                            pipeline._refresh_card(pid)
+                        row = registry.get_paper(pid) if pid else None
+                        item = {
+                            "name": p.name, "outcome": outcome, "paper_id": pid,
+                            "title": (row["title"] if row else "") or p.name,
+                            "status": row["status"] if row else "", "trial": bool(row and row["trial"]),
+                            "in_trash": bool(trashed)}
+                        if row is not None and row["status"] == "doi_unverified" and row["doi_candidate"]:
+                            # what the candidate DOI points to, shown beside the PDF's own title
+                            item["doi_candidate"] = row["doi_candidate"]
+                            try:
+                                from .. import paper_meta
+
+                                found = paper_meta.lookup(pipeline.metadata, row["doi_candidate"])
+                                item["candidate_title"] = (found or {}).get("title", "")
+                            except Exception:  # noqa: BLE001 - the panel just shows the DOI then
+                                item["candidate_title"] = ""
+                        job["items"].append(item)
+                finally:
+                    job["finished"] = True
 
             background("import", run_import)
-        return {"ok": True, "count": len(saved), "skipped": len(items) - len(saved)}
+            return {"ok": True, "count": len(saved), "skipped": len(items) - len(saved), "token": token, "dest": dest}
+        return {"ok": True, "count": 0, "skipped": len(items)}
+
+    @app.get("/api/import/{token}")
+    def api_import_status(token: str):
+        job = import_jobs.get(token)
+        if job is None:
+            raise HTTPException(404)
+        items = []
+        for it in job["items"]:  # the paper may have moved on since: card written, DOI confirmed, restored
+            row = registry.get_paper(it["paper_id"]) if it.get("paper_id") else None
+            if row is not None:
+                it = {**it, "status": row["status"], "trial": bool(row["trial"]), "title": row["title"] or it["title"],
+                      "detail": row["status_detail"] or "",
+                      "in_trash": it["in_trash"] and row["status"] == "ignored"}
+            items.append(it)
+        return {"ok": True, **job, "items": items, "model_ready": config.model_ready()}
+
+    @app.post("/api/paper/{paper_id}/resolve-doi")
+    async def api_resolve_doi(paper_id: int, request: Request):
+        """From the import panel: the candidate DOI is right, or the PDF has no DOI."""
+        body = await json_body(request)
+        row = registry.get_paper(paper_id)
+        if row is None or row["status"] != "doi_unverified":
+            return {"ok": False, "message": _gettext("这篇论文已经处理过了。")}
+        doi = None if body.get("nodoi") else str(body.get("doi") or row["doi_candidate"] or "")
+        if doi is not None:
+            from ..doi import normalize
+
+            if not normalize(doi):
+                return {"ok": False, "message": _gettext("这不是有效的 DOI")}
+        background("doi", pipeline.resolve_unverified, paper_id, doi)
+        return {"ok": True}
 
     @app.post("/api/import-ids")
     async def api_import_ids(request: Request):
@@ -1881,11 +2048,16 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
     async def paper_restore(paper_id: int, request: Request):
         from .. import trash
 
-        await json_body(request)
+        body = await json_body(request)
         try:
             await run_in_threadpool(trash.restore_paper, pipeline, paper_id)
         except (ValueError, OSError) as exc:
             return {"ok": False, "message": _gettext(str(exc))}
+        row = registry.get_paper(paper_id)
+        if body.get("to_library") and row is not None and row["trial"]:  # restored from a main-window import
+            from .. import trial as _trial_mod
+
+            _trial_mod.keep(pipeline, paper_id)
         return {"ok": True}
 
     @app.post("/paper/{paper_id}/retry")
@@ -2909,7 +3081,8 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
                     raise ValueError(f"新位置在自动导入文件夹 {inbox} 里面，里面的 PDF 会被反复扫描，请换一个位置")
         except (ValueError, OSError) as exc:
             return {"ok": False, "message": str(exc)}
-        n_files = sum(1 for _ in current.rglob("*") if _.is_file()) if current.exists() else 0
+        n_files = await run_in_threadpool(
+            lambda: sum(1 for _ in current.rglob("*") if _.is_file()) if current.exists() else 0)
         if not body.get("confirm"):
             return {"ok": True, "target": str(target), "files": n_files}
         running = registry.one("SELECT count(*) AS n FROM jobs WHERE status IN ('queued','running')")["n"]
@@ -3010,6 +3183,9 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
     from .chat_routes import mount_chat
 
     mount_chat(app, config, registry, pipeline, md_html, json_body, pdf_file, background, _kb_notes_path, _gettext)
+    from .assistant_routes import mount_assistant
+
+    mount_assistant(app, config, registry, pipeline, md_html, json_body, render, _gettext)
     mount_admin(app, config, registry, hooks, csrf_token, templates)
     return app
 

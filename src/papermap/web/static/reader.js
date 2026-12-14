@@ -672,9 +672,17 @@
       const form = new FormData();
       form.append("csrf", csrf); form.append("file", file, file.name);
       toast(t("正在换成新的 PDF…"));
-      let j;
-      try { j = await (await fetch(`/paper/${pid}/replace-pdf`, { method: "POST", body: form })).json(); }
-      catch (_) { j = { ok: false, message: t("网络错误") }; }
+      const send = async () => {
+        try { return await (await fetch(`/paper/${pid}/replace-pdf`, { method: "POST", body: form })).json(); }
+        catch (_) { return { ok: false, message: t("网络错误") }; }
+      };
+      let j = await send();
+      if (!j.ok && j.confirm) {  // a check failed: the user's choice wins if they confirm
+        if (!(await window.pmDialog(j.message + "\n\n" + t("确定用这个 PDF 替换吗？原来的 PDF 会保留为另一个版本。"), { okText: t("仍然替换") }))) return;
+        form.append("force", "1");
+        toast(t("正在换成新的 PDF…"));
+        j = await send();
+      }
       if (!j.ok) { toast(j.message || t("操作失败")); return; }
       toast(j.message);
       const url = new URL(location.href); url.searchParams.delete("pv"); url.searchParams.delete("page");

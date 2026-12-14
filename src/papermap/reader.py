@@ -178,6 +178,51 @@ def page_layer(path: Path, page: int, cache: Path | None = None, *, force: bool 
         return layer
 
 
+LAYER_VERSION = "v1"
+
+
+def _layer_job(path: str, page: int, ocr_cache: str) -> dict:
+    """In a worker process: the page's words (native text, or recognised if the page is a scan)."""
+    return page_layer(Path(path), page, Path(ocr_cache))
+
+
+def page_layer_cached(path: Path, page: int, ocr_cache: Path, layer_dir: Path, *, force: bool = False) -> dict:
+    """``page_layer`` for the reader: cached on disk by file content, computed in a worker process.
+
+    Text extraction and the scan check hold the GIL for 100–250 ms a page, which made the window stutter
+    while scrolling through pages for the first time (perfmon, 2026-12-14). A user-requested OCR
+    (``force``) still runs here, as before."""
+    if force:
+        return page_layer(path, page, ocr_cache, force=True)
+    recognised = ocr.cached_words(ocr_cache / f"{page}.json")
+    if recognised:
+        return {"words": recognised, "source": "ocr"}
+    out = layer_dir / LAYER_VERSION / document_revision(path) / f"{page}.json"
+    try:
+        return json.loads(out.read_bytes())
+    except (FileNotFoundError, ValueError):
+        pass
+    try:
+        layer = _render_pool().submit(_layer_job, str(path), page, str(ocr_cache)).result(timeout=300)
+    except IndexError:
+        raise
+    except Exception:  # noqa: BLE001 - a broken or unavailable worker: do it here instead
+        _reset_pool()
+        layer = page_layer(path, page, ocr_cache)
+    # only real native text is cached: recognised pages live in the OCR cache, and a scan whose
+    # recognition failed must be tried again next time (48 characters: ocr.scan_like's threshold)
+    if layer.get("source") == "pdf" and sum(len(w[4].strip()) for w in layer["words"]) >= 48:
+        try:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            tmp = NamedTemporaryFile(dir=out.parent, delete=False)
+            with tmp:
+                tmp.write(json.dumps(layer, ensure_ascii=False, separators=(",", ":")).encode())
+            Path(tmp.name).replace(out)
+        except OSError:
+            pass
+    return layer
+
+
 def words(path: Path, page: int) -> list[list]:
     return page_layer(path, page)["words"]
 

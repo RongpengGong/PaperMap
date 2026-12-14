@@ -182,6 +182,25 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
         await run_in_threadpool(runner.start, rid)
         return {"ok": True, "id": rid, "url": f"/squad/{rid}"}
 
+    def ai_squad(body: dict, launch: bool = True):
+        """For the AI that operates the app (CLAUDE.md §21): estimate or start a squad from one request body."""
+        key, title, goal, params = params_from(body)
+        select_models(body, key, params)
+        est = runtime.estimate(config, key, params, params.get("available", 0))
+        if not launch:
+            usd = f" · ${est['usd']:.2f}" if est.get("usd") else ""
+            return tr("约 {n} 次模型调用", n=est.get("calls", 0)) + usd \
+                + " · " + tr("费用上限") + f" ${float(body.get('cap_usd') or models.settings(config)['default_cap_usd']):.2f}"
+        cap = float(body.get("cap_usd") if body.get("cap_usd") not in (None, "") else models.settings(config)["default_cap_usd"])
+        rid = store.create_run(registry, key, title, goal, params, max(0.0, min(50.0, cap)), est["usd"])
+        runner.start(rid)
+        return rid
+
+    from ..assistant.core import HOOKS as _AI_HOOKS
+
+    _AI_HOOKS["squad"] = ai_squad
+    _AI_HOOKS["squad_estimate"] = lambda body: ai_squad(body, launch=False)
+
     def get_run(rid: int) -> dict:
         run = store.get_run(registry, rid) if 0 < rid < 2**63 else None
         if run is None:

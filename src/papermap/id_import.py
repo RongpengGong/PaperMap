@@ -164,12 +164,18 @@ def add_one(pipeline, kind: str, value: str, take_in=None) -> dict:
            "author": (rec.get("authors") or [""])[0]}
     pid = in_library(registry, rec)
     if pid is not None:
+        row = registry.get_paper(pid)
+        if row is not None and row["trial"]:  # added by hand from the main window: it belongs in the library
+            from . import trial
+
+            trial.keep(pipeline, pid)
         return {**out, "status": "already", "paper_id": pid}
     pid = ignored_paper(registry, rec)
     if pid is not None:  # deleted earlier: restoring is free and keeps fields and groups
         return {**out, "status": "deleted", "paper_id": pid}
     cid = store_candidate(registry, rec)
-    res = (take_in or tracking.take_in)(pipeline, cid)
+    # Added by hand from the main window: the paper goes to the library, never the trial area.
+    res = take_in(pipeline, cid) if take_in else tracking.take_in(pipeline, cid, "library")
     if res.get("already"):
         return {**out, "status": "already", "candidate_id": cid}
     if res.get("downloaded"):

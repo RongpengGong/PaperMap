@@ -160,6 +160,12 @@ window.pmSquadLive = (() => {
           + `<div>${esc(m.content).replace(/\n/g, "<br>")}</div>`;
       } else if (m.role === "assistant") {
         el.innerHTML = `<div class="md">${m.html}</div><div class="chat-meta muted small">${esc(m.model || "")}</div>`;
+        if (m.assistant && window.pmAssistant) {
+          el.classList.add("chat-operator");
+          const meta = el.querySelector(".chat-meta");
+          if (m.open) meta.before(window.pmAssistant.openLink(m.open));
+          if (m.sheet) meta.before(window.pmAssistant.sheet(m.sheet));
+        }
       } else {
         el.innerHTML = `<div class="err-text small">${esc(m.content)}</div>`;
       }
@@ -229,6 +235,10 @@ window.pmSquadLive = (() => {
       if (!loaded && !(await load())) return;
       if (attachment !== figure || text !== input.value.trim() || box.classList.contains("chat-busy") || pending) return;
       if (squadOn()) { squadAsk(text); return; }
+      const forced = forceOperator; forceOperator = false;
+      if (!attachment && !quote && window.pmAssistant && (forced || window.pmAssistant.looksLikeCommand(text))) {
+        if (await operate(text, forced)) return;
+      }
       if (!count && log.querySelector(".chat-empty")) log.innerHTML = "";
       const question = text || (attachment ? t("请解释这张图。") : t("请解释这段。"));
       const u = bubble({ role: "user", content: question, figure: attachment, quote: quote && quote.text, page: quote && quote.page });
@@ -264,6 +274,42 @@ window.pmSquadLive = (() => {
       }
       scroll();
     }
+
+    // ---- the AI that operates PaperMap: an instruction becomes look-ups, a navigation and/or an operation sheet
+    let forceOperator = false;
+    async function operate(text, forced) {
+      if (!count && log.querySelector(".chat-empty")) log.innerHTML = "";
+      const u = bubble({ role: "user", content: text });
+      const wait = document.createElement("div"); wait.className = "chat-msg assistant pending";
+      wait.innerHTML = `<span class="chat-dots"><i></i><i></i><i></i></span> <span class="muted small">${esc(t("正在查找并拟操作单…"))}</span>`;
+      log.appendChild(wait); scroll();
+      input.value = ""; busy(true);
+      const A = window.pmAssistant;
+      const j = await A.post("/api/assistant", {
+        text, force: forced, store: isPage ? "page" : "paper", key, paper_id: isPage ? A.currentPaper() : pid,
+        path: location.pathname + location.search, title: document.title.replace(/ - PaperMap$/, ""),
+        selected: A.selected(), list_c: new URLSearchParams(location.search).get("c") || "",
+        model: sel.value, effort: effort(), turn: newTurn() });
+      busy(false); wait.remove();
+      if (j.ok && j.question) { u.remove(); input.value = text; return false; }  // a question: the normal chat answers it
+      if (!j.ok) { u.remove(); input.value = text; bubble({ role: "error", content: j.message || t("发送失败") }); scroll(); return true; }
+      if (j.user?.at) u.dataset.at = j.user.at;
+      bubble(j.reply); scroll();
+      if (j.navigate && j.reply.open) A.go(j.reply.open, isPage);
+      return true;
+    }
+    box._pmOperate = text => { forceOperator = true; input.value = text; send(); };
+    const savedBox = box.querySelector("[data-chat-saved]");
+    async function loadSaved() {
+      if (!savedBox) return;
+      const j = await fetch("/api/assistant/saved").then(r => r.json()).catch(() => null);
+      const rows = j?.saved || [];
+      savedBox.hidden = !rows.length;
+      savedBox.innerHTML = rows.map(r => `<button type="button" class="chip small" data-saved-text="${esc(r.text)}" title="${esc(r.text)}">⚡ ${esc(r.label)}</button>`).join("");
+    }
+    savedBox?.addEventListener("click", e => { const b = e.target.closest("[data-saved-text]"); if (b) box._pmOperate(b.dataset.savedText); });
+    document.addEventListener("pm:assistant-done", loadSaved);
+    loadSaved();
 
     // ---- agent squad from the page drawer: preview with cost, confirm, then a live card in the log
     const squadUrl = isPage ? "/api/page-chat/squad" : `/api/paper/${pid}/chat/squad`;
@@ -634,6 +680,7 @@ window.pmSquadLive = (() => {
       new ResizeObserver(() => place()).observe(fab);
     }
     fab.addEventListener("click", () => open(true));
+    window.pmOperate = text => { open(true); box._pmOperate?.(text); };
     document.getElementById("ai_drawer_close").addEventListener("click", () => open(false));
     let again = false;
     try { again = sessionStorage.getItem("pm_ai_open") === "1" || localStorage.getItem("pm_ai_drawer") === "1"; sessionStorage.removeItem("pm_ai_open"); } catch (e) { /* */ }

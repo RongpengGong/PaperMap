@@ -26,31 +26,50 @@ def settings(config) -> dict:
             "all_imports": bool(t.get("trial_all_imports", False))}
 
 
+def dest_of(pipeline, path: Path | str) -> str:
+    """Where a PDF arriving at ``path`` belongs: "trial" or "library" (without consuming anything).
+
+    Only two things start in the trial area: a download for a new-literature candidate the user sent
+    there, and PDFs dropped while the trial area is open. Everything the user imports from the main
+    window (drag and drop, the import button, Dock, add by identifier, inbox folders) joins the library.
+    """
+    key = str(path)
+    taken = pipeline.take_in_paths.get(key)
+    if taken is not None:
+        return taken[1]
+    if pipeline.import_dest.get(key) == "trial":
+        return "trial"
+    if settings(pipeline.config)["all_imports"]:  # opt-in setting, off by default
+        return "trial"
+    return "library"
+
+
 def wants(pipeline, path: Path | str, doi: str | None, paper_id: int | None = None) -> bool:
     """Should a paper registered from ``path`` start in the trial area?
 
     A download from the new-literature page also links its candidate to the paper here, so a
     candidate without a DOI is shown as taken in (and a dropped paper is not suggested again)."""
+    dest = dest_of(pipeline, path)
     taken = pipeline.take_in_paths.pop(str(path), None)
-    if taken is not None:
-        cid, dest = taken
-        if paper_id is not None:
-            from . import tracking
-
-            tracking.ensure_schema(pipeline.registry)
-            pipeline.registry.execute("UPDATE track_candidates SET status='imported', paper_id=?, decided_at=? WHERE id=?",
-                                      (paper_id, now_iso(), cid))
-        return dest == "trial"
-    if settings(pipeline.config)["all_imports"]:
-        return True
-    if doi:
+    pipeline.import_dest.pop(str(path), None)
+    if taken is not None and paper_id is not None:
         from . import tracking
 
         tracking.ensure_schema(pipeline.registry)
-        row = pipeline.registry.one("SELECT 1 FROM track_candidates WHERE doi=? AND dest='trial' AND status='wanted'",
-                                    (doi.lower(),))
-        return row is not None
-    return False
+        pipeline.registry.execute("UPDATE track_candidates SET status='imported', paper_id=?, decided_at=? WHERE id=?",
+                                  (paper_id, now_iso(), taken[0]))
+    return dest == "trial"
+
+
+def promote_on_import(pipeline, paper_id: int, path: Path | str) -> bool:
+    """A PDF imported from the main window for a trial paper brings the paper into the library."""
+    row = pipeline.registry.get_paper(paper_id)
+    if row is None or not row["trial"] or dest_of(pipeline, path) == "trial":
+        return False
+    pipeline.registry.update_paper(paper_id, trial=0)
+    pipeline.registry.log("info", "PDF imported from the main window: moved from the trial area into the library",
+                          paper_id)
+    return True
 
 
 def mark(registry: Registry, paper_id: int) -> None:
@@ -143,3 +162,70 @@ def drop(pipeline, paper_id: int) -> dict:
     reg.execute("UPDATE track_candidates SET status='dismissed', decided_at=? WHERE paper_id=? "
                 "OR (doi IS NOT NULL AND doi=?)", (now_iso(), paper_id, (row["doi"] or "").lower() or None))
     return {"ok": True}
+
+
+# ------------------------------------------------------------------ tidying up the trial area
+TIDY_GROUPS = ("worked", "read", "untouched", "awaiting")
+
+
+def tidy_groups(config, registry: Registry) -> dict[str, list[dict]]:
+    """Trial papers sorted by what the user already did with them, so a pile can be cleared in a few clicks:
+    worked (excerpts, notes or highlights: worth keeping), read (opened or marked read), untouched, awaiting (no PDF)."""
+    from . import notecards
+    from .library import notes_path
+
+    rows = [dict(r) for r in registry.query(
+        "SELECT id, title, first_author, year, journal, status, read_status, reading_page, trial_at, kb_path "
+        "FROM papers WHERE trial=1 AND status != 'ignored' ORDER BY coalesce(trial_at, created_at) DESC")]
+    counts: dict[int, dict] = {r["id"]: {"evidence": 0, "marks": 0, "notes": 0} for r in rows}
+    for table, key in (("evidence_entries", "evidence"), ("annotations", "marks")):
+        try:
+            for r in registry.query(f"SELECT paper_id, count(*) AS n FROM {table} WHERE paper_id IN "
+                                    "(SELECT id FROM papers WHERE trial=1) GROUP BY paper_id"):
+                if r["paper_id"] in counts:
+                    counts[r["paper_id"]][key] = int(r["n"])
+        except Exception:  # noqa: BLE001 - an older library without the table
+            pass
+    groups: dict[str, list[dict]] = {g: [] for g in TIDY_GROUPS}
+    for r in rows:
+        c = counts[r["id"]]
+        if r["kb_path"]:
+            try:
+                _, cards = notecards.load(notes_path(config.knowledge_dir, r["kb_path"]))
+                c["notes"] = sum(1 for card in cards if (card.get("body") or "").strip())
+            except OSError:
+                pass
+        r.update(c)
+        if c["evidence"] or c["marks"] or c["notes"]:
+            groups["worked"].append(r)
+        elif r["status"] == "awaiting_pdf":
+            groups["awaiting"].append(r)
+        elif r["read_status"] in ("reading", "read") or r["reading_page"]:
+            groups["read"].append(r)
+        else:
+            groups["untouched"].append(r)
+    return groups
+
+
+def batch(pipeline, ids: list[int], action: str) -> dict:
+    """Keep or drop many trial papers. Classification of kept papers runs one after another in the background."""
+    done, failed = [], []
+    for pid in ids:
+        try:
+            if action == "keep":
+                if organize(pipeline.registry, pid, None, promote=True):
+                    pipeline.registry.log("info", "Kept from the trial area: now in the library", pid)
+                    done.append(pid)
+            elif action == "drop":
+                drop(pipeline, pid)
+                done.append(pid)
+            else:
+                raise ValueError(action)
+        except (ValueError, LookupError, OSError) as exc:
+            failed.append({"id": pid, "message": str(exc)})
+    if action == "keep" and done:
+        def finish():
+            for pid in done:
+                _finish_keep(pipeline, pid)
+        threading.Thread(target=finish, daemon=True).start()
+    return {"ok": True, "done": done, "failed": failed}

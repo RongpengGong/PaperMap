@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}{{ _("AI 操作记录 - PaperMap") }}{% endblock %}
+{% block content %}
+<div class="assistant-page">
+  <h1>{{ _("AI 操作记录") }}</h1>
+  <p class="muted small">{{ _("在「问 AI」或 ⌘K 里让 AI 做事时，改动先列成操作单，你点「执行」才生效。这里列出每一张操作单，可以撤销其中任意一批。") }}
+    {{ _("AI 能用的指令共 {n} 条。", n=n_commands) }}</p>
+
+  <section>
+    <h2>{{ _("常用指令") }}</h2>
+    {% if saved %}
+    <ul class="assistant-list">
+      {% for s in saved %}
+      <li data-soft="saved-{{ s.id }}"><b>⚡ {{ s.label }}</b> <span class="muted small">{{ s.text }}</span>
+        <button type="button" class="link small" data-saved-delete="{{ s.id }}">{{ _("删除") }}</button></li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="muted small">{{ _("还没有。对 AI 说「把……存成常用指令」，它会出现在对话框输入栏上方，一点就执行。") }}</p>{% endif %}
+  </section>
+
+  <section>
+    <h2>{{ _("自动规则") }}</h2>
+    {% if rules %}
+    <ul class="assistant-list">
+      {% for r in rules %}
+      <li data-soft="rule-{{ r.id }}">
+        <label><input type="checkbox" data-rule-toggle="{{ r.id }}" {% if r.enabled %}checked{% endif %}> <b>{{ r.label }}</b></label>
+        <span class="muted small">{{ _("条件") }}：{{ r.cond | tojson }} · {{ r.steps | map(attribute='cmd') | join(', ') }} · {{ _("已执行 {n} 次", n=r.runs) }}</span>
+        <button type="button" class="link small" data-rule-delete="{{ r.id }}">{{ _("删除") }}</button>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="muted small">{{ _("还没有。比如对 AI 说「以后导入的空间转录组论文自动加进项目 X」。每次自动执行都会在下面留一张操作单，可以撤销。") }}</p>{% endif %}
+  </section>
+
+  <section>
+    <h2>{{ _("操作单") }}</h2>
+    {% if not sheets %}<p class="muted small">{{ _("还没有操作单。") }}</p>{% endif %}
+    <div class="assistant-sheets">
+      {% for s in sheets %}
+      <div class="assistant-sheet-row" data-soft="sheet-{{ s.id }}">
+        <div class="small muted">#{{ s.id }} · {{ s.created_at[:16].replace('T', ' ') }} · {% if s.source == 'rule' %}{{ _("自动规则") }}{% else %}{{ _("你的指令") }}{% endif %}：{{ s.request }}</div>
+        <div class="ai-sheet-mount" data-sheet='{{ s | tojson | forceescape }}'></div>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+</div>
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+  const t = s => (window.t ? window.t(s) : s);
+  for (const m of document.querySelectorAll(".ai-sheet-mount")) {
+    try { m.replaceWith(window.pmAssistant.sheet(JSON.parse(m.dataset.sheet))); } catch (e) { /* an old sheet */ }
+  }
+  const post = (u, b) => window.pmAssistant.post(u, b);
+  document.addEventListener("click", async e => {
+    const d = e.target.closest("[data-saved-delete]"), r = e.target.closest("[data-rule-delete]");
+    if (d) { await post(`/api/assistant/saved/${d.dataset.savedDelete}/delete`, {}); d.closest("li").remove(); }
+    if (r && await window.pmDialog(t("删除这条自动规则？"), { okText: t("删除"), danger: true }) !== null) {
+      await post(`/api/assistant/rules/${r.dataset.ruleDelete}`, { delete: true }); r.closest("li").remove();
+    }
+  });
+  document.addEventListener("change", e => {
+    const c = e.target.closest("[data-rule-toggle]");
+    if (c) post(`/api/assistant/rules/${c.dataset.ruleToggle}`, { enabled: c.checked });
+  });
+});
+</script>
+{% endblock %}

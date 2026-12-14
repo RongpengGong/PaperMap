@@ -77,7 +77,23 @@ def title_similarity(ref_title: str, pdf_title: str, first_page_text: str) -> fl
     score = fuzz.token_sort_ratio(a, _norm_text(pdf_title)) if pdf_title else 0.0
     if len(a) >= 25 and first_page_text:
         score = max(score, fuzz.partial_ratio(a, _norm_text(first_page_text[:4000])))
+    elif len(a) >= 8 and first_page_text:
+        # A short title ("Slit-Robo signaling") is too short for a partial match against the page,
+        # but it stands on a line of its own near the top of page 1.
+        for line in first_page_text[:3000].splitlines()[:40]:
+            if _norm_text(line) == a:
+                return 100.0
     return float(score)
+
+
+class NeedsConfirm(ValueError):
+    """A check on a PDF the user chose by hand failed. The user's choice wins: the message says what
+    looks wrong, and the same request with ``force`` goes ahead (2026-12-14)."""
+
+    def __init__(self, message: str, kind: str, other_id: int | None = None):
+        super().__init__(message)
+        self.kind = kind
+        self.other_id = other_id
 
 
 class Pipeline:
@@ -108,6 +124,10 @@ class Pipeline:
         self._taxonomy_sig: tuple | None = None
         # Downloads from the new-literature page: path -> (candidate id, "trial" / "library")
         self.take_in_paths: dict[str, tuple[int, str]] = {}
+        # PDFs dropped while the trial area was open: path -> "trial" (everything else joins the library)
+        self.import_dest: dict[str, str] = {}
+        # PDFs imported from the main window that belong to a paper in the trash: path -> paper id
+        self.trash_hits: dict[str, int] = {}
 
     # ------------------------------------------------------------------ files
     def handle_path(self, path: str | Path) -> str:
@@ -115,7 +135,10 @@ class Pipeline:
         p = Path(path).expanduser().resolve()
         with self._lock:
             try:
-                outcome = self._handle_path(p)
+                try:
+                    outcome = self._handle_path(p)
+                finally:
+                    self.import_dest.pop(str(p), None)
                 if outcome in ("known", "duplicate_file", "duplicate_doi", "duplicate_title", "same_work") \
                         and library._is_within(p, self.config.imported_dir):
                     row = self.registry.one(
@@ -146,11 +169,14 @@ class Pipeline:
         if row is not None and row["paper_id"] is not None:
             if register_only:
                 return "existing"
+            if (hit := self._trash_hit(row["paper_id"], p)) is not None:
+                return hit
             new_path = row["path"] != str(p) and str(p) not in self.registry.paper_file_paths(row["paper_id"])
             self.registry.upsert_file(sha, str(p), st.st_size, st.st_mtime, row["paper_id"])
             if new_path:
                 self.registry.log("info", f"Same file at a new path (no reprocessing): {p}", row["paper_id"])
                 self._refresh_card(row["paper_id"])
+            self._import_promote(row["paper_id"], p)
             return self._resume_if_pending(row["paper_id"]) or "duplicate_file"
 
         info = read_info(p, cache=ocr.cache_for(p, self.config.data_dir))
@@ -179,6 +205,8 @@ class Pipeline:
 
         if verified is None:
             if candidates:
+                if not register_only and (matched := self._match_waiting(candidates, p, sha, st, info)) is not None:
+                    return matched
                 return self._doi_unverified(p, sha, st, info, candidates)
             return self._no_doi(p, sha, st, info, register_only=register_only)
 
@@ -189,9 +217,13 @@ class Pipeline:
         if existing is not None:
             if register_only:
                 return "existing"
+            if (hit := self._trash_hit(existing["id"], p)) is not None:
+                return hit
             if existing["status"] == "awaiting_pdf":  # the PDF a taken-in paper was waiting for
                 self._fill_awaiting(existing["id"], p, sha, st, verified, meta)
+                self._import_promote(existing["id"], p)
                 return self.process_paper(existing["id"])
+            self._import_promote(existing["id"], p)
             if self._is_other_version(existing, verified):
                 # e.g. the published DOI was already known from the preprint's "is-preprint-of" link
                 return self._attach_version(existing, verified, meta, p, sha, st)
@@ -290,7 +322,7 @@ class Pipeline:
             return False
         return self.registry.one("SELECT 1 FROM files WHERE paper_id=?", (paper["id"],)) is not None
 
-    def replace_pdf(self, paper_id: int, src: Path) -> dict:
+    def replace_pdf(self, paper_id: int, src: Path, *, force: bool = False) -> dict:
         """The user's own PDF becomes the version shown for this paper (CLAUDE.md §16.3).
 
         The old PDF stays in the folder as another version, so excerpts and highlights keep opening
@@ -298,15 +330,24 @@ class Pipeline:
         put to the user, as when a published version arrives by import."""
         from . import versions
 
+        row = self.registry.get_paper(paper_id)
+        if row is not None and row["status"] == "awaiting_pdf":  # no PDF yet: replacing = adding it
+            self.attach_pdf(paper_id, src, force=force)
+            return {"attached": True, "file_id": None, "kind": "", "doi": row["doi"], "to_check": 0}
         with self._lock:
             row = self.registry.get_paper(paper_id)
             if row is None or not row["kb_path"] or row["kb_path"].count("/") < 2:
-                raise ValueError("请先完成这篇论文的导入。")
+                raise ValueError("这篇论文还在处理中，请等它处理完再换 PDF。")
             sha = document_revision(src)
             known = self.registry.file_by_sha(sha)
+            moved_from = None
             if known is not None and known["paper_id"] not in (None, paper_id):
                 other = self.registry.get_paper(known["paper_id"])
-                raise ValueError(f"这个 PDF 已是另一篇论文的文件：{(other['title'] if other else '')[:80]}")
+                if not force:
+                    raise NeedsConfirm(
+                        f"这个 PDF 现在是另一篇论文《{(other['title'] if other else '')[:80]}》的文件。"
+                        "移到这篇以后，那一篇就不再有这个 PDF。", "move", known["paper_id"])
+                moved_from = known["paper_id"]
             versions.ensure_schema(self.registry)
             pref = versions.preferred(self.config.knowledge_dir, self.registry, paper_id)
             first = self.registry.one("SELECT id FROM files WHERE paper_id=? ORDER BY id LIMIT 1", (paper_id,))
@@ -327,13 +368,18 @@ class Pipeline:
             if verified and doimod.normalize(verified) not in own:
                 related = self._find_related_work(meta or {})
                 if related is None or related["id"] != paper_id:
-                    raise ValueError(f"这个 PDF 的 DOI 是 {verified}，不是这篇论文。要作为新论文收录，请用「导入 PDF」。")
+                    if not force:
+                        raise NeedsConfirm(
+                            f"这个 PDF 的 DOI 是 {verified}，和这篇论文的 DOI 不一样。"
+                            "如果它是另一篇论文，请改用「导入 PDF」。", "doi")
+                    verified, meta = None, None  # the user says it is this paper: keep the paper's own DOI
             old_meta = json.loads(row["meta_json"] or "{}")
             old_kind_row = self.registry.one("SELECT kind, doi FROM pdf_versions WHERE file_id=?", (old_fid,)) if old_fid else None
             old_kind = old_kind_row["kind"] if old_kind_row else ("preprint" if old_meta.get("type") == "posted-content" else "published")
             kind = ("preprint" if meta.get("type") == "posted-content" else "published") if meta else "published"
-            if kind == "preprint" and old_kind == "published":
-                raise ValueError("这个 PDF 是预印本，而现在显示的是正式发表版；预印本不能替换正式版。")
+            if kind == "preprint" and old_kind == "published" and not force:
+                raise NeedsConfirm("这个 PDF 是预印本，而现在显示的是正式发表版。替换后默认显示预印本，"
+                                   "正式版仍保留为另一个版本。", "preprint")
             new_doi = verified or (row["doi"] if kind == old_kind or old_meta.get("type") != "posted-content" else None)
 
             # file the PDF: a managed copy in the imported folder, moved into the paper's folder below
@@ -356,9 +402,11 @@ class Pipeline:
             if old_fid is not None:
                 versions.register(self.registry, paper_id, old_fid, old_kind,
                                   old_kind_row["doi"] if old_kind_row else row["doi"])
-            # newest of its kind is shown by default
             self.registry.execute("DELETE FROM pdf_versions WHERE file_id=?", (fid,))
             versions.register(self.registry, paper_id, fid, kind, new_doi)
+            versions.pick(self.registry, paper_id, fid)  # the user's choice is shown by default
+            if moved_from is not None:
+                self._after_pdf_moved_away(moved_from, paper_id)
             if meta and kind == "published" and old_meta.get("type") == "posted-content":
                 self.registry.update_paper(
                     paper_id, doi=verified, title=meta.get("title"), year=meta.get("year"),
@@ -402,7 +450,7 @@ class Pipeline:
         self.registry.update_paper(paper_id, **fields)
         self.registry.log("info", f"PDF added for a paper that was waiting for it: {p.name}", paper_id)
 
-    def attach_pdf(self, paper_id: int, src: Path) -> None:
+    def attach_pdf(self, paper_id: int, src: Path, *, force: bool = False) -> None:
         """The user picks the PDF for a paper that is waiting for one (no free copy was found).
         Checks it is this paper (a DOI on the PDF must be one of the paper's) and files a managed copy;
         ``process_attached`` then writes the card. Raises ValueError with a message for the user."""
@@ -416,14 +464,19 @@ class Pipeline:
                 raise ValueError("这篇论文已经有 PDF 了；要换成别的 PDF，请在阅读器里右键「用另一个 PDF 替换」。")
             sha = document_revision(src)
             known = self.registry.file_by_sha(sha)
+            moved_from = None
             if known is not None and known["paper_id"] not in (None, paper_id):
                 other = self.registry.get_paper(known["paper_id"])
-                raise ValueError(f"这个 PDF 已是另一篇论文的文件：{(other['title'] if other else '')[:80]}")
+                if not force:
+                    raise NeedsConfirm(
+                        f"这个 PDF 现在是另一篇论文《{(other['title'] if other else '')[:80]}》的文件。"
+                        "移到这篇以后，那一篇就不再有这个 PDF。", "move", known["paper_id"])
+                moved_from = known["paper_id"]
             info = read_info(src, cache=ocr.cache_for(src, self.config.data_dir))
             if info.error:
                 raise ValueError("无法读取这个 PDF，请检查文件是否损坏或加密。")
-            if info.is_supplement:
-                raise ValueError("这个 PDF 看起来是补充材料，不是论文正文。")
+            if info.is_supplement and not force:
+                raise NeedsConfirm("这个 PDF 看起来是补充材料，不是论文正文。", "supplement")
             candidates = doimod.rank_candidates(doimod.from_pdf_metadata(info.info, info.xmp),
                                                 doimod.from_pages(info.first_pages), doimod.from_filename(src))
             try:
@@ -435,19 +488,44 @@ class Pipeline:
             if verified and own and doimod.normalize(verified) not in own:
                 related = self._find_related_work(meta or {})
                 if related is None or related["id"] != paper_id:
-                    raise ValueError(f"这个 PDF 的 DOI 是 {verified}，不是这篇论文。")
+                    if not force:
+                        raise NeedsConfirm(f"这个 PDF 的 DOI 是 {verified}，和这篇论文的 DOI 不一样。", "doi")
+                    verified, meta = None, None  # the user says it is this paper
             if verified and not own:  # a paper known only by PMID or title: the PDF's DOI must not be another paper's
                 other = self.registry.paper_by_doi(verified)
                 if other is not None and other["id"] != paper_id:
-                    raise ValueError(f"这个 PDF 是库里另一篇论文：{(other['title'] or '')[:80]}")
-            if not verified and row["title"] and info.title_guess and \
+                    if not force:
+                        raise NeedsConfirm(f"这个 PDF 的 DOI 属于库里另一篇论文《{(other['title'] or '')[:80]}》。",
+                                           "doi", other["id"])
+                    verified, meta = None, None
+            if not verified and not force and row["title"] and info.title_guess and \
                     title_similarity(row["title"], info.title_guess, info.first_pages_text) < 60:
-                raise ValueError("这个 PDF 的题目和这篇论文对不上，请检查是否选错了文件。")
+                raise NeedsConfirm("这个 PDF 的题目和这篇论文对不上，可能选错了文件。", "title")
+            if moved_from is not None:
+                self.registry.execute("UPDATE files SET paper_id=? WHERE id=?", (paper_id, known["id"]))
+                self._after_pdf_moved_away(moved_from, paper_id)
             self.config.imported_dir.mkdir(parents=True, exist_ok=True)
             dest = self.config.imported_dir / f"{sha[:16]}.pdf"
             if not dest.exists():
                 clone_copy(src, dest)
             self._fill_awaiting(paper_id, dest, sha, dest.stat(), verified, meta)
+
+    def _after_pdf_moved_away(self, other_id: int, to_id: int) -> None:
+        """The user moved a PDF from ``other_id`` to ``to_id``. A stray record that an earlier import of this
+        PDF created (DOI to confirm, error, no card) is folded into ``to_id``; a paper with a card that has no
+        PDF left waits for one."""
+        other = self.registry.get_paper(other_id)
+        if other is None or self.registry.one("SELECT 1 FROM files WHERE paper_id=?", (other_id,)):
+            if other is not None:
+                self._refresh_card(other_id)
+            return
+        if not other["card_json"] and other["status"] in ("doi_unverified", "error", "skipped_supplement", "new"):
+            self.registry.merge_duplicate_paper(other_id, to_id)
+            self.registry.log("info", f"Record #{other_id} (made by an earlier import of this PDF) merged into this paper",
+                              to_id)
+            return
+        self.registry.update_paper(other_id, status="awaiting_pdf", status_detail=f"PDF moved to paper #{to_id}")
+        self.registry.log("info", f"Its PDF was moved to paper #{to_id} by the user", other_id)
 
     def process_attached(self, paper_id: int) -> str:
         with self._lock:
@@ -473,6 +551,66 @@ class Pipeline:
                               f"New {kind} version of paper #{pid}: {stats.get('same', 0) + stats.get('moved', 0)} "
                               f"excerpt(s) unchanged, {changed} to check" + (", abstract changed" if "abstract" in stats else ""), pid)
 
+    def _trash_hit(self, paper_id: int, p: Path) -> str | None:
+        """A PDF the user imported from the main window belongs to a deleted paper.
+
+        Inbox folders stay silent (a deleted paper is never imported again, CLAUDE.md §15.7), but a PDF
+        the user dropped in by hand is not swallowed: the managed copy is removed (the paper's own PDF is
+        in the trash with it) and the import result offers to restore the paper."""
+        row = self.registry.get_paper(paper_id)
+        if row is None or row["status"] != "ignored" or not library._is_within(p, self.config.imported_dir):
+            return None
+        if not row["trash_path"]:
+            # The trash was emptied, so there is nothing to restore: the user's own import wins and the
+            # paper is processed again with this PDF.
+            from . import trial
+
+            self.registry.update_paper(paper_id, status="new", kb_path=None, deleted_status=None,
+                                       status_detail="Imported again by the user after the trash was emptied",
+                                       **({"trial": 0} if trial.dest_of(self, p) == "library" else {}))
+            self.registry.log("info", f"Imported again after the trash was emptied: {p.name}", paper_id)
+            return None
+        self.registry.execute("DELETE FROM file_paths WHERE path=?", (str(p),))
+        p.unlink(missing_ok=True)
+        self.trash_hits[str(p)] = paper_id
+        if len(self.trash_hits) > 200:
+            self.trash_hits.pop(next(iter(self.trash_hits)))
+        self.registry.log("warning", f"This PDF belongs to a deleted paper (in the trash); restore it to use it: {p.name}",
+                          paper_id)
+        return "in_trash"
+
+    def _import_promote(self, paper_id: int, p: Path) -> None:
+        """A PDF imported from the main window for a paper in the trial area brings it into the library."""
+        from . import trial
+
+        row = self.registry.get_paper(paper_id)
+        if row is None or not row["trial"] or row["status"] == "ignored" or trial.dest_of(self, p) == "trial":
+            return
+        if row["status"] == "done":
+            trial.keep(self, paper_id)  # classification waits for this import (same lock)
+        else:
+            trial.promote_on_import(self, paper_id, p)  # classified when its card is written
+
+    def _match_waiting(self, candidates, p: Path, sha: str, st, info) -> str | None:
+        """The DOI printed on the PDF is that of a paper waiting for its PDF: this is the PDF it waits for,
+        even when the title check failed (a header line taken for the title, a very short title).
+        A DOI guessed only from the file name is not enough."""
+        for cand in candidates[:5]:
+            if cand.source == "filename":
+                continue
+            row = self.registry.paper_by_doi(cand.doi)
+            if row is None:
+                continue
+            if (hit := self._trash_hit(row["id"], p)) is not None:
+                return hit
+            if row["status"] != "awaiting_pdf":
+                return None
+            self._fill_awaiting(row["id"], p, sha, st, cand.doi, None)
+            self.registry.log("info", f"Matched by the DOI printed on the PDF ({cand.doi}): {p.name}", row["id"])
+            self._import_promote(row["id"], p)
+            return self.process_paper(row["id"])
+        return None
+
     def _doi_unverified(self, p: Path, sha: str, st, info, candidates) -> str:
         best = candidates[0]
         pid = self.registry.create_paper(
@@ -491,6 +629,9 @@ class Pipeline:
                 if fuzz.token_sort_ratio(_norm_text(row["title"]), _norm_text(title)) >= 95:
                     if register_only:
                         return "existing"
+                    if (hit := self._trash_hit(row["id"], p)) is not None:
+                        return hit
+                    self._import_promote(row["id"], p)
                     self.registry.upsert_file(sha, str(p), st.st_size, st.st_mtime, row["id"])
                     self.registry.log("info", f"No-DOI duplicate of paper #{row['id']} by title: {p.name}", row["id"])
                     self._refresh_card(row["id"])
@@ -505,6 +646,10 @@ class Pipeline:
     # ------------------------------------------------------------- LLM step
     def _resume_if_pending(self, paper_id: int) -> str | None:
         row = self.registry.get_paper(paper_id)
+        if row is not None and row["status"] == "awaiting_pdf" and \
+                self.registry.one("SELECT 1 FROM files WHERE paper_id=?", (paper_id,)):
+            self.registry.update_paper(paper_id, status="new", status_detail=None)  # its PDF arrived another way
+            row = self.registry.get_paper(paper_id)
         if row is not None and row["status"] in ("new", "extracting"):
             outcome = self.process_paper(paper_id)
             return None if outcome == "held" else outcome
@@ -611,6 +756,13 @@ class Pipeline:
         self.reindex(paper_id)
         if not in_trial:
             self._match_gaps(paper_id)
+            try:  # the researcher's automatic rules (CLAUDE.md §21), each run an undoable sheet
+                from .assistant import batches as ai_batches
+                from .assistant import cmd_change, cmd_costly, cmd_open, cmd_read  # noqa: F401
+
+                ai_batches.on_new_paper(self, paper_id)
+            except Exception:  # noqa: BLE001
+                log.exception("automatic rules failed")
         threading.Thread(target=self._fetch_citations, args=(paper_id,), daemon=True).start()
         try:
             if source_pdf is None:
@@ -622,7 +774,8 @@ class Pipeline:
 
     def _refresh_card(self, paper_id: int) -> None:
         row = self.registry.get_paper(paper_id)
-        if row is None or not row["card_json"]:
+        # a deleted paper's folder is in the trash: writing its card again would block restoring it
+        if row is None or not row["card_json"] or row["status"] == "ignored":
             return
         meta = json.loads(row["meta_json"] or "{}")
         meta["doi"] = row["doi"]
@@ -961,6 +1114,8 @@ class Pipeline:
 
             self._jobs = JobRunner(self.registry, {"translate": self._job_translate, "skill": self._job_skill,
                                                    "recard": lambda j, _: recard.run_job(self, j),
+                                                   # after the user corrected the metadata: same language, new card
+                                                   "recard_meta": lambda j, _: recard.run_job(self, j, force=True),
                                                    "zotero": self._job_zotero, "update": self._job_update,
                                                    "mobile_import": lambda j, _: mobile_work.import_pdf(self, j),
                                                    "mobile_card": lambda j, _: mobile_work.make_card(self, j)})
@@ -1262,11 +1417,24 @@ class Pipeline:
                 if not d:
                     raise ValueError("not a valid DOI")
                 existing = self.registry.paper_by_doi(d)
+                if existing is not None and existing["id"] == paper_id:
+                    existing = None  # the user already typed this DOI into the paper's own record
                 if existing is not None:
+                    if existing["status"] == "ignored":
+                        raise ValueError("这个 DOI 对应的论文在回收站里。请先在论文列表「已删除」中恢复它，再把 PDF 拖进来。")
+                    from_main = not row["trial"]
                     self.registry.merge_duplicate_paper(paper_id, existing["id"])
                     self.registry.log("info", f"User-confirmed DOI {d} is already in the library; files merged", existing["id"])
+                    if existing["trial"] and from_main:  # imported from the main window: it joins the library
+                        if existing["status"] == "done":
+                            from . import trial
+
+                            trial.keep(self, existing["id"])
+                        else:
+                            self.registry.update_paper(existing["id"], trial=0)
                     self._refresh_card(existing["id"])
-                    return "duplicate_doi"
+                    # a paper that was waiting for its PDF now has it: write its card
+                    return self._resume_if_pending(existing["id"]) or "duplicate_doi"
                 meta = self.metadata.lookup(d)
                 if not meta:
                     raise ValueError(f"DOI {d} was not found in Crossref/OpenAlex")

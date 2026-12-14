@@ -105,6 +105,7 @@
     <button name="action" value="use">{{ _("使用这个 DOI") }}</button>
     <button name="action" value="nodoi" class="secondary">{{ _("按无 DOI 处理") }}</button>
     <button name="action" value="ignore" class="secondary">{{ _("忽略此文件") }}</button>
+    <button type="button" class="secondary" data-action="edit-meta" data-paper="{{ p.id }}" title="{{ _("连同题目、作者、年份等一起改") }}">{{ _("编辑信息…") }}</button>
   </form>
 </div>
 {% else %}<p class="muted" data-soft="doi-empty">{{ _("没有。") }}</p>{% endfor %}

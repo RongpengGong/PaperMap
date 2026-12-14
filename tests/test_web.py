@@ -143,7 +143,9 @@ def test_import_upload_panel_pdf_notes(config, registry, pdfs):
     data = pdfs["paper"].read_bytes()
     r = c.post("/api/import", data={"csrf": tok},
                files=[("files", ("my paper.pdf", data, "application/pdf")), ("files", ("notes.txt", b"x", "text/plain"))])
-    assert r.json() == {"ok": True, "count": 1, "skipped": 1}
+    j = r.json()
+    assert {k: j[k] for k in ("ok", "count", "skipped", "dest")} == {"ok": True, "count": 1, "skipped": 1, "dest": "library"}
+    assert j["token"]
     for _ in range(100):
         rows = registry.list_papers()
         if rows and rows[0]["status"] == "done" and rows[0]["kb_path"] and not list(config.imported_dir.glob("*.pdf")):

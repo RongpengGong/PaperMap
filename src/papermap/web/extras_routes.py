@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import os
 import shutil
+import threading
 from datetime import datetime, timezone
 
-from fastapi import Request
+from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse
 
 from .. import appupdate, demo, feedback
@@ -124,8 +125,8 @@ def mount_extras(app, config, registry, pipeline, render, tr, fname, check_csrf=
     def status_page(request: Request):
         checks: list[dict] = []
 
-        def add(group, label, level, detail, link=""):
-            checks.append({"group": group, "label": label, "level": level, "detail": detail, "link": link})
+        def add(group, label, level, detail, link="", fix=""):
+            checks.append({"group": group, "label": label, "level": level, "detail": detail, "link": link, "fix": fix})
 
         # model
         ready = config.model_ready()
@@ -149,6 +150,21 @@ def mount_extras(app, config, registry, pipeline, render, tr, fname, check_csrf=
                 f"{indexed} / {n_done} {tr('篇已建索引')}" + ("" if indexed >= n_done else " · " + tr("后台会补上")), "/search")
         except Exception:  # noqa: BLE001
             pass
+        # papers that stopped moving, each with its fix
+        from .. import stuck
+
+        st = stuck.report(registry, config)
+        n_proc, n_wait = len(st["processing"]), len(st["awaiting"])
+        add(tr("文献库"), tr("卡在生成卡片"), "warn" if n_proc else "ok",
+            f"{n_proc} {tr('篇超过 1 小时没有进展')}" if n_proc else tr("没有"), fix="processing" if n_proc else "")
+        add(tr("文献库"), tr("有 PDF 却标着缺 PDF"), "warn" if n_wait else "ok",
+            f"{n_wait} {tr('篇')}" if n_wait else tr("没有"), fix="awaiting" if n_wait else "")
+        if st["copies"]:
+            add(tr("文献库"), tr("已删除论文的多余 PDF 副本"), "warn",
+                f"{st['copies']} {tr('个')} · {st['copies_mb']:.1f} MB · {tr('每篇保留一份，恢复时仍可用')}", fix="copies")
+        n_unv = registry.one("SELECT count(*) AS n FROM papers WHERE status='doi_unverified'")["n"]
+        if n_unv:
+            add(tr("文献库"), tr("DOI 待确认"), "warn", f"{n_unv} {tr('篇')}", "/review#rv-doi")
         db = config.db_path
         wal = db.with_name(db.name + "-wal")
         size = db.stat().st_size + (wal.stat().st_size if wal.exists() else 0)
@@ -190,6 +206,15 @@ def mount_extras(app, config, registry, pipeline, render, tr, fname, check_csrf=
             f"{running} {tr('个进行中')} · {failed} {tr('个最近 7 天失败')}")
         errors = registry.one("SELECT count(*) AS n FROM events WHERE level='error' AND created_at > datetime('now', '-7 days')")["n"]
         add(tr("后台任务"), tr("错误日志"), "warn" if errors else "ok", f"{errors} {tr('条最近 7 天的错误')}", "/events")
+        from .. import perfmon
+
+        pm = perfmon.summary()
+        if pm["running"]:
+            detail = (f"{pm['count']} {tr('次超过 0.1 秒')} · {tr('最长')} {pm['worst']} ms" if pm["count"]
+                      else tr("最近 1 小时没有卡顿"))
+            if pm["top"]:
+                detail += " · " + tr("多发生在") + " " + "; ".join(w for w, _ in pm["top"][:3])
+            add(tr("后台任务"), tr("界面流畅度"), "warn" if pm["worst"] >= 500 or pm["count"] >= 20 else "ok", detail)
         upd = appupdate.state(config)
         if appupdate.enabled(config):
             add(tr("版本"), "PaperMap", "warn" if upd["newer"] else "ok",
@@ -202,6 +227,20 @@ def mount_extras(app, config, registry, pipeline, render, tr, fname, check_csrf=
         for c in checks:
             groups.setdefault(c["group"], []).append(c)
         return render(request, "status.html", groups=groups, worst=worst)
+
+    @app.post("/api/status/fix")
+    async def status_fix(request: Request):
+        from .. import stuck
+
+        body = await request.json()
+        check_csrf(str(body.get("csrf", "")))
+        kind = str(body.get("kind", ""))
+        if kind not in stuck.KINDS:
+            raise HTTPException(400)
+        if kind == "copies":
+            return {"ok": True, "fixed": stuck.fix(pipeline, kind)}
+        threading.Thread(target=stuck.fix, args=(pipeline, kind), daemon=True).start()
+        return {"ok": True, "started": True}
 
     # ------------------------------------------------------------ update check
     @app.get("/api/update")

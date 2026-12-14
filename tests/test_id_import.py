@@ -73,6 +73,8 @@ def test_add_by_id_downloads_open_access_and_queues_the_rest(config, registry, p
     wanted = registry.one("SELECT * FROM track_candidates WHERE doi='10.1234/closed'")
     assert wanted["status"] == "imported" and st["111"]["paper_id"] == wanted["paper_id"]
     assert registry.get_paper(wanted["paper_id"])["status"] == "awaiting_pdf"
+    # added by hand from the main window: the library, not the trial area (the setting says trial)
+    assert registry.get_paper(wanted["paper_id"])["trial"] == 0
     # pasting the same DOI again finds the paper waiting for its PDF
     again = id_import.add_one(pipe, "pmid", "111")
     assert again["status"] == "already" and again["paper_id"] == wanted["paper_id"]

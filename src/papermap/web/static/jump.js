@@ -2,7 +2,9 @@
 (() => {
   const t = s => (window.t ? window.t(s) : s);
   const esc = s => String(s || "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-  const KIND = { page: "页面", paper: "论文", field: "学科", question: "问题", tool: "工具", handbook: "手册" };
+  const KIND = { page: "页面", paper: "论文", field: "学科", question: "问题", tool: "工具", handbook: "手册", ai: "AI" };
+  // The last row always offers the instruction to the AI that operates PaperMap (CLAUDE.md §21).
+  const aiItem = q => (q && window.pmOperate ? [{ kind: "ai", label: t("让 AI 做：") + q, hint: t("先列操作单，你点执行才改"), text: q }] : []);
   function pages() {
     const links = new Map();
     for (const a of document.querySelectorAll(".sidebar .nav a[href], .sidebar .settings-nav a[href]")) {
@@ -31,7 +33,11 @@
     }
     function close() { cancel(); root.remove(); closeDialog = null; }
     closeDialog = close;
-    function go(i) { const it = items[i]; if (it) { close(); location.href = it.url; } }
+    function go(i) {
+      const it = items[i]; if (!it) return;
+      close();
+      if (it.kind === "ai") window.pmOperate(it.text); else location.href = it.url;
+    }
     function draw(waiting = false) {
       list.innerHTML = items.length ? items.map((it, i) => `<li class="${i === sel ? "on" : ""}" data-i="${i}"><span class="jump-kind">${esc(t(KIND[it.kind] || it.kind))}</span>`
         + `<span class="jump-label">${esc(it.label)}</span><span class="jump-hint">${esc(it.hint)}</span></li>`).join("")
@@ -51,7 +57,7 @@
       } catch { /* local pages still work offline */ }
       if (controller.signal.aborted) return;
       request = null;
-      items = q ? [...items, ...remote] : [...remote, ...navigation];
+      items = q ? [...items.filter(i => i.kind !== "ai"), ...remote, ...aiItem(q)] : [...remote, ...navigation];
       draw();
       if (enterPending) go(sel);
     }
@@ -59,7 +65,7 @@
       // Retire the previous results on input, not when the next debounce expires.
       cancel();
       const low = input.value.trim().toLowerCase();
-      items = low && !e.isComposing ? navigation.filter(p => p.label.toLowerCase().includes(low) || p.url.includes(low)) : [];
+      items = low && !e.isComposing ? [...navigation.filter(p => p.label.toLowerCase().includes(low) || p.url.includes(low)), ...aiItem(input.value.trim())] : [];
       sel = 0; draw(true);
       if (!e.isComposing) timer = setTimeout(search, 120);
     }

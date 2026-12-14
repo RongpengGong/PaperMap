@@ -205,6 +205,23 @@ def mount_tracking(app, config, registry, pipeline, render, csrf_token):
         check(body)
         return {"ok": True, "started": tracking_translate.start(pipeline)}
 
+    @app.get("/trial/tidy", response_class=HTMLResponse)
+    def trial_tidy(request: Request):
+        return render(request, "trial_tidy.html", groups=trial.tidy_groups(config, registry))
+
+    @app.post("/api/trial/batch")
+    def trial_batch(body: dict):
+        check(body)
+        ids = [int(i) for i in body.get("ids") or [] if str(i).isdigit()][:1000]
+        action = str(body.get("action", ""))
+        if action not in ("keep", "drop") or not ids:
+            return {"ok": False, "message": msg(ValueError("没有选中论文"))}
+        if action == "drop" and not body.get("confirm"):
+            n = sum(trial.evidence_count(registry, i) for i in ids)
+            if n:
+                return {"ok": False, "confirm": True, "evidence": n}
+        return trial.batch(pipeline, ids, action)
+
     @app.post("/api/trial/{paper_id}/keep")
     def trial_keep(paper_id: int, body: dict):
         check(body)

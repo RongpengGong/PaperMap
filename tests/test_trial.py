@@ -4,6 +4,8 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi.testclient import TestClient
 
+from pathlib import Path
+
 import pytest
 
 from papermap import digest, evidence, tracking, tracking_translate, trial
@@ -115,7 +117,9 @@ def test_direct_and_setting_and_dragged_later(config, registry, pdfs, monkeypatc
         trial.drop(pipe, row["id"])
 
 
-def test_wanted_candidate_dragged_in_later_goes_to_trial(config, registry, pdfs, monkeypatch):
+def test_pdf_for_a_waiting_trial_paper_from_the_main_window_joins_the_library(config, registry, pdfs, monkeypatch):
+    """Rule (2026-12-14): only the trial area keeps trial papers; a PDF the user imports from the
+    main window for a paper waiting in the trial area brings that paper into the library."""
     c, pipe, comp = setup(config, registry, pdfs, monkeypatch)
     cid = add_candidate(registry)
     registry.execute("UPDATE track_candidates SET oa_urls_json='[]', doi=? WHERE id=?", (OWN_DOI.lower(), cid))
@@ -127,7 +131,20 @@ def test_wanted_candidate_dragged_in_later_goes_to_trial(config, registry, pdfs,
     assert pipe.handle_path(pdfs["paper"]) == "processed"  # the user drags the PDF in
     row = registry.paper_by_doi(OWN_DOI)
     assert row["id"] == waiting["id"] and row["status"] == "done" and row["kb_path"]
-    assert row["trial"] == 1 and comp.classify_calls == 0
+    assert row["trial"] == 0 and comp.classify_calls == 1
+
+
+def test_pdf_dropped_in_the_trial_area_stays_there(config, registry, pdfs, monkeypatch):
+    c, pipe, comp = setup(config, registry, pdfs, monkeypatch)
+    cid = add_candidate(registry)
+    registry.execute("UPDATE track_candidates SET oa_urls_json='[]', doi=? WHERE id=?", (OWN_DOI.lower(), cid))
+    monkeypatch.setattr(tracking, "expand_urls", lambda urls: [])
+    tracking.take_in(pipe, cid)
+    pipe.import_dest[str(Path(pdfs["paper"]).resolve())] = "trial"
+    assert pipe.handle_path(pdfs["paper"]) == "processed"
+    row = registry.paper_by_doi(OWN_DOI)
+    assert row["status"] == "done" and row["trial"] == 1 and comp.classify_calls == 0
+    assert not pipe.import_dest
 
 
 def test_setting_all_imports(config, registry, pdfs):

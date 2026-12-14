@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}{{ _("整理试读区 - PaperMap") }}{% endblock %}
+{% block content %}
+<div class="tidy-page" data-csrf="{{ csrf }}">
+<h2>{{ _("整理试读区") }}</h2>
+<p class="muted">{{ _("按你对每篇做过什么分成几组。勾选后一次收录到文献库或丢掉；丢掉的论文进回收站，可以恢复，同一篇以后也不会再被推荐。") }}</p>
+{% set titles = {
+  'worked': (_("有摘录、笔记或标注"), _("你在这些论文上花过功夫，建议收录。")),
+  'read': (_("读过或在读"), _("打开读过，但没留下摘录或笔记。")),
+  'untouched': (_("还没打开过"), _("收进来以后没读过。不需要的可以直接丢掉。")),
+  'awaiting': (_("缺 PDF"), _("还没有全文。可以收录（以后再补 PDF），也可以丢掉。")),
+} %}
+{% set total = groups.values()|map('length')|sum %}
+{% if not total %}<p class="muted" data-soft="tidy-empty">{{ _("试读区是空的。") }}</p>{% endif %}
+{% for g, rows in groups.items() if rows %}
+<section class="card tidy-group" data-soft="tidy-{{ g }}" data-group="{{ g }}">
+  <header class="tidy-head">
+    <label><input type="checkbox" data-all {% if g == 'worked' %}checked{% endif %}> <strong>{{ titles[g][0] }}</strong> <span class="muted">（{{ rows|length }}）</span></label>
+    <span class="muted small">{{ titles[g][1] }}</span>
+    <span class="tidy-actions">
+      <button type="button" data-tidy="keep">{{ _("收录所选") }}</button>
+      <button type="button" class="secondary danger" data-tidy="drop">{{ _("丢掉所选") }}</button>
+    </span>
+  </header>
+  <ul class="tidy-list">
+    {% for r in rows %}
+    <li data-soft="tidy-row-{{ r.id }}"><label>
+      <input type="checkbox" value="{{ r.id }}" {% if g == 'worked' %}checked{% endif %}>
+      <span class="tidy-body"><a href="/?id={{ r.id }}&c=trial">{{ r.title or _("（无题目）") }}</a>
+      <span class="muted small">{{ r.first_author or '' }}{% if r.year %} {{ r.year }}{% endif %}{% if r.journal %} · {{ r.journal }}{% endif %}</span>
+      {% if r.evidence %}<span class="st">{{ r.evidence }} {{ _("条摘录") }}</span>{% endif %}
+      {% if r.notes %}<span class="st">{{ r.notes }} {{ _("张笔记") }}</span>{% endif %}
+      {% if r.marks %}<span class="st">{{ r.marks }} {{ _("处标注") }}</span>{% endif %}
+      {% if r.trial_at %}<span class="muted small">{{ _("收进来于") }} {{ r.trial_at[:10] }}</span>{% endif %}
+    </span></label></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endfor %}
+</div>
+<script>
+(() => {
+  const t = s => (window.t ? window.t(s) : s);
+  const page = document.querySelector(".tidy-page");
+  page.addEventListener("change", e => {
+    if (!e.target.matches("[data-all]")) return;
+    e.target.closest(".tidy-group").querySelectorAll(".tidy-list input").forEach(cb => { cb.checked = e.target.checked; });
+  });
+  page.addEventListener("click", async e => {
+    const b = e.target.closest("[data-tidy]");
+    if (!b) return;
+    const group = b.closest(".tidy-group");
+    const ids = [...group.querySelectorAll(".tidy-list input:checked")].map(cb => +cb.value);
+    if (!ids.length) { window.pmToast?.(t("先勾选论文")); return; }
+    const action = b.dataset.tidy;
+    if (action === "drop" && !(await window.pmDialog(`${t("丢掉所选")} ${ids.length} ${t("篇？它们会进回收站，可以恢复。")}`, { okText: t("丢掉"), danger: true }))) return;
+    const send = extra => window.pmApi("/api/trial/batch", { ids, action, ...extra });
+    b.disabled = true;
+    let j = await send({});
+    if (!j.ok && j.confirm) {
+      if (!(await window.pmDialog(`${t("其中有")} ${j.evidence} ${t("条证据摘录。丢掉后摘录也跟着进回收站（恢复论文时一起回来）。仍然丢掉吗？")}`, { okText: t("仍然丢掉"), danger: true }))) { b.disabled = false; return; }
+      j = await send({ confirm: true });
+    }
+    b.disabled = false;
+    if (!j.ok) { window.pmToast?.(j.message || t("操作失败")); return; }
+    window.pmToast?.(action === "keep" ? `${t("已收录")} ${j.done.length} ${t("篇，正在后台分类")}` : `${t("已丢掉")} ${j.done.length} ${t("篇")}`);
+    if (window.pmSoftReload) window.pmSoftReload(); else location.reload();
+  });
+})();
+</script>
+{% endblock %}

@@ -16,10 +16,24 @@
       <span class="status-dot"></span>
       <span class="status-label">{{ c.label }}</span>
       <span class="status-detail">{{ c.detail }}</span>
+      {% if c.fix %}<button type="button" class="ghost-btn" data-fix="{{ c.fix }}">{{ _("修复") }}</button>{% endif %}
       {% if c.link %}<a class="ghost-btn" href="{{ c.link }}">{{ _("查看") }}</a>{% endif %}
     </div>
     {% endfor %}
   </section>
   {% endfor %}
 </div>
+<script>
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-fix]");
+  if (!b) return;
+  const t = s => (window.t ? window.t(s) : s);
+  b.disabled = true;
+  const j = await window.pmApi("/api/status/fix", { kind: b.dataset.fix });
+  if (j.ok) {
+    window.pmToast(j.started ? t("已在后台处理，稍后刷新这一页查看") : `${t("已清理")} ${j.fixed} ${t("个")}`);
+    setTimeout(() => location.reload(), j.started ? 2500 : 600);
+  } else { b.disabled = false; window.pmToast(j.message || t("操作失败")); }
+});
+</script>
 {% endblock %}

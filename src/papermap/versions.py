@@ -50,6 +50,16 @@ FUZZY_OK = 80  # partial-ratio for "the same passage, reworded"
 def ensure_schema(registry: Registry) -> None:
     with registry._lock:  # noqa: SLF001
         registry.conn.executescript(SCHEMA)
+        cols = {r[1] for r in registry.conn.execute("PRAGMA table_info(pdf_versions)")}
+        if "user_pick" not in cols:  # the PDF the user chose by hand is shown first, whatever its kind
+            registry.conn.execute("ALTER TABLE pdf_versions ADD COLUMN user_pick INTEGER NOT NULL DEFAULT 0")
+            registry.conn.commit()
+
+
+def pick(registry: Registry, paper_id: int, file_id: int) -> None:
+    """The user chose this PDF for the paper: show it by default."""
+    ensure_schema(registry)
+    registry.execute("UPDATE pdf_versions SET user_pick=(file_id=?) WHERE paper_id=?", (file_id, paper_id))
 
 
 # ------------------------------------------------------------------ files
@@ -67,10 +77,10 @@ def file_path(knowledge_dir: Path, registry: Registry, paper_id: int, file_id: i
 
 
 def versions(knowledge_dir: Path, registry: Registry, paper_id: int) -> list[dict]:
-    """Known versions, newest kind first (published before preprint)."""
+    """Known versions: the one the user picked by hand first, then newest kind (published before preprint)."""
     ensure_schema(registry)
     out = []
-    for r in registry.query("SELECT * FROM pdf_versions WHERE paper_id=? ORDER BY kind='preprint', added_at DESC, file_id DESC", (paper_id,)):
+    for r in registry.query("SELECT * FROM pdf_versions WHERE paper_id=? ORDER BY user_pick DESC, kind='preprint', added_at DESC, file_id DESC", (paper_id,)):
         p = file_path(knowledge_dir, registry, paper_id, r["file_id"])
         if p is not None:
             out.append({"file_id": r["file_id"], "kind": r["kind"], "doi": r["doi"], "path": p, "added_at": r["added_at"]})

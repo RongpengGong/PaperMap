@@ -1,6 +1,8 @@
 {%- from "_icons.html" import icon -%}
     <a class="coll-root {{ 'active' if path == '/' and not cur_c }}" href="/" data-cid="root">{{ icon('papers') }}<span>{{ _("全部论文") }}</span><i class="n">{{ all_n }}</i><span class="caret has coll-fold" data-toggle="~root" title="{{ _("展开或收起试读区、星标、用途和分组") }}"></span></a>
-    <div class="collections" id="collections"><div class="coll-body" data-children-of="~root" {% if path == '/' and cur_c %}data-here{% endif %}>
+    <div class="collections" id="collections">
+      <a class="coll coll-recent {{ 'active' if path == '/' and cur_c == 'recent' }}" href="/?c=recent" data-cid="recent" style="--d:0" title="{{ _("最近 14 天导入的论文，不论在文献库还是试读区，也包括还缺 PDF、待核对或出错的") }}"><span class="caret"></span>{{ icon('inbox') }}<span class="name">{{ _("最近导入") }}</span><i class="n">{{ recent_n }}</i></a>
+      <div class="coll-body" data-children-of="~root" {% if path == '/' and cur_c and cur_c != 'recent' %}data-here{% endif %}>
       <a class="coll coll-trial {{ 'active' if path == '/' and cur_c == 'trial' }}" href="/?c=trial" data-cid="trial" style="--d:0" title="{{ _("试读区：从新文献收进来的论文先放这里，读完再决定收录还是丢掉") }}"><span class="caret"></span>{{ icon('trial') }}<span class="name">{{ _("试读区") }}</span><i class="n">{{ trial_n }}</i></a>
       <a class="coll {{ 'active' if path == '/' and cur_c == 'none' }}" href="/?c=none" data-cid="none" style="--d:0"><span class="caret"></span>{{ icon('inbox') }}<span class="name">{{ _("未分组") }}</span><i class="n">{{ unfiled_n }}</i></a>
       <a class="coll coll-star {{ 'active' if path == '/' and cur_c == 'star' }}" href="/?c=star" data-cid="star" style="--d:0" title="{{ _("星标：表示你关心这篇，只影响展示和阅读顺序，不影响证据强弱") }}"><span class="caret"></span><span class="coll-ic star">★</span><span class="name">{{ _("星标") }}</span><i class="n">{{ starred_n }}</i></a>

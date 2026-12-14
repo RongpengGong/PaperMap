@@ -8,6 +8,7 @@
   <span class="tags">
     <i class="row-star {{ 'on' if p.starred }}" data-row-star="{{ 1 if p.starred else 0 }}" role="button"
        title="{{ _("取消星标") if p.starred else _("加星标（标记为重要）") }}">{{ '★ ' ~ _("星标") if p.starred else '☆' }}</i>
+    {% if list_c == 'recent' %}<i class="st place {{ 'trial' if p.trial else 'library' }}" title="{{ _("这篇论文现在的位置") }}">{{ _("试读区") if p.trial else _("文献库") }}</i>{% endif %}
     {% if p.status != 'done' %}<i class="st {{ p.status }}">{{ names.get(p.status, p.status) }}</i>{% endif %}
     {% for l in (labels.get(p.id) or [])[:3] %}<i class="lb {{ l.axis }}">{{ fname(l) }}</i>{% endfor %}
   </span>

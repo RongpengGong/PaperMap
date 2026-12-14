@@ -25,6 +25,68 @@
       }
     };
   }
+  // The AI panels (page "问 AI" and a paper's chat) can be widened from their left edge. The paper
+  // chat is rebuilt with each paper, so the grip is added when a drawer appears and dragging is delegated.
+  const t = s => (window.t ? window.t(s) : s);
+  const drawerKinds = {page: ['--ai-drawer-w', 300], paper: ['--paper-chat-w', 280]};
+  const drawerKind = d => d.classList.contains('paper-chat-drawer') ? 'paper' : 'page';
+  for (const kind in drawerKinds) {
+    try {
+      const n = Number(localStorage.getItem('pm.desktop.width.ai-' + kind));
+      if (Number.isFinite(n) && n > 0) document.documentElement.style.setProperty(drawerKinds[kind][0], n + 'px');
+    } catch {}
+  }
+  function addGrips() {
+    for (const d of document.querySelectorAll('.ai-drawer:not(.jot-drawer)')) {
+      if (d.querySelector(':scope > .drawer-grip')) continue;
+      const g = document.createElement('div');
+      g.className = 'drawer-grip'; g.tabIndex = 0; g.setAttribute('role', 'separator');
+      g.setAttribute('aria-orientation', 'vertical'); g.setAttribute('aria-label', t("调整 AI 对话宽度"));
+      g.title = t("拖动调整宽度，双击恢复默认");
+      d.prepend(g);
+    }
+  }
+  function setDrawer(d, width, keep) {
+    const kind = drawerKind(d), [prop, min] = drawerKinds[kind];
+    const room = (d.parentElement?.getBoundingClientRect().width || innerWidth) - (kind === 'paper' ? 260 : 420);
+    const w = Math.round(Math.max(min, Math.min(Math.max(min, room), width)));
+    document.documentElement.style.setProperty(prop, w + 'px');
+    if (keep) try { localStorage.setItem('pm.desktop.width.ai-' + kind, w); } catch {}
+  }
+  function resetDrawer(d) {
+    const kind = drawerKind(d);
+    document.documentElement.style.removeProperty(drawerKinds[kind][0]);
+    try { localStorage.removeItem('pm.desktop.width.ai-' + kind); } catch {}
+  }
+  addGrips();
+  new MutationObserver(addGrips).observe(document.body, {childList: true, subtree: true});
+  let grip = null;
+  document.addEventListener('pointerdown', e => {
+    const g = e.target.closest?.('.drawer-grip');
+    if (!g || !e.isPrimary || e.button !== 0) return;
+    e.preventDefault();
+    g.setPointerCapture(e.pointerId);
+    const d = g.parentElement;
+    grip = {g, d, id: e.pointerId, x: e.clientX, width: d.getBoundingClientRect().width};
+    document.body.classList.add('pane-resizing');
+  });
+  document.addEventListener('pointermove', e => {
+    if (grip && grip.id === e.pointerId) setDrawer(grip.d, grip.width - (e.clientX - grip.x), false);
+  });
+  document.addEventListener('lostpointercapture', e => {
+    if (!grip || e.target !== grip.g) return;
+    setDrawer(grip.d, grip.d.getBoundingClientRect().width, true);
+    grip = null;
+    document.body.classList.remove('pane-resizing');
+  }, true);
+  document.addEventListener('dblclick', e => { const g = e.target.closest?.('.drawer-grip'); if (g) resetDrawer(g.parentElement); });
+  document.addEventListener('keydown', e => {
+    const g = e.target.closest?.('.drawer-grip');
+    if (!g || !['ArrowLeft', 'ArrowRight', 'Home'].includes(e.key)) return;
+    e.preventDefault();
+    if (e.key === 'Home') { resetDrawer(g.parentElement); return; }
+    setDrawer(g.parentElement, g.parentElement.getBoundingClientRect().width + (e.key === 'ArrowLeft' ? 16 : -16), true);
+  });
   for (const handle of document.querySelectorAll('[data-resize-pane]')) {
     const sidebar = handle.dataset.resizePane === 'sidebar';
     const pane = handle.previousElementSibling, next = handle.nextElementSibling;

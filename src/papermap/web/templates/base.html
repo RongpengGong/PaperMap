@@ -136,6 +136,34 @@ try {
     <div class="ev-actions"><button type="button" class="secondary" data-close>{{ _("关闭") }}</button><button type="submit" id="ids_submit">{{ _("添加") }}</button></div>
   </form>
 </dialog>
+<dialog id="meta_dialog" class="evidence-dialog meta-dialog" aria-labelledby="meta_title">
+  <form>
+    <h2 id="meta_title">{{ _("编辑论文信息") }}</h2>
+    <p class="muted small">{{ _("你改过的项会锁定（🔒），以后自动获取元数据、换 PDF 版本时都不会覆盖；点 🔒 可以解锁。论文文件夹名保持不变，笔记、译文和链接都不受影响。") }}</p>
+    <div class="meta-doi">
+    <label class="meta-f"><span class="meta-head">DOI <span class="meta-lock" role="button" tabindex="0" data-unlock="doi" hidden title="{{ _("你改过这一项，自动更新不会覆盖它。点一下解锁") }}">🔒</span></span><input name="doi" autocomplete="off" spellcheck="false"></label>
+      <button type="button" class="secondary" data-meta-lookup>{{ _("按这个 DOI 重新获取") }}</button>
+    </div>
+    <div id="meta_found" class="meta-found" hidden></div>
+    <label class="meta-f"><span class="meta-head">{{ _("题目") }} <span class="meta-lock" role="button" tabindex="0" data-unlock="title" hidden title="{{ _("你改过这一项，自动更新不会覆盖它。点一下解锁") }}">🔒</span></span><textarea name="title" rows="2"></textarea></label>
+    <label class="meta-f"><span class="meta-head">{{ _("作者（每行一位）") }} <span class="meta-lock" role="button" tabindex="0" data-unlock="authors" hidden title="{{ _("你改过这一项，自动更新不会覆盖它。点一下解锁") }}">🔒</span></span><textarea name="authors" rows="4"></textarea></label>
+    <div class="meta-pair">
+    <label class="meta-f"><span class="meta-head">{{ _("年份") }} <span class="meta-lock" role="button" tabindex="0" data-unlock="year" hidden title="{{ _("你改过这一项，自动更新不会覆盖它。点一下解锁") }}">🔒</span></span><input name="year" inputmode="numeric" maxlength="4"></label>
+    <label class="meta-f"><span class="meta-head">{{ _("期刊") }} <span class="meta-lock" role="button" tabindex="0" data-unlock="journal" hidden title="{{ _("你改过这一项，自动更新不会覆盖它。点一下解锁") }}">🔒</span></span><input name="journal"></label>
+    </div>
+    <div class="meta-pair">
+    <label class="meta-f"><span class="meta-head">PMID <span class="meta-lock" role="button" tabindex="0" data-unlock="pmid" hidden title="{{ _("你改过这一项，自动更新不会覆盖它。点一下解锁") }}">🔒</span></span><input name="pmid" inputmode="numeric"></label>
+    <label class="meta-f"><span class="meta-head">{{ _("文献类型") }} <span class="meta-lock" role="button" tabindex="0" data-unlock="type" hidden title="{{ _("你改过这一项，自动更新不会覆盖它。点一下解锁") }}">🔒</span></span><select name="type"><option value="">—</option>
+      <option value="journal-article">{{ _("期刊论文") }}</option><option value="review">{{ _("综述") }}</option>
+      <option value="posted-content">{{ _("预印本") }}</option><option value="proceedings-article">{{ _("会议论文") }}</option>
+      <option value="book-chapter">{{ _("书籍章节") }}</option><option value="dissertation">{{ _("学位论文") }}</option>
+      <option value="other">{{ _("其他") }}</option></select></label>
+    </div>
+    <label class="meta-f"><span class="meta-head">{{ _("摘要") }} <span class="meta-lock" role="button" tabindex="0" data-unlock="abstract" hidden title="{{ _("你改过这一项，自动更新不会覆盖它。点一下解锁") }}">🔒</span></span><textarea name="abstract" rows="5"></textarea></label>
+    <p class="small" id="meta_msg" aria-live="polite"></p>
+    <div class="ev-actions"><button type="button" class="secondary" data-close>{{ _("取消") }}</button><button type="submit">{{ _("保存") }}</button></div>
+  </form>
+</dialog>
 <div id="toast" role="status" aria-live="polite"></div>
 <div id="ctx_menu" class="ctx-menu" hidden></div>
 <div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-labelledby="lb_title" hidden>
@@ -175,6 +203,7 @@ try {
 <script src="/static/paneledit.js?v={{ static_v }}"></script>
 <script defer src="/static/reading-marks.js?v={{ static_v }}"></script>
 <script src="/static/kbnotes.js?v={{ static_v }}"></script>
+<script src="/static/assistant.js?v={{ static_v }}"></script>
 <script src="/static/chat.js?v={{ static_v }}"></script>
 <script src="/static/selection.js?v={{ static_v }}"></script>
 <script src="/static/jump.js?v={{ static_v }}"></script>

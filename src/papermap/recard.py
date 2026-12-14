@@ -130,7 +130,7 @@ def stop(registry: Registry) -> int:
                             "WHERE kind='recard' AND status='queued'", (now_iso(),)).rowcount
 
 
-def run_job(pipeline, job: dict) -> str:
+def run_job(pipeline, job: dict, *, force: bool = False) -> str:
     """Regenerate one card. Raises on failure; the old card stays as it was."""
     from . import ocr
     from .extract import PROMPT_VERSION, extract_paper
@@ -146,7 +146,7 @@ def run_job(pipeline, job: dict) -> str:
     if (row["card_override"] or "").strip():
         return "skipped: card edited by hand"
     lang, recorded = card_language(row)
-    if matches(lang, recorded, config.content_language):
+    if not force and matches(lang, recorded, config.content_language):
         return "skipped: already in this language"
     if target and target != config.content_language:  # the setting changed again: follow the new one
         target = config.content_language

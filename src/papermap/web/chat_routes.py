@@ -32,6 +32,14 @@ def mount_chat(app, config, registry, pipeline, md_html, json_body, pdf_file, ba
         out = {k: m.get(k) for k in ("role", "content", "model", "at", "quote", "page", "run_id", "squad_to", "turn")}
         if m.get("figure"):
             out["figure"] = m["figure"]
+        if m.get("assistant"):  # an instruction the AI carried out: its navigation and operation sheet
+            out["assistant"] = True
+            out["open"] = m.get("open")
+            if m.get("sheet_id"):
+                try:
+                    out["sheet"] = app.state.assistant_sheet(m["sheet_id"])
+                except Exception:  # noqa: BLE001 - a sheet from an older database
+                    out["sheet"] = None
         out["html"] = chat.page_links(md_html(m["content"])) if m["role"] == "assistant" else ""
         return out
 

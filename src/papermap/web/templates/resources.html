@@ -4,7 +4,7 @@
 <h2>{{ _("数据资源") }}</h2>
 <p class="muted">{{ _("从论文全文里自动找出的数据库登录号和代码仓库（GEO、SRA、EGA、ArrayExpress、CNGB、GSA、dbGaP、PRIDE、Zenodo、GitHub、TCGA 等）。「本研究产生 / 引用的公开数据」是根据所在句子推断的，以原文为准；点页码可以跳到原文核对。") }}</p>
 {% macro qs(over) -%}
-{%- set p = {"kind": kind, "role": role, "scope": scope, "q": q, "view": view} -%}
+{%- set p = {"kind": kind, "role": role, "scope": scope, "q": q, "view": view, "limit": ""} -%}
 {%- set _x = p.update(over) -%}
 /resources?{% for k, v in p.items() if v %}{{ k }}={{ v|urlencode }}{% if not loop.last %}&{% endif %}{% endfor %}
 {%- endmacro %}
@@ -47,7 +47,7 @@
   </form>
 </div>
 {% if view == 'datasets' %}
-<p class="muted small">{{ datasets|length }} {{ _("个数据集") }} · {{ shared }} {{ _("个被不止一篇论文提到") }}{% if kind or role or scope or q %} · <a href="/resources?view=datasets">{{ _("清除筛选") }}</a>{% endif %}</p>
+<p class="muted small">{{ total }} {{ _("个数据集") }} · {{ shared }} {{ _("个被不止一篇论文提到") }}{% if kind or role or scope or q %} · <a href="/resources?view=datasets">{{ _("清除筛选") }}</a>{% endif %}</p>
 <table class="res-table ds-table">
   <tr><th>{{ _("登录号 / 链接") }}</th><th>{{ _("来源") }}</th><th>{{ _("论文") }}</th></tr>
   {% for d in datasets %}{% set n = d.papers|map(attribute='paper_id')|unique|list|length %}
@@ -60,9 +60,10 @@
   </tr>
   {% else %}<tr><td colspan="3" class="muted">{{ _("没有找到。新论文处理完后会自动提取；已有论文在启动时后台补齐。") }}</td></tr>{% endfor %}
 </table>
+{% if total > limit %}<p class="muted small res-more">{{ _("先显示前") }} {{ limit }} {{ _("条") }} · <a href="{{ qs({'limit': limit + 600}) }}">{{ _("再显示一些") }}</a> · <a href="{{ qs({'limit': 100000}) }}">{{ _("全部显示") }}（{{ total }}）</a>{% endif %}
 <p class="muted small">{{ _("同一数据集被多篇论文使用时，它们的结论可能不是独立验证。在证据笔记的「证据对照」里可以逐对记录样本是否重叠。") }}</p>
 {% else %}
-<p class="muted small">{{ items|length }} {{ _("条") }}{% if kind or role or scope or q %} · <a href="/resources">{{ _("清除筛选") }}</a>{% endif %}</p>
+<p class="muted small">{{ total }} {{ _("条") }}{% if kind or role or scope or q %} · <a href="/resources">{{ _("清除筛选") }}</a>{% endif %}</p>
 <table class="res-table">
   <tr><th>{{ _("论文") }}</th><th>{{ _("题目") }}</th><th>{{ _("来源") }}</th><th>{{ _("登录号 / 链接") }}</th><th>{{ _("用途") }}</th><th>{{ _("上下文") }}</th></tr>
   {% for r in items %}
@@ -78,6 +79,7 @@
   <tr><td colspan="6" class="muted">{{ _("没有找到。新论文处理完后会自动提取；已有论文在启动时后台补齐。") }}</td></tr>
   {% endfor %}
 </table>
+{% if total > limit %}<p class="muted small res-more">{{ _("先显示前") }} {{ limit }} {{ _("条") }} · <a href="{{ qs({'limit': limit + 600}) }}">{{ _("再显示一些") }}</a> · <a href="{{ qs({'limit': 100000}) }}">{{ _("全部显示") }}（{{ total }}）</a>{% endif %}
 {% endif %}
 {% endblock %}
 {% block scripts %}

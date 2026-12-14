@@ -4,13 +4,23 @@ from __future__ import annotations
 from ..registry import Registry
 
 PAGE_SIZE = 80
-_COLUMNS = "id, title, first_author, year, journal, status, read_status, starred"
+_COLUMNS = "id, title, first_author, year, journal, status, read_status, starred, trial, created_at"
+RECENT_DAYS = 14
+
+
+def recent_cutoff(days: int = RECENT_DAYS) -> str:
+    from datetime import datetime, timedelta, timezone
+
+    return (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")
 
 
 def _filter(registry: Registry, q: str = "", status: str = "", c: str = ""):
     sql, params = ("FROM papers WHERE status = 'ignored'" if status == "ignored"
                    else "FROM papers WHERE status != 'ignored'"), []
-    if status != "ignored":  # the trial area (试读区) is apart from the library
+    if c == "recent":  # 最近导入: everything that came in lately, wherever it went (library or trial area)
+        sql += " AND created_at >= ?"
+        params.append(recent_cutoff())
+    elif status != "ignored":  # the trial area (试读区) is apart from the library
         sql += " AND trial=1" if c == "trial" else " AND trial=0"
     if c == "none":
         sql += " AND id NOT IN (SELECT paper_id FROM paper_collections)"
@@ -107,4 +117,4 @@ def library_page(registry: Registry, q: str, status: str, c: str, *, focus: int 
             values = labels.setdefault(r["paper_id"], [])
             if len(values) < 3:
                 values.append(r)
-    return dict(papers=rows, labels=labels, newer=newer, older=older, extending=extending, **facets)
+    return dict(papers=rows, labels=labels, newer=newer, older=older, extending=extending, list_c=c, **facets)

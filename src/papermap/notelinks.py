@@ -53,6 +53,29 @@ def _targets(text: str) -> set[str]:
     return {m.group(1).strip() for m in _LINK.finditer(text)}
 
 
+_LINK_CACHE: dict[str, tuple[int, int, frozenset[str]]] = {}  # path -> (mtime_ns, size, link targets)
+
+
+def _file_targets(f: Path) -> frozenset[str] | None:
+    """The [[link]] targets of a file, re-read only when it changed (every panel asks for backlinks)."""
+    try:
+        st = f.stat()
+    except OSError:
+        return None
+    key = str(f)
+    hit = _LINK_CACHE.get(key)
+    if hit is not None and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
+        return hit[2]
+    try:
+        targets = frozenset(_targets(f.read_text("utf-8")))
+    except OSError:
+        return None
+    if len(_LINK_CACHE) > 20000:
+        _LINK_CACHE.clear()
+    _LINK_CACHE[key] = (st.st_mtime_ns, st.st_size, targets)
+    return targets
+
+
 def backlinks(registry: Registry, knowledge_dir: Path, paper_id: int) -> list[dict]:
     """Notes (of other papers), Q&A and comparisons that link to this paper."""
     p = registry.get_paper(paper_id)
@@ -69,11 +92,12 @@ def backlinks(registry: Registry, knowledge_dir: Path, paper_id: int) -> list[di
     for f in files:
         if f.name == f"{stem}.notes.md":
             continue
+        targets = _file_targets(f)
+        if not targets or not (targets & wanted):
+            continue
         try:
             text = f.read_text("utf-8")
         except OSError:
-            continue
-        if not (_targets(text) & wanted):
             continue
         m = next(m for m in _LINK.finditer(text) if m.group(1).strip() in wanted)
         snippet = " ".join(text[max(0, m.start() - 80):m.end() + 80].split())

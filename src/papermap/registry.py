@@ -281,7 +281,8 @@ MIGRATIONS = {
                "read_at": "TEXT",  # when the user last marked the paper read (periodic reviews)
                "card_language": "TEXT",  # content language the card text was generated in
                "trial": "INTEGER NOT NULL DEFAULT 0",  # 1 = in the trial area (试读区), not yet in the library
-               "trial_at": "TEXT"},  # when it entered the trial area
+               "trial_at": "TEXT",  # when it entered the trial area
+               "locked_fields": "TEXT"},  # JSON list of metadata fields the user edited (paper_meta.FIELDS)
     "annotations": {"pdf_file": "INTEGER",  # which version of the PDF (files.id) when a paper has several
                     "uid": "TEXT",  # stable ID shared with a paired phone
                     "style": "TEXT NOT NULL DEFAULT 'highlight'"},  # highlight / underline
@@ -307,6 +308,15 @@ PAPER_STATUSES = (
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+
+# Metadata the user can edit by hand (paper_meta.py): the columns and meta_json keys each one covers.
+LOCK_COLUMNS = {"title": ("title",), "authors": ("authors_json", "first_author"), "year": ("year",),
+                "journal": ("journal",), "doi": ("doi",), "abstract": ("abstract",), "pmid": (), "type": ()}
+LOCK_META = {"title": ("title",), "authors": ("authors",), "year": ("year",), "journal": ("journal", "journal_abbrev"),
+             "doi": ("doi",), "abstract": ("abstract",), "pmid": ("pmid",), "type": ("type",)}
+_LOCK_GUARDED = {c for cols in LOCK_COLUMNS.values() for c in cols} | {"meta_json"}
 
 
 class Registry:
@@ -494,15 +504,41 @@ class Registry:
         )
         return int(cur.lastrowid)
 
-    def update_paper(self, paper_id: int, **fields: Any) -> None:
+    def update_paper(self, paper_id: int, _user: bool = False, **fields: Any) -> None:
+        """``_user``: the user's own metadata edit. Any other caller (metadata services, a new PDF
+        version, review) cannot change a field the user edited by hand (``locked_fields``)."""
         if not fields:
             return
+        if not _user and (fields.keys() & _LOCK_GUARDED):
+            self._keep_locked(paper_id, fields)
+            if not fields:
+                return
         for key in ("authors_json", "meta_json", "card_json"):
             if key in fields and not isinstance(fields[key], (str, type(None))):
                 fields[key] = json.dumps(fields[key], ensure_ascii=False)
         fields["updated_at"] = now_iso()
         sets = ", ".join(f"{k}=?" for k in fields)
         self.execute(f"UPDATE papers SET {sets} WHERE id=?", (*fields.values(), paper_id))
+
+    def _keep_locked(self, paper_id: int, fields: dict) -> None:
+        row = self.one("SELECT locked_fields, meta_json FROM papers WHERE id=?", (paper_id,))
+        locks = json.loads(row["locked_fields"] or "[]") if row else []
+        if not locks:
+            return
+        for f in locks:
+            for col in LOCK_COLUMNS.get(f, ()):
+                fields.pop(col, None)
+        if "meta_json" in fields and fields["meta_json"] is not None:
+            new = fields["meta_json"]
+            new = json.loads(new) if isinstance(new, str) else dict(new)
+            old = json.loads(row["meta_json"] or "{}")
+            for f in locks:
+                for key in LOCK_META.get(f, ()):
+                    if key in old:
+                        new[key] = old[key]
+                    else:
+                        new.pop(key, None)
+            fields["meta_json"] = new
 
     def get_paper(self, paper_id: int) -> sqlite3.Row | None:
         return self.one("SELECT * FROM papers WHERE id=?", (paper_id,))

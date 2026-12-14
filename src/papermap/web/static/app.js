@@ -82,7 +82,12 @@
     const fd = new FormData(); fd.append("csrf", csrf); fd.append("file", file, file.name);
     say(t("正在核对这个 PDF…"));
     try {
-      const j = await (await fetch(`/paper/${id}/attach-pdf`, { method: "POST", body: fd })).json();
+      let j = await (await fetch(`/paper/${id}/attach-pdf`, { method: "POST", body: fd })).json();
+      if (!j.ok && j.confirm) {  // a check failed: the user's choice wins if they confirm
+        if (!(await dialog(j.message + "\n\n" + t("确定就用这个 PDF 吗？"), { okText: t("仍然使用") }))) { say(""); return; }
+        fd.append("force", "1");
+        j = await (await fetch(`/paper/${id}/attach-pdf`, { method: "POST", body: fd })).json();
+      }
       if (!j.ok) { say(j.message || t("操作失败"), true); return; }
       say(j.message); toast(j.message);
       startPolling();
@@ -97,17 +102,136 @@
     const fd = new FormData(); fd.append("csrf", csrf);
     const lst = document.getElementById("paper_list");
     if (lst && /^\d+$/.test(lst.dataset.c || "")) fd.append("collection", lst.dataset.c);
+    // only PDFs dropped while the trial area is open stay in the trial area; everything else joins the library
+    const intoTrial = !!(lst && lst.dataset.c === "trial");
+    if (intoTrial) fd.append("dest", "trial");
     pdfs.forEach(f => fd.append("files", f, f.name));
     toast(`${t("正在导入")} ${pdfs.length} ${t("个 PDF…")}`, 60000);
     try {
       const r = await fetch("/api/import", { method: "POST", body: fd });
       const j = await r.json();
-      toast(`${t("已导入")} ${j.count} ${t("篇，正在识别 DOI 和生成卡片…")}`);
-      if (!location.pathname.startsWith("/") || location.pathname !== "/") location.href = "/";
-      else refreshList();
+      if (!j.count) { toast(t("只能导入 PDF 文件")); return; }
+      if (j.token) { try { sessionStorage.setItem("pm_import_token", j.token); } catch (_) { /* followed on this page only */ } }
+      if (location.pathname !== "/") { location.href = intoTrial ? "/?c=trial" : "/?c=recent"; return; }
+      refreshList();
       startPolling();
+      if (j.token) followImport(j.token);
     } catch (e) { toast(t("导入失败：") + e); }
   }
+
+  // The import panel: one row per PDF, from "recognising" to "card written", with the fix at hand when a
+  // file gets stuck (DOI to confirm, paper in the trash, error).
+  const SETTLED = ["done", "doi_unverified", "error", "ignored", "skipped_supplement", "awaiting_pdf", ""];
+  function importPanel() {
+    let el = document.getElementById("import_panel");
+    if (!el) {
+      el = document.createElement("aside"); el.id = "import_panel"; el.className = "import-panel"; el.setAttribute("role", "status");
+      el.innerHTML = '<header><b></b><button type="button" class="icon-btn" data-close aria-label="close">×</button></header><ol></ol>';
+      el.querySelector("[data-close]").addEventListener("click", () => { el.hidden = true; el.dataset.closed = "1"; });
+      document.body.append(el);
+    }
+    return el;
+  }
+  function importRow(it, j) {
+    const li = document.createElement("li");
+    const head = document.createElement("div"); head.className = "ip-title";
+    head.textContent = (it.status === "doi_unverified" ? it.name : (it.title || it.name || "")).slice(0, 120);
+    const stage = document.createElement("div"); stage.className = "ip-stage small";
+    const acts = document.createElement("div"); acts.className = "ip-acts";
+    const btn = (label, run, cls = "ghost-btn") => {
+      const b = document.createElement("button"); b.type = "button"; b.className = cls; b.textContent = label;
+      b.addEventListener("click", async () => { b.disabled = true; try { await run(); } finally { b.disabled = false; } });
+      acts.append(b);
+    };
+    const open = () => btn(t("打开"), () => { location.href = `/?id=${it.paper_id}${it.trial ? "&c=trial" : ""}`; });
+    const place = it.trial ? t("试读区") : t("文献库");
+    li.append(head, stage, acts);
+    if (!it.outcome) { stage.textContent = it.running ? t("正在识别 DOI…") : t("排队中"); li.className = "busy"; return li; }
+    if (it.in_trash) {
+      li.className = "warn"; stage.textContent = t("这篇在回收站里（之前删除过）。");
+      btn(t("恢复这篇"), async () => {
+        const r = await api(`/paper/${it.paper_id}/restore`, { to_library: true });
+        if (r.ok) { toast(t("已恢复到文献库")); refreshList(); refreshSidebarCounts(); }
+      }, "");
+      return li;
+    }
+    switch (it.status) {
+      case "done":
+        li.className = "ok";
+        stage.textContent = ["known", "duplicate_file", "duplicate_doi", "duplicate_title", "same_work"].includes(it.outcome)
+          ? `${t("已在库里")} · ${place}` : `${t("完成")} → ${place}`;
+        open(); break;
+      case "new": case "extracting":
+        li.className = "busy";
+        stage.textContent = j.model_ready ? `${t("正在生成卡片…")} → ${place}` : `${t("已登记，连接模型后生成卡片")} → ${place}`;
+        open(); break;
+      case "doi_unverified": {
+        li.className = "warn";
+        stage.textContent = t("DOI 没核实上：PDF 上的题目和这个 DOI 查到的题目对不上。");
+        const cmp = document.createElement("dl"); cmp.className = "ip-compare small";
+        const row = (k, v) => { const dt = document.createElement("dt"); dt.textContent = k; const dd = document.createElement("dd"); dd.textContent = v || "—"; cmp.append(dt, dd); };
+        row(t("PDF 首页"), it.title);
+        row(it.doi_candidate || "DOI", it.candidate_title || t("（查不到这个 DOI 的题目）"));
+        li.insertBefore(cmp, acts);
+        if (it.doi_candidate) btn(t("是这篇，确认 DOI"), async () => {
+          const r = await api(`/api/paper/${it.paper_id}/resolve-doi`, {});
+          if (r.ok) toast(t("已确认，正在处理…"));
+        }, "");
+        btn(t("填正确的 DOI…"), () => window.pmEditMeta(it.paper_id));
+        btn(t("按无 DOI 处理"), async () => {
+          const r = await api(`/api/paper/${it.paper_id}/resolve-doi`, { nodoi: true });
+          if (r.ok) toast(t("正在按无 DOI 处理…"));
+        });
+        break;
+      }
+      case "error":
+        li.className = "bad"; stage.textContent = `${t("出错")}：${(it.detail || "").slice(0, 160)}`; open(); break;
+      case "skipped_supplement":
+        li.className = "ok"; stage.textContent = t("看起来是补充材料，已跳过（可以在论文的「文件与日志」里加给正文）。"); break;
+      case "awaiting_pdf":
+        li.className = "warn"; stage.textContent = t("还缺 PDF"); open(); break;
+      case "ignored":
+        li.className = "ok"; stage.textContent = t("已忽略"); break;
+      default:
+        li.className = "ok"; stage.textContent = it.outcome === "excluded" ? t("已跳过（不是要处理的 PDF）") : t("已处理");
+        if (it.paper_id) open();
+    }
+    return li;
+  }
+  function drawImport(j) {
+    const el = importPanel();
+    if (el.dataset.closed) return;
+    el.hidden = false;
+    const items = j.items.slice();
+    (j.names || []).slice(items.length).forEach((name, k) => items.push({ name, running: k === 0 && !j.finished }));
+    const busy = items.filter(it => !it.outcome || (j.model_ready && ["new", "extracting"].includes(it.status))).length;
+    const stuck = items.filter(it => it.in_trash || ["doi_unverified", "error"].includes(it.status)).length;
+    el.querySelector("header b").textContent = busy
+      ? `${t("正在导入")} ${items.length - busy} / ${items.length}`
+      : `${t("导入完成")} · ${items.length} ${t("篇")}${stuck ? ` · ${stuck} ${t("篇需要你看一下")}` : ""}`;
+    const ol = el.querySelector("ol"); ol.textContent = "";
+    items.forEach(it => ol.append(importRow(it, j)));
+    if (!busy && !stuck) { clearTimeout(el._hide); el._hide = setTimeout(() => { el.hidden = true; }, 15000); }
+  }
+  async function followImport(token) {
+    let j = null, last = "";
+    const panel = importPanel(); delete panel.dataset.closed; clearTimeout(panel._hide);
+    for (let i = 0; i < 1800; i++) {  // up to 30 minutes: large PDFs, slow metadata services, card writing
+      try { j = await (await fetch("/api/import/" + encodeURIComponent(token))).json(); } catch (_) { j = null; }
+      if (!j || !j.ok) break;
+      const sig = JSON.stringify(j.items.map(it => [it.status, it.in_trash, it.trial])) + j.finished;
+      if (sig !== last) { last = sig; drawImport(j); refreshList(); refreshSidebarCounts(); }
+      const moving = !j.finished || j.items.some(it => ["new", "extracting"].includes(it.status) && j.model_ready)
+        || j.items.some(it => it.status === "doi_unverified" || it.in_trash);  // waiting for the user's answer
+      if (!moving || panel.dataset.closed) break;
+      await new Promise(res => setTimeout(res, i < 60 ? 1000 : 3000));
+    }
+    try { sessionStorage.removeItem("pm_import_token"); } catch (_) { /* nothing stored */ }
+  }
+  try {
+    const pending = sessionStorage.getItem("pm_import_token");
+    if (pending && window.top === window) followImport(pending);  // not again inside the reader's frame
+  } catch (_) { /* no storage */ }
   document.addEventListener("click", e => { if (e.target.closest("#import_btn")) document.getElementById("import_input")?.click(); });
   document.addEventListener("change", e => {
     if (e.target.id !== "import_input") return;
@@ -812,6 +936,14 @@
     // Keys starting with "~" are folded until the user opens them (the list under 全部论文, 用途).
     const shut = k => k.startsWith("~") ? !c.has(k) : c.has(k);
     const here = k => !!document.querySelector(`[data-children-of="${k}"][data-here]`);
+    // A list opened because you are in it stays open afterwards, so the sidebar does not change height
+    // when you go back to 全部论文; only the arrow folds it (2026-12-14).
+    let remembered = false;
+    document.querySelectorAll("[data-children-of][data-here]").forEach(el => {
+      const k = el.dataset.childrenOf;
+      if (shut(k)) { k.startsWith("~") ? c.add(k) : c.delete(k); remembered = true; }
+    });
+    if (remembered) { try { localStorage.setItem(closedKey, JSON.stringify([...c])); } catch (err) { /* private mode */ } }
     document.querySelectorAll("[data-children-of]").forEach(el => el.hidden = shut(el.dataset.childrenOf) && !el.hasAttribute("data-here"));
     document.querySelectorAll(".caret.has").forEach(el => el.classList.toggle("closed", shut(el.dataset.toggle) && !here(el.dataset.toggle)));
   }
@@ -838,6 +970,102 @@
   document.addEventListener("keydown", e => { if (menu && e.key === "Escape") menu.hidden = true; });
 
   window.pmDialog = dialog; window.pmApi = api; window.pmMenu = showMenu;
+
+  // ------------------------------------------------ edit a paper's metadata (the user's edit wins)
+  const metaDlg = document.getElementById("meta_dialog");
+  const META_FIELDS = ["title", "authors", "year", "journal", "doi", "pmid", "abstract", "type"];
+  const META_LABELS = () => ({ title: t("题目"), authors: t("作者"), year: t("年份"), journal: t("期刊"), doi: "DOI",
+    pmid: "PMID", abstract: t("摘要"), type: t("文献类型") });
+  let metaPaper = null, metaLoaded = {};
+  const metaInput = name => metaDlg.querySelector(`[name="${name}"]`);
+  const metaMsg = (text, bad) => { const m = document.getElementById("meta_msg"); m.textContent = text || ""; m.classList.toggle("err-text", !!bad); };
+  function showLocks(locked) {
+    metaDlg.querySelectorAll("[data-unlock]").forEach(el => {
+      const on = locked.includes(el.dataset.unlock);
+      el.hidden = !on; el.closest(".meta-f").classList.toggle("locked", on);
+    });
+  }
+  window.pmEditMeta = async id => {
+    if (!metaDlg) return;
+    const j = await (await fetch(`/paper/${id}/meta-edit`)).json().catch(() => ({ ok: false }));
+    if (!j.ok) { toast(t("操作失败")); return; }
+    metaPaper = id; metaLoaded = j.values;
+    META_FIELDS.forEach(f => { metaInput(f).value = j.values[f] || ""; });
+    showLocks(j.locked || []);
+    const found = document.getElementById("meta_found"); found.hidden = true; found.textContent = "";
+    metaMsg(j.status === "doi_unverified" ? t("这篇的 DOI 还没核实。填上正确的 DOI 并保存，就会按正常流程处理。") : "");
+    metaDlg.showModal();
+  };
+  metaDlg?.querySelector("[data-close]")?.addEventListener("click", () => metaDlg.close());
+  metaDlg?.addEventListener("click", async e => {
+    const lock = e.target.closest("[data-unlock]");
+    if (lock) {
+      e.preventDefault();
+      const j = await api(`/paper/${metaPaper}/meta-unlock`, { field: lock.dataset.unlock });
+      if (j.ok) { showLocks(j.locked); toast(t("已解锁：以后自动更新可以改这一项")); }
+      return;
+    }
+    if (!e.target.closest("[data-meta-lookup]")) return;
+    const doi = metaInput("doi").value.trim();
+    if (!doi) { metaMsg(t("先填上 DOI"), true); return; }
+    metaMsg(t("正在查询 Crossref / OpenAlex…"));
+    const j = await api(`/paper/${metaPaper}/meta-lookup`, { doi });
+    if (!j.ok) { metaMsg(j.message, true); return; }
+    const labels = META_LABELS(), found = document.getElementById("meta_found");
+    const diff = META_FIELDS.filter(f => (j.values[f] || "") && (j.values[f] || "") !== (metaInput(f).value || ""));
+    found.textContent = "";
+    if (!diff.length) { metaMsg(t("查到的信息和现在一样。")); return; }
+    metaMsg("");
+    const table = document.createElement("table");
+    for (const f of diff) {
+      const tr = table.insertRow();
+      const c0 = tr.insertCell(), cb = document.createElement("input");
+      cb.type = "checkbox"; cb.checked = true; cb.dataset.field = f; c0.append(cb, " " + labels[f]);
+      const shorten = v => (v || "").length > 160 ? v.slice(0, 160) + "…" : (v || "—");
+      tr.insertCell().textContent = shorten(metaInput(f).value); tr.cells[1].className = "old";
+      tr.insertCell().textContent = shorten(j.values[f]);
+    }
+    const head = document.createElement("p"); head.className = "small muted"; head.textContent = t("查到的信息和现在不同的项：勾选要采用的");
+    const actions = document.createElement("div"); actions.className = "row-actions";
+    const use = document.createElement("button"); use.type = "button"; use.textContent = t("采用勾选的");
+    use.addEventListener("click", () => {
+      table.querySelectorAll("input[data-field]:checked").forEach(cb => { metaInput(cb.dataset.field).value = j.values[cb.dataset.field]; });
+      found.hidden = true; metaMsg(t("已填入，确认无误后点「保存」。"));
+    });
+    actions.append(use);
+    found.append(head, table, actions); found.hidden = false;
+  });
+  metaDlg?.querySelector("form")?.addEventListener("submit", async e => {
+    e.preventDefault();
+    const values = {};
+    META_FIELDS.forEach(f => { const v = metaInput(f).value; if (v !== (metaLoaded[f] || "")) values[f] = v; });
+    if (!Object.keys(values).length) { metaDlg.close(); return; }
+    const j = await api(`/paper/${metaPaper}/meta-edit`, { values });
+    if (!j.ok) {
+      metaMsg(j.message, true);
+      if (j.conflict) {
+        const a = document.createElement("a"); a.href = `/?id=${j.conflict.id}`; a.textContent = " " + t("打开那篇");
+        document.getElementById("meta_msg").append(a);
+      }
+      return;
+    }
+    metaDlg.close();
+    const id = metaPaper;
+    toast(t("已保存。你改过的项不会再被自动覆盖。"));
+    if (j.suggest_recard && await dialog(t("题目改动比较大，现在的卡片是按原来的信息写的。要按新信息重新生成卡片吗？（调用一次模型；失败时保留原卡片）"), { okText: t("重新生成") })) {
+      const r = await api(`/paper/${id}/recard`);
+      if (r.ok) { toast(r.message); startPolling(); }
+    }
+    if (window.pmOpenPaper && document.querySelector(`.panel[data-paper="${id}"]`)) window.pmOpenPaper(String(id), false);
+    else if (!list) location.reload();
+    refreshList();
+  });
+  document.addEventListener("click", e => {
+    const b = e.target.closest('[data-action="edit-meta"]');
+    if (!b) return;
+    const id = b.dataset.paper || b.closest("[data-paper]")?.dataset.paper;
+    if (id) window.pmEditMeta(id);
+  });
 
   // ------------------------------------------------------------ figures + lightbox
   const lb = document.getElementById("lightbox");
@@ -1121,10 +1349,10 @@
   }
 
   document.addEventListener("click", e => {
-    // A row with sub-items opens them when its name is clicked, not only from the small arrow:
-    // "全部论文" and parent groups. Clicking the row you are already on folds it again.
+    // A parent group opens its sub-groups when its name is clicked, not only from the small arrow;
+    // clicking the group you are already on folds it again. 全部论文 only opens the list: its arrow folds.
     const parentRow = !e.target.closest(".caret") && !e.metaKey && !e.ctrlKey && !e.shiftKey &&
-      e.target.closest(".coll-root, .coll[data-cid]");
+      e.target.closest(".coll[data-cid]");
     const rowCaret = parentRow && parentRow.querySelector(".caret.has");
     if (rowCaret) {
       const key = rowCaret.dataset.toggle, c = closed();
@@ -1150,7 +1378,7 @@
       const key = caret.dataset.toggle, c = closed();
       const box = document.querySelector(`[data-children-of="${key}"]`);
       if (box && box.hasAttribute("data-here")) box.removeAttribute("data-here");  // the user folds it by hand
-      else c.has(key) ? c.delete(key) : c.add(key);
+      c.has(key) ? c.delete(key) : c.add(key);
       try { localStorage.setItem(closedKey, JSON.stringify([...c])); } catch (err) { /* private mode */ }
       applyCollapsed(); return;
     }
@@ -1252,6 +1480,7 @@
       items.push({ text: t("＋ 新建分组并加入…"), run: () => newGroup(null, ids) });
       items.push("-", { text: t("导出参考文献…"), run: () => exportMenu(e.clientX, e.clientY, ids) });
       items.push({ text: t("用这些论文写一段…"), run: () => { location.href = "/write?ids=" + ids.join(","); } });
+      if (ids.length === 1) items.push({ text: t("编辑信息…"), run: () => window.pmEditMeta(ids[0]) });
       items.push({ text: ids.length > 1 ? `${t("删除所选")} ${ids.length} ${t("篇…")}` : t("删除这篇论文…"), danger: true, run: () => window.pmDeletePapers(ids) });
       if (ids.length > 1) items.push({ text: `${t("对比所选")} ${ids.length} ${t("篇论文")}`, run: () => { location.href = "/compare?ids=" + ids.join(","); } });
       const tags = JSON.parse(document.getElementById("purpose_tags")?.textContent || "[]");
