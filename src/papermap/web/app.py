@@ -759,6 +759,36 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
             msg += " " + _gettext("有 {n} 处摘录或标注需要核对。").format(n=res["to_check"])
         return {"ok": True, "message": msg, "file_id": res["file_id"]}
 
+    from .. import notify as _notify, pdf_catcher
+
+    catcher = pdf_catcher.get(pipeline, notify=_notify.send)
+    app.state.pdf_catcher = catcher
+    threading.Thread(target=catcher.start_if_used, name="catch-start", daemon=True).start()
+
+    @app.post("/api/awaiting/{paper_id}/watch")
+    async def awaiting_watch(paper_id: int, body: dict):
+        """The user opened a page to download this paper's PDF: watch the Downloads folder for it."""
+        _check_csrf(str(body.get("csrf", "")), csrf_token)
+        if registry.get_paper(paper_id) is None:
+            raise HTTPException(404)
+        return await run_in_threadpool(catcher.arm, paper_id)  # may wait on the macOS permission prompt
+
+    @app.get("/api/awaiting/status")
+    def awaiting_status(paper: int | None = None):
+        out = catcher.status(paper)
+        if paper is not None:
+            row = registry.get_paper(paper)
+            out["paper_status"] = row["status"] if row else None
+        out["waiting"] = registry.one("SELECT count(*) AS n FROM papers WHERE status='awaiting_pdf'")["n"]
+        return out
+
+    @app.post("/api/awaiting/scan")
+    async def awaiting_scan(body: dict):
+        """Look through the PDFs already in the Downloads folder for papers that wait for theirs."""
+        _check_csrf(str(body.get("csrf", "")), csrf_token)
+        catcher.start_scan()
+        return catcher.status()
+
     @app.post("/paper/{paper_id}/attach-pdf")
     async def attach_pdf(paper_id: int, request: Request):
         """The PDF for a paper that was taken in without one (no free copy found)."""

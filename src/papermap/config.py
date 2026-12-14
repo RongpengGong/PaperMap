@@ -281,6 +281,8 @@ DEFAULTS: dict[str, Any] = {
     "knowledge_dir": "",  # empty = <data_dir>/knowledge
     "appearance": {"palette": "blue", "mode": "system"},  # see themes.py
     "backup": {"enabled": True, "keep": 14, "dir": "", "every_hours": 24},  # database + settings
+    # papers waiting for a PDF pick it up from the Downloads folder (pdf_catcher.py); folder "" = ~/Downloads
+    "catch_downloads": {"enabled": True, "folder": "", "active": False},
     "exclude": {
         "dir_names": ["_private", "drafts"],
         "filename_patterns": ["*draft*", "*_SI.pdf", "*supplement*"],

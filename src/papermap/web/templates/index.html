@@ -28,6 +28,10 @@
     <div class="list-title">{{ icon('inbox') }}<span>{{ _("最近导入") }}</span><i class="muted small"><span data-list-count>{{ list_total }}</span> {{ _("篇") }}</i></div>
     <p class="muted small trial-intro">{{ _("最近 14 天进来的论文都在这里，标签说明它现在在哪、卡在哪一步。") }}</p>
     {% endif %}
+    {% if status == 'awaiting_pdf' %}
+    <p class="muted small trial-intro" data-aw-list>{{ _("这些论文还没有 PDF。在浏览器里下载后，PaperMap 会在「下载」文件夹里按 DOI 认出来并自动补上；以前下载过的，可以让它找一遍。") }}
+      <button type="button" class="aw-scan-btn" data-aw-scan>{{ _("在下载文件夹里找一找") }}</button></p>
+    {% endif %}
     {% if c == 'trial' %}
     <div class="list-title">{{ icon('trial') }}<span>{{ _("试读区") }}</span><i class="muted small"><span data-list-count>{{ list_total }}</span> {{ _("篇") }}</i></div>
     <p class="muted small trial-intro">{{ _("从「新文献」收进来的论文先放在这里：可以读全文、翻译、记笔记、问 AI。读完点「收录到文献库」或「丢掉」。试读期间不分类，也不会进学科页、知识地图和回顾。") }}

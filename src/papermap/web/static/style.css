@@ -1766,3 +1766,6 @@ html[data-reduce-glass] body.app > .content { background:var(--bg); }
 .pm-frac > span:last-child { padding:.06em .2em 0; }
 .pm-sqrt, .pm-over { border-top:1px solid currentColor; padding-top:.05em; }
 @media (prefers-reduced-motion: reduce) { .pm-fig-tools { transition:none; } }
+.aw-catch { margin-top:8px; color:var(--muted); }
+.aw-scan-btn { margin-left:6px; padding:0; border:0; background:none; color:var(--accent); font-size:inherit; cursor:pointer; text-decoration:underline; text-underline-offset:2px; }
+.aw-scan-btn:disabled { color:var(--muted); cursor:default; text-decoration:none; }

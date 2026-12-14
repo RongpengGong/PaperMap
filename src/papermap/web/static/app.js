@@ -94,6 +94,72 @@
       setTimeout(() => { if (window.pmOpenPaper) window.pmOpenPaper(String(id), false); refreshList(); }, 1500);
     } catch (e) { say(t("操作失败") + " " + e, true); }
   }
+  // Downloads folder: a PDF downloaded for a waiting paper is picked up by its DOI (pdf_catcher.py)
+  const sleepMs = ms => new Promise(r => setTimeout(r, ms));
+  async function awaitStatus(paper) {
+    return (await fetch("/api/awaiting/status" + (paper ? "?paper=" + paper : ""))).json();
+  }
+  function deniedText(s) {
+    return t("PaperMap 没有读取「下载」文件夹的权限。请在 系统设置 → 隐私与安全性 → 文件与文件夹 → PaperMap 里允许「下载」文件夹，然后再试。")
+      + (s && s.folder ? " (" + s.folder + ")" : "");
+  }
+  let watchingPaper = null;
+  async function armPaper(id) {
+    const box = document.querySelector(`[data-awaiting="${id}"]`);
+    const text = box && box.querySelector("[data-aw-catch-text]");
+    let s;
+    try {
+      s = await (await fetch(`/api/awaiting/${id}/watch`, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ csrf }) })).json();
+    } catch (_) { return; }
+    if (s.denied) { if (text) text.textContent = deniedText(s); return; }
+    if (!s.enabled || !s.watching) return;
+    if (text) text.textContent = t("正在等这篇的 PDF：30 分钟内在「下载」文件夹里出现，就会自动补上（原文件不动）。");
+    if (watchingPaper === id) return;
+    watchingPaper = id;
+    const until = Date.now() + 31 * 60 * 1000;
+    while (Date.now() < until && watchingPaper === id) {
+      await sleepMs(document.hidden ? 8000 : 3000);
+      let st;
+      try { st = await awaitStatus(id); } catch (_) { continue; }
+      if (st.paper_status && st.paper_status !== "awaiting_pdf") {
+        toast(t("已从「下载」文件夹补上 PDF，正在生成卡片…"));
+        watchingPaper = null;
+        startPolling();
+        const open = document.querySelector(".panel")?.dataset.paper;
+        if (window.pmOpenPaper && open === String(id)) window.pmOpenPaper(String(id), false);
+        refreshList();
+        return;
+      }
+      if (!st.armed_until) break;
+    }
+    if (watchingPaper === id) watchingPaper = null;
+  }
+  async function scanDownloads(btn) {
+    btn.disabled = true;
+    const label = btn.textContent;
+    btn.textContent = t("正在找…");
+    try {
+      let s = await (await fetch("/api/awaiting/scan", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ csrf }) })).json();
+      while (s.scan && s.scan.running) { await sleepMs(1500); s = await awaitStatus(); }
+      const sc = s.scan || {};
+      if (sc.error === "denied" || s.denied) { await dialog(deniedText(s), { okText: t("知道了"), notice: true }); return; }
+      if (sc.error === "missing") { toast(t("找不到「下载」文件夹") + " " + (s.folder || "")); return; }
+      const found = sc.found || [];
+      toast(found.length ? t("补上了 {n} 篇的 PDF，正在生成卡片").replace("{n}", found.length)
+        : t("看了 {n} 个 PDF，没有缺 PDF 论文要的").replace("{n}", sc.checked || 0));
+      if (found.length) { startPolling(); refreshList(); const open = document.querySelector(".panel")?.dataset.paper;
+        if (open && found.some(f => String(f.paper_id) === open) && window.pmOpenPaper) window.pmOpenPaper(open, false); }
+    } catch (_) { toast(t("操作失败")); } finally { btn.disabled = false; btn.textContent = label; }
+  }
+  document.addEventListener("click", e => {
+    const arm = e.target.closest("[data-aw-arm]");
+    if (arm) { const box = arm.closest("[data-awaiting]"); if (box) armPaper(box.dataset.awaiting); return; }
+    const scan = e.target.closest("[data-aw-scan]");
+    if (scan) { e.preventDefault(); scanDownloads(scan); }
+  });
+
   async function upload(files) {
     const pdfs = [...files].filter(f => /\.pdf$/i.test(f.name));
     if (!pdfs.length) { toast(t("只能导入 PDF 文件")); return; }
@@ -933,7 +999,7 @@
   function applyCollapsed() {
     applyNavGroups();
     const c = closed();
-    // Keys starting with "~" are folded until the user opens them (the list under 全部论文, 用途).
+    // Keys starting with "~" are folded until the user opens them (用途). The list under 全部论文 is always shown.
     const shut = k => k.startsWith("~") ? !c.has(k) : c.has(k);
     const here = k => !!document.querySelector(`[data-children-of="${k}"][data-here]`);
     // A list opened because you are in it stays open afterwards, so the sidebar does not change height
@@ -1350,7 +1416,7 @@
 
   document.addEventListener("click", e => {
     // A parent group opens its sub-groups when its name is clicked, not only from the small arrow;
-    // clicking the group you are already on folds it again. 全部论文 only opens the list: its arrow folds.
+    // clicking the group you are already on folds it again. 全部论文 is a plain item like the others (2026-12-15).
     const parentRow = !e.target.closest(".caret") && !e.metaKey && !e.ctrlKey && !e.shiftKey &&
       e.target.closest(".coll[data-cid]");
     const rowCaret = parentRow && parentRow.querySelector(".caret.has");
