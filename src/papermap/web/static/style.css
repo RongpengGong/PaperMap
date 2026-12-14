@@ -1739,3 +1739,30 @@ html[data-reduce-glass] body.app > .content { background:var(--bg); }
 .assistant-list { padding-left: 1.1rem; display: grid; gap: .35rem; }
 .assistant-sheets { display: grid; gap: .9rem; }
 .assistant-sheet-row .ai-sheet { margin-top: .25rem; }
+
+/* figures and formulas the AI writes into its answers (figspec.py, mathlite.py) */
+.pm-fig { position:relative; margin:14px 0; padding:14px 14px 10px; border:1px solid var(--line); border-radius:14px; background:var(--card); --fig-bg:var(--card); }
+.pm-fig svg.pm-fig-svg { display:block; width:100%; height:auto; max-height:520px; color:var(--fg); cursor:zoom-in; }
+.pm-fig figcaption { margin-top:6px; color:var(--muted); font-size:12.5px; line-height:1.6; }
+.pm-fig-tag { display:inline-block; margin-right:4px; padding:0 6px; border-radius:6px; background:var(--bg); border:1px solid var(--line); font-size:11.5px; }
+.pm-fig-tools { position:absolute; top:6px; right:8px; display:flex; gap:4px; opacity:0; transition:opacity .15s; z-index:1; }
+.pm-fig:hover .pm-fig-tools, .pm-fig:focus-within .pm-fig-tools { opacity:1; }
+.pm-fig-btn { padding:2px 8px; border:1px solid var(--line); border-radius:6px; background:var(--card); color:var(--fg); font-size:11.5px; cursor:pointer; }
+.pm-fig-btn:hover { border-color:var(--accent); color:var(--accent); }
+.pm-fig-btn:disabled { opacity:.6; cursor:default; }
+.pm-fig-bad { padding:10px 12px; }
+.pm-fig-zoom { position:fixed; inset:0; z-index:1000; display:flex; align-items:center; justify-content:center; padding:4vh 4vw; background:rgba(15,23,42,.55); }
+.pm-fig-zoom-card { position:relative; width:min(1100px, 92vw); max-width:none; max-height:92vh; overflow:auto; padding:22px 26px 16px; border-radius:16px; background:var(--card); color:var(--fg); box-shadow:0 20px 60px rgba(0,0,0,.3); }
+.pm-fig-zoom-card svg { display:block; width:100%; height:auto; color:var(--fg); }
+.pm-fig-zoom-card figcaption { margin-top:8px; color:var(--muted); font-size:13px; }
+.pm-fig-zoom-x { position:absolute; top:8px; right:10px; width:28px; height:28px; border:0; border-radius:50%; background:var(--bg); color:var(--fg); font-size:18px; cursor:pointer; }
+.pm-math { font-family:"Times New Roman","STIX Two Text","Songti SC",serif; font-size:1.08em; white-space:nowrap; }
+.pm-math i { font-style:italic; }
+.pm-math .pm-rm { font-style:normal; }
+.pm-math sup, .pm-math sub { font-size:.72em; }
+.pm-math-display { display:block; margin:14px 0; text-align:center; font-size:1.3em; white-space:normal; }
+.pm-frac { display:inline-flex; flex-direction:column; align-items:center; margin:0 .12em; vertical-align:middle; font-size:.88em; line-height:1.15; }
+.pm-frac > span:first-child { padding:0 .2em .06em; border-bottom:1px solid currentColor; }
+.pm-frac > span:last-child { padding:.06em .2em 0; }
+.pm-sqrt, .pm-over { border-top:1px solid currentColor; padding-top:.05em; }
+@media (prefers-reduced-motion: reduce) { .pm-fig-tools { transition:none; } }

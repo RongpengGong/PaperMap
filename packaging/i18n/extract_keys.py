@@ -21,7 +21,8 @@ py = ["src/papermap/web/app.py", "src/papermap/web/evidence_routes.py", "src/pap
       "src/papermap/web/squad_routes.py", "src/papermap/squad/roles.py", "src/papermap/squad/messages.py", "src/papermap/squad/proposals.py", "src/papermap/squad/models.py", "src/papermap/squad/evaluate.py", "src/papermap/squad/teams.py",
       "src/papermap/figures.py", "src/papermap/i18n.py", "src/papermap/web/assistant_routes.py", "src/papermap/assistant/core.py",
       "src/papermap/assistant/cmd_open.py", "src/papermap/assistant/cmd_change.py",
-      "src/papermap/assistant/cmd_costly.py", "src/papermap/assistant/batches.py"]
+      "src/papermap/assistant/cmd_costly.py", "src/papermap/assistant/batches.py",
+      "src/papermap/figspec.py"]
 for f in py:
     for node in ast.walk(ast.parse(open(f, encoding="utf-8").read())):
         if isinstance(node, ast.Constant) and isinstance(node.value, str) and len(node.value) < 300 and "\n" not in node.value:

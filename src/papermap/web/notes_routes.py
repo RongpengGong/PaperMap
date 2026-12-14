@@ -7,7 +7,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse
 from starlette.concurrency import run_in_threadpool
 
-from .. import evidence, library, notecards, notelinks, search
+from .. import evidence, figspec, library, notecards, notelinks, search
 from .. import gaps as gapmod
 from ..trash import trash_dir
 
@@ -121,6 +121,20 @@ def mount_notes(app, config, registry, render, json_body, md_html, background):
         jot = await run_in_threadpool(notecards.save_jot, config.knowledge_dir, str(body.get("id") or "") or None,
                                       str(body.get("body", "")), finish=bool(body.get("finish")))
         return {"ok": True, "jot": jot_view(jot, owners()) if jot else None}
+
+    @app.post("/api/figure/jot")
+    async def figure_jot(request: Request):
+        """Save a figure from an AI answer as a jot (随笔); the figure is kept as its description and re-drawn."""
+        body = await json_body(request)
+        from datetime import date
+
+        try:
+            text = figspec.jot_body(str(body.get("spec") or ""), str(body.get("title") or ""),
+                                    str(body.get("path") or ""), config.output_language == "en", date.today().isoformat())
+        except figspec.FigureError as e:
+            return {"ok": False, "error": str(e)}
+        jot = await run_in_threadpool(notecards.add_jot, config.knowledge_dir, text)
+        return {"ok": bool(jot), "id": jot["id"] if jot else None}
 
     @app.post("/api/jots/delete")
     async def jot_delete(request: Request):

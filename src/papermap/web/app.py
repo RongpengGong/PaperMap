@@ -39,7 +39,7 @@ from .card_view import cardify, notes_written
 from .. import appupdate, perfmon, remote_web
 from .paper_list import recent_cutoff, PAGE_SIZE, completed_ids, library_page
 from .. import purposes as _purposes
-from .. import screening
+from .. import figspec, mathlite, screening
 from .. import versions as _versions
 from .. import trial as _trial
 import contextvars
@@ -227,13 +227,25 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
     field_tasks = FieldTasks(pipeline, background)
 
     def md_html(text: str) -> str:
+        # AI figures and formulas become tokens Markdown leaves alone; their HTML is ours, added after cleaning
+        slots: list[str] = []
+
+        def keep_figure(m):
+            slots.append(figspec.render(m.group(2), lambda s: i18n.translate(_lang(), s)))
+            return f"\n\nPMRICHTOKEN{len(slots) - 1}X\n\n"
+        text = mathlite.protect(figspec.FENCE.sub(keep_figure, text or ""), slots)
         text = _highlights(text)
         html = md.markdown(_wikilinks(text, registry), extensions=["extra", "sane_lists"])
         # to-do items written in the note editor ("- [ ] x" / "- [x] x")
         html = html.replace('src="../../attachments/', 'src="/attachments/').replace('src="../attachments/', 'src="/attachments/')
         html = re.sub(r"<li>(<p>)?\[([ xX])\] ", lambda m: f"<li>{m.group(1) or ''}{'☐' if m.group(2) == ' ' else '☑'} ", html)
         # external links open in the system browser (pywebview honours target=_blank)
-        return re.sub(r'<a href="(https?://)', r'<a target="_blank" rel="noopener" href="\1', _clean_markdown_html(html))
+        html = re.sub(r'<a href="(https?://)', r'<a target="_blank" rel="noopener" href="\1', _clean_markdown_html(html))
+        if slots:
+            pick = lambda m: slots[int(m.group(1))] if int(m.group(1)) < len(slots) else ""  # noqa: E731
+            html = re.sub(r"<p>\s*PMRICHTOKEN(\d+)X\s*</p>", pick, html)
+            html = re.sub(r"PMRICHTOKEN(\d+)X", pick, html)
+        return html
 
     def library_nav():
         return dict(

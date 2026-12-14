@@ -72,6 +72,22 @@ class JsApi:
         Path(path).write_text(text, "utf-8")
         return path
 
+    def save_data(self, filename: str, data_b64: str) -> str | None:
+        """Native save dialog for binary files (a PNG drawn in the page)."""
+        import base64
+
+        import webview
+
+        w = _state["window"]
+        if w is None:
+            return None
+        res = w.create_file_dialog(webview.FileDialog.SAVE, save_filename=filename)
+        path = res if isinstance(res, str) else (res[0] if res else None)
+        if not path:
+            return None
+        Path(path).write_bytes(base64.b64decode(data_b64.split(",", 1)[-1]))
+        return path
+
     def set_theme(self, palette: str, mode: str) -> bool:
         """Retint the native title bar / force the window appearance to match the page."""
         if sys.platform != "darwin" or _state["window"] is None:

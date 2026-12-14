@@ -17,6 +17,7 @@ from pathlib import Path
 import pymupdf
 
 from . import figures, ocr
+from .figspec import GUIDE as FIGURE_GUIDE
 from .config import PRESETS, PROVIDERS, SIGN_IN_PROVIDERS, Config
 from .evidence import document_revision
 from .kb_writer import atomic_write
@@ -334,6 +335,7 @@ def _system(config: Config, row, card_text: str, notes: str, text: str, *, with_
     return "\n".join([
         "You are a research colleague discussing ONE paper with its reader inside PaperMap, a local literature app.",
         f"Answer in {_language(config)}. Be concise and specific; use Markdown.",
+        FIGURE_GUIDE,
         "Ground statements about the paper in its text below and cite the page like [p.5] (page markers are "
         "given in the text). If the paper does not say something, say so plainly. When you add background "
         "knowledge that is not from the paper, mark it as background (背景知识) so the reader can tell it apart.",
@@ -477,6 +479,7 @@ def page_system(config: Config, registry: Registry, title: str, path: str, page_
         "in PaperMap, a local app that turns their papers into cards, fields (sub-disciplines), a knowledge map, "
         "handbooks, evidence notes and Q&A.",
         f"Answer in {_language(config)}. Be concise and specific; use Markdown.",
+        FIGURE_GUIDE,
         "Ground statements in the page content and library overview below, naming papers as Author Year. "
         "When you add background knowledge that is not in the material, mark it as background (背景知识). "
         "If the material does not cover something, say so.",

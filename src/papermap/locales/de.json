@@ -3264,5 +3264,16 @@
 "（无题目）": "(ohne Titel)",
 "（查不到这个 DOI 的题目）": "(kein Titel zu dieser DOI gefunden)",
 "（由 AI 按你的话记下）": "(von der KI nach Ihren Worten notiert)",
-"对比表": "Vergleichstabelle"
+"对比表": "Vergleichstabelle",
+"图片已复制": "Bild kopiert",
+"没能复制到剪贴板，可以改用「存为 PNG」": "Kopieren in die Zwischenablage ist fehlgeschlagen; nutzen Sie stattdessen „Als PNG speichern“",
+"已存成随笔": "Als Notiz gespeichert",
+"## AI 画的图": "## Von der KI gezeichnete Abbildung",
+"示意 · 数据为假设": "Schema · hypothetische Daten",
+"放大": "Vergrößern",
+"复制图片": "Bild kopieren",
+"存为 PNG": "Als PNG speichern",
+"存为 SVG": "Als SVG speichern",
+"这张图没画出来": "Diese Abbildung konnte nicht gezeichnet werden",
+"看模型给的原始内容": "Rohausgabe des Modells anzeigen"
 }

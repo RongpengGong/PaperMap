@@ -3264,5 +3264,16 @@
 "（无题目）": "(no title)",
 "（查不到这个 DOI 的题目）": "(no title found for this DOI)",
 "（由 AI 按你的话记下）": "(written down by the AI from your words)",
-"对比表": "Comparison table"
+"对比表": "Comparison table",
+"图片已复制": "Image copied",
+"没能复制到剪贴板，可以改用「存为 PNG」": "Could not copy to the clipboard; use \"Save as PNG\" instead",
+"已存成随笔": "Saved as a jot",
+"## AI 画的图": "## Figure drawn by AI",
+"示意 · 数据为假设": "Illustration · hypothetical data",
+"放大": "Enlarge",
+"复制图片": "Copy image",
+"存为 PNG": "Save as PNG",
+"存为 SVG": "Save as SVG",
+"这张图没画出来": "This figure could not be drawn",
+"看模型给的原始内容": "Show what the model wrote"
 }
