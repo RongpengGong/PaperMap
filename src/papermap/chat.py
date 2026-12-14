@@ -94,15 +94,17 @@ def _efforts(config: Config, pid: str, model: str) -> list[str]:
     return []
 
 
-def model_choices(config: Config, probe_all: bool = False) -> list[dict]:
+def model_choices(config: Config, probe_all: bool = False, offline: bool = False) -> list[dict]:
     """Models the user has already set up (key or sign-in present). ``main`` = the main model.
     Signed-in providers also list their reasoning-effort levels. ``probe_all`` also asks sign-in
     providers that were never chosen in PaperMap (the squad model roster wants every subscription)."""
     llm = config.llm
     main = config.effective_llm()
     mp = main.get("provider", "")
-    out = [{"key": "main", "label": "主模型 · " + _label(main), "ready": config.model_ready(),
-            "efforts": _efforts(config, mp, main.get("model", "")),
+    # ``offline``: start no subscription CLI (the squad page shows this while it checks them)
+    quiet = offline and mp in SIGN_IN_PROVIDERS
+    out = [{"key": "main", "label": "主模型 · " + _label(main), "ready": True if quiet else config.model_ready(),
+            "efforts": [] if quiet else _efforts(config, mp, main.get("model", "")),
             "effort": main.get("reasoning_effort") or ""}]
     seen = {(mp, main.get("model"))}
 
@@ -121,6 +123,8 @@ def model_choices(config: Config, probe_all: bool = False) -> list[dict]:
     for pid, pre in PRESETS.items():
         st = states.get(pid) or {}
         if pid in SIGN_IN_PROVIDERS:
+            if offline:
+                continue
             if pid not in states and mp != pid and not probe_all:
                 continue  # never set up: do not probe sign-in state
             ready = out[0]["ready"] if pid == mp else _subscription_ready(config, pid)

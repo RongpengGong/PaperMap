@@ -464,10 +464,8 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
     async def squad_settings_page(request: Request):
         # Never wait for the subscription CLIs here: the window would look frozen. Show what is known
         # now and let the page reload itself once the background check has finished.
+        roster = await run_in_threadpool(models.roster, config, True, True)
         probing = not models.probed()
-        if probing:
-            models.probe_in_background(config)
-        roster = await run_in_threadpool(models.roster, config, not probing)
         s = models.settings(config)
         labels = role_labels()
         warning = models.same_maker_warning(config, s)

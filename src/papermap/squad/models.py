@@ -14,9 +14,12 @@ takes over, and the main model is the last resort.
 from __future__ import annotations
 
 import copy
+import json
+import hashlib
 import re
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 from .. import chat
@@ -45,7 +48,8 @@ PROVIDER_VENDOR = {"anthropic": "Anthropic", "openai": "OpenAI", "gemini": "Goog
                    "moonshot": "Moonshot", "zhipu": "智谱", "dashscope": "阿里云", "chatgpt_plan": "OpenAI",
                    "claude_cli": "Anthropic", "minimax_mplan": "MiniMax"}
 CACHE_SECONDS = 600
-_cache: dict[str, Any] = {"at": 0.0, "probed": False, "choices": None}
+DISK_DAYS = 7
+_cache: dict[str, Any] = {"at": 0.0, "probed": False, "choices": None, "sig": None, "skip_disk": False}
 _lock = threading.Lock()
 
 
@@ -66,26 +70,80 @@ def _channel(provider: str) -> str:
     return {"custom": "自定义接口"}.get(provider, provider)
 
 
-def choices(config, probe: bool = False) -> list[dict]:
-    """Model choices including every signed-in subscription; cached because probing CLIs is slow.
-    Without ``probe`` a cold cache gives the quick list (no CLI probing) and does not cache it."""
-    with _lock:
-        fresh = _cache["choices"] is not None and time.monotonic() - _cache["at"] < CACHE_SECONDS
-        if fresh and (_cache["probed"] or not probe):
-            return _cache["choices"]
-    if not probe:
-        return chat.model_choices(config)
+def _sig(config) -> str:
+    """Model settings the list depends on: a changed key or provider makes old lists useless."""
+    raw = json.dumps({"llm": config.raw.get("llm"), "data": str(config.data_dir)}, sort_keys=True, default=str)
+    return hashlib.sha256(raw.encode()).hexdigest()[:16]
+
+
+def _disk_path(config) -> Path:
+    return Path(config.data_dir) / "cache" / "squad_models.json"
+
+
+def _write_disk(config, sig: str, found: list[dict]) -> None:
+    try:
+        path = _disk_path(config)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"sig": sig, "at": time.time(), "choices": found}, ensure_ascii=False), "utf-8")
+        tmp.replace(path)
+    except OSError:
+        pass
+
+
+def _read_disk(config, sig: str) -> list[dict] | None:
+    try:
+        data = json.loads(_disk_path(config).read_text("utf-8"))
+    except (OSError, ValueError):
+        return None
+    if data.get("sig") != sig or time.time() - float(data.get("at") or 0) > DISK_DAYS * 86400:
+        return None
+    return data.get("choices") or None
+
+
+def _probe(config, sig: str) -> list[dict]:
     found = chat.model_choices(config, probe_all=True)
     with _lock:
-        _cache.update(at=time.monotonic(), probed=True, choices=found)
+        _cache.update(at=time.monotonic(), probed=True, choices=found, sig=sig, skip_disk=False)
+    _write_disk(config, sig, found)
     return found
 
 
-def probed() -> bool:
-    """True when a recent probe of every subscription is cached (the full roster is instant)."""
+def choices(config, probe: bool = False, wait: bool = True) -> list[dict]:
+    """Model choices including every signed-in subscription. Probing the subscription CLIs takes many
+    seconds, so a list checked earlier (kept in memory, and on disk across restarts) is used at once and
+    refreshed in the background; only the very first check, or one after ``forget()``, waits."""
+    sig = _sig(config)
     with _lock:
-        return (_cache["choices"] is not None and _cache["probed"]
-                and time.monotonic() - _cache["at"] < CACHE_SECONDS)
+        mine = _cache["choices"] is not None and _cache["sig"] == sig
+        fresh = mine and time.monotonic() - _cache["at"] < CACHE_SECONDS
+        if fresh and (_cache["probed"] or not probe):
+            return _cache["choices"]
+        stale = _cache["choices"] if mine and _cache["probed"] else None
+        skip_disk = _cache["skip_disk"]
+    if stale is not None:
+        probe_in_background(config)
+        return stale
+    if not skip_disk:
+        kept = _read_disk(config, sig)
+        if kept is not None:
+            with _lock:
+                _cache.update(at=0.0, probed=True, choices=kept, sig=sig)
+            probe_in_background(config)
+            return kept
+    if not wait or _probing.is_set():
+        # nothing checked yet: show what needs no CLI (API keys and the main model) and check meanwhile
+        probe_in_background(config)
+        return chat.model_choices(config, offline=True)
+    if not probe:
+        return chat.model_choices(config)
+    return _probe(config, sig)
+
+
+def probed() -> bool:
+    """True when a list of every subscription is at hand (fresh or kept from an earlier check)."""
+    with _lock:
+        return _cache["choices"] is not None and _cache["probed"]
 
 
 _probing = threading.Event()
@@ -99,8 +157,8 @@ def probe_in_background(config) -> None:
 
     def run():
         try:
-            choices(config, True)
-        except Exception:  # noqa: BLE001 - the page keeps the quick list
+            _probe(config, _sig(config))
+        except Exception:  # noqa: BLE001 - the page keeps the list it has
             pass
         finally:
             _probing.clear()
@@ -108,8 +166,9 @@ def probe_in_background(config) -> None:
 
 
 def forget() -> None:
+    """The next ``choices(probe=True)`` checks every subscription again and waits for the answer."""
     with _lock:
-        _cache.update(at=0.0, probed=False, choices=None)
+        _cache.update(at=0.0, probed=False, choices=None, sig=None, skip_disk=True)
 
 
 def _provider_of(key: str, config) -> tuple[str, str]:
@@ -120,10 +179,10 @@ def _provider_of(key: str, config) -> tuple[str, str]:
     return pid, model
 
 
-def roster(config, probe: bool = False) -> list[dict]:
+def roster(config, probe: bool = False, no_wait: bool = False) -> list[dict]:
     """Every usable model with maker, channel, billing and price."""
     out = []
-    found = choices(config, probe)
+    found = choices(config, probe, wait=False) if no_wait else choices(config, probe)
     for c in found:
         if not c.get("ready"):
             continue

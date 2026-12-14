@@ -886,3 +886,43 @@ def test_paired_phone_selects_models_for_one_run(config, registry, pdfs, monkeyp
     assert models.settings(config) == existing
     assert 'id="sq_stop"' in web.get(f"/squad/{rid}", headers=remote).text
     assert web.post(f"/api/squads/{rid}/stop", headers=remote, json={"csrf": payload["csrf"]}).json()["ok"]
+
+
+def test_settings_page_never_waits_for_subscription_clis(lib, registry, config, monkeypatch):
+    """Probing the subscription CLIs takes seconds: the page shows what it has and checks meanwhile."""
+    import threading
+    import time
+
+    from papermap import chat
+    from papermap.squad import models
+
+    web, pipe, pid, qid = lib
+    key = _with_custom_model(config)
+    release = threading.Event()
+    real = chat.model_choices
+
+    def slow(cfg, probe_all=False, offline=False):
+        if not offline:
+            release.wait(5)  # a CLI that takes long to answer
+        return real(cfg, probe_all=probe_all, offline=offline)
+
+    monkeypatch.setattr(chat, "model_choices", slow)
+    t0 = time.monotonic()
+    page = web.get("/squads/settings").text
+    assert time.monotonic() - t0 < 2 and "data-probing" in page and "deepseek-v4.1-flash" in page
+    assert web.get("/api/squads/models/probed").json() == {"probed": False}
+    release.set()
+    for _ in range(100):
+        if web.get("/api/squads/models/probed").json()["probed"]:
+            break
+        time.sleep(0.05)
+    assert models.probed() and (config.data_dir / "cache" / "squad_models.json").exists()
+
+    # after a restart (empty memory) the list kept on disk is used at once
+    release.clear()
+    with models._lock:
+        models._cache.update(at=0.0, probed=False, choices=None, sig=None, skip_disk=False)
+    t0 = time.monotonic()
+    page = web.get("/squads/settings").text
+    assert time.monotonic() - t0 < 2 and "data-probing" not in page and key.split("|")[1] in page
+    release.set()
