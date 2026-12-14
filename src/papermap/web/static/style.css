@@ -296,6 +296,9 @@ textarea.notes { width:100%; min-height:45vh; padding:14px; font:13px/1.75 ui-mo
 .coll .name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .caret { display:inline-block; width:9px; flex:none; }
 .coll-root { cursor:pointer; }
+/* 全部论文 is a section head like 文献与研究: the same box, type and chevron; its list sits inside */
+.coll-root.nav-group-head .n { margin-left:auto; }
+.coll-root.nav-group-head.active { color:var(--fg); }
 /* 全部论文 uses the same chevron as the sidebar sections (文献与研究…) */
 .coll-root .root-caret { width:auto; margin:0; padding:0; display:inline-flex; align-items:center; justify-content:center; }
 .coll-root .root-caret::before { content:""; width:8px; height:8px; margin:-3px 3px 0 1px; border-right:1.6px solid var(--muted); border-bottom:1.6px solid var(--muted);
