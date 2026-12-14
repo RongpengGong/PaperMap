@@ -34,7 +34,9 @@
         if (!response.ok) throw Error();
         const result = await response.json();
         if (result.state === "done") {
-          location.assign(result.url);
+          // stay on 待审核: the card leaves, the other items keep their place (2026-12-15)
+          window.pmToast(t("已建立新学科「{name}」，可在知识地图和学科页查看").replace("{name}", result.name || ""), 5000);
+          if (window.pmSoftReload) window.pmSoftReload(); else location.reload();
         } else if (result.state === "working") {
           setTimeout(poll, 650);
         } else {

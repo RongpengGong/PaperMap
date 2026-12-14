@@ -69,5 +69,7 @@ class FieldTasks:
             return status
         row = self.pipeline.registry.pending_by_id(pending_id)
         if row is not None and row["status"] == "established":
-            return {"state": "done", "url": f"/field/{row['merged_into']}?created=1"}
+            field = self.pipeline.registry.field_by_slug(row["merged_into"])
+            name = (field["name_zh"] or field["name_en"]) if field is not None else row["merged_into"]
+            return {"state": "done", "url": f"/field/{row['merged_into']}?created=1", "name": name}
         return {"state": "idle"}

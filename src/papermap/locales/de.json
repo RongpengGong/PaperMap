@@ -3285,5 +3285,11 @@
 "正在找…": "Suche läuft…",
 "找不到「下载」文件夹": "Download-Ordner nicht gefunden",
 "补上了 {n} 篇的 PDF，正在生成卡片": "PDFs für {n} Artikel hinzugefügt; Karten werden erstellt",
-"看了 {n} 个 PDF，没有缺 PDF 论文要的": "{n} PDFs geprüft; keines gehört zu einem Artikel ohne PDF"
+"看了 {n} 个 PDF，没有缺 PDF 论文要的": "{n} PDFs geprüft; keines gehört zu einem Artikel ohne PDF",
+"展开或收起": "Ein- oder ausklappen",
+"已建立新学科「{name}」，可在知识地图和学科页查看": "Neues Fachgebiet „{name}“ angelegt; Sie finden es in der Wissenskarte und auf seiner Seite",
+"正在检查已登录的订阅（Claude、ChatGPT、Antigravity 等），先显示已知的模型；检查完会自动刷新这一页。": "Ihre angemeldeten Abos (Claude, ChatGPT, Antigravity …) werden geprüft. Bekannte Modelle werden schon angezeigt; die Seite lädt sich nach der Prüfung selbst neu.",
+"这里保存上面各角色的模型、额外要求和步数": "Speichert Modelle, Zusatzanweisungen und Schrittgrenzen der Rollen oben",
+"保存角色设置": "Rolleneinstellungen speichern",
+"订阅检查完了。保存后刷新这一页，就能看到全部模型。": "Die Abo-Prüfung ist fertig. Speichern Sie und laden Sie die Seite neu, um alle Modelle zu sehen."
 }

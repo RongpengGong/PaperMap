@@ -115,7 +115,9 @@
     const rows = all ? [...rev.querySelectorAll("[data-review-role]")].filter(tr => tr.querySelector("[data-decide]")) : [btn.closest("[data-review-role]")];
     try {
       for (const tr of rows) await post(`/api/squads/review/${rev.dataset.reviewId}/decide`, { role: tr.dataset.reviewRole, action: all ? "adopt" : btn.dataset.decide });
-      location.reload();
+      // stay where the user is: the role cards below change too, so reload them but keep the scroll position
+      if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+      if (window.pmSoftReload) window.pmSoftReload(); else location.reload();
     } catch (err) { $("sqs_msg").textContent = err.message; }
   });
   if (rev.dataset.reviewStatus === "running") {
@@ -125,6 +127,24 @@
       setTimeout(wait, 4000);
     };
     setTimeout(wait, 4000);
+  }
+  // The subscriptions are checked in the background; reload once done unless something was edited.
+  let edited = false;
+  document.getElementById("sqs")?.addEventListener("input", () => { edited = true; });
+  document.getElementById("sqs")?.addEventListener("change", () => { edited = true; });
+  if (document.querySelector("[data-probing]")) {
+    const until = Date.now() + 3 * 60 * 1000;
+    const check = async () => {
+      const j = await fetch("/api/squads/models/probed").then(r => r.json()).catch(() => null);
+      if (j && j.probed) {
+        const note = $("sqs_probing");
+        if (!edited) { if (window.pmSoftReload) window.pmSoftReload(); else location.reload(); return; }
+        if (note) note.textContent = t("订阅检查完了。保存后刷新这一页，就能看到全部模型。");
+        return;
+      }
+      if (Date.now() < until) setTimeout(check, 1500);
+    };
+    setTimeout(check, 1500);
   }
   $("sqs_refresh").addEventListener("click", async () => {
     $("sqs_refresh").disabled = true; $("sqs_msg").textContent = t("正在检查订阅…");

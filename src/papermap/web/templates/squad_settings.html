@@ -10,6 +10,7 @@
     <div class="row"><h3>{{ _("模型名册") }}</h3><span class="grow"></span>
       {% if not request.state.remote %}<button type="button" class="ghost-btn" id="sqs_refresh">{{ _("重新检查订阅") }}</button>{% endif %}</div>
     <p class="muted small">{{ _("你所有已登录的订阅和已填密钥的接口。「研发方」是模型出自哪家公司，和从哪个订阅用到它无关。") }}</p>
+    {% if probing %}<p class="notice small" id="sqs_probing" data-probing>{{ _("正在检查已登录的订阅（Claude、ChatGPT、Antigravity 等），先显示已知的模型；检查完会自动刷新这一页。") }}</p>{% endif %}
     <table class="sqs-table">
       <thead><tr><th>{{ _("研发方") }}</th><th>{{ _("渠道") }}</th><th>{{ _("模型") }}</th><th>{{ _("计费") }}</th><th>{{ _("推理强度") }}</th></tr></thead>
       <tbody>{% for m in roster %}<tr><td>{{ m.vendor }}</td><td>{{ m.channel }}</td><td>{{ m.model }}{% if m.main %} <span class="chip">{{ _("主模型") }}</span>{% endif %}</td>
@@ -19,7 +20,7 @@
   </section>
 
   {% set by_key = {} %}{% for m in roster %}{% set _ = by_key.update({m.key: m}) %}{% endfor %}
-  {% macro mlabel(c, by_key) -%}{% set m = by_key.get(c.model) %}{% if m %}{{ m.vendor }} · {{ m.model }}{% else %}{{ c.model }}{% endif %}{% if c.effort %} · {{ c.effort }}{% endif %}{%- endmacro %}
+  {% macro mlabel(c, by_key) -%}{% set m = by_key.get(c.model) %}{% if m %}{{ m.vendor }} · {{ m.model }}{% else %}{{ c.model.split('|')[-1] }}{% endif %}{% if c.effort %} · {{ c.effort }}{% endif %}{%- endmacro %}
   <section class="card sqs-review" id="model-review" data-review-id="{{ review.id if review else '' }}" data-review-status="{{ review.status if review else '' }}">
     <div class="row"><h3>{{ _("两周模型评估") }}</h3><span class="grow"></span>
       {% if review_due %}<span class="chip">{{ _("到期了") }}</span>{% endif %}</div>
@@ -59,7 +60,7 @@
             <td class="small">{% for c in review.data.current[role] %}{{ mlabel(c, by_key) }}{{ ' → ' if not loop.last }}{% endfor %}</td>
             <td class="small"><b>{% for c in r.candidates %}{{ mlabel(c, by_key) }}{{ ' → ' if not loop.last }}{% endfor %}</b></td>
             <td class="small">{{ r.reason }}</td>
-            <td>{% if d == 'pending' %}{% if not request.state.remote %}<button type="button" data-decide="adopt">{{ _("采纳") }}</button> <button type="button" class="secondary" data-decide="reject">{{ _("不采纳") }}</button>{% endif %}
+            <td class="sqs-decide">{% if d == 'pending' %}{% if not request.state.remote %}<button type="button" data-decide="adopt">{{ _("采纳") }}</button> <button type="button" class="secondary" data-decide="reject">{{ _("不采纳") }}</button>{% endif %}
               {% else %}<span class="chip">{{ _("已采纳") if d == 'adopted' else _("未采纳") }}</span>{% endif %}</td></tr>
           {% endfor %}</tbody>
         </table>
@@ -110,7 +111,7 @@
   </section>
 
   {% if not request.state.remote %}
-  <div class="row sqs-save"><span id="sqs_msg" class="small"></span><span class="grow"></span><button type="button" id="sqs_save">{{ _("保存") }}</button></div>
+  <div class="row sqs-save"><span id="sqs_msg" class="small muted" data-hint="{{ _("这里保存上面各角色的模型、额外要求和步数") }}">{{ _("这里保存上面各角色的模型、额外要求和步数") }}</span><span class="grow"></span><button type="button" id="sqs_save">{{ _("保存角色设置") }}</button></div>
   {% endif %}
 
   <section class="card">

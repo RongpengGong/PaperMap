@@ -2350,10 +2350,11 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
                 task = field_tasks.establish(pending_id, details, bool(make_handbook))
                 if "application/json" in request.headers.get("accept", ""):
                     return JSONResponse({"state": "working"}, status_code=202)
-                return RedirectResponse(f"/field/{task.result()}?created=1", status_code=303)
+                task.result()
+                return RedirectResponse("/review", status_code=303)  # stay on the review page (2026-12-15)
             if action == "merge":
                 pipeline.merge_pending(pending_id, target)
-                return RedirectResponse(f"/field/{target}", status_code=303)
+                return RedirectResponse("/review", status_code=303)
             if action == "reject":
                 pipeline.reject_pending(pending_id)
                 return RedirectResponse("/review", status_code=303)

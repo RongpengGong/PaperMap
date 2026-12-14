@@ -462,7 +462,12 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
 
     @app.get("/squads/settings", response_class=HTMLResponse)
     async def squad_settings_page(request: Request):
-        roster = await run_in_threadpool(models.roster, config, True)
+        # Never wait for the subscription CLIs here: the window would look frozen. Show what is known
+        # now and let the page reload itself once the background check has finished.
+        probing = not models.probed()
+        if probing:
+            models.probe_in_background(config)
+        roster = await run_in_threadpool(models.roster, config, not probing)
         s = models.settings(config)
         labels = role_labels()
         warning = models.same_maker_warning(config, s)
@@ -490,7 +495,7 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
                       plan_efforts={k: tr(str(v)) for k, v in models.PLAN_EFFORTS.items()},
                       optional=sorted(models.OPTIONAL), templates=[{"key": t.key, "label": tr(str(t.label)),
                                                                      "members": list(t.members)} for t in roles.TEMPLATES.values()],
-                      warning=warning, estimates=estimates, scorecards=cards)
+                      warning=warning, estimates=estimates, scorecards=cards, probing=probing)
 
     @app.post("/api/squads/settings")
     async def squad_settings_save(request: Request):
@@ -511,6 +516,10 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
         body = await json_body(request)
         rec = await run_in_threadpool(models.recommend, config, str(body.get("budget") or ""))
         return {"ok": True, "roles": rec}
+
+    @app.get("/api/squads/models/probed")
+    def squad_models_probed():
+        return {"probed": models.probed()}
 
     @app.post("/api/squads/models/refresh")
     async def squad_models_refresh(request: Request):

@@ -81,6 +81,32 @@ def choices(config, probe: bool = False) -> list[dict]:
     return found
 
 
+def probed() -> bool:
+    """True when a recent probe of every subscription is cached (the full roster is instant)."""
+    with _lock:
+        return (_cache["choices"] is not None and _cache["probed"]
+                and time.monotonic() - _cache["at"] < CACHE_SECONDS)
+
+
+_probing = threading.Event()
+
+
+def probe_in_background(config) -> None:
+    """Probe the subscriptions off the request: starting each CLI can take many seconds (2026-12-15)."""
+    if _probing.is_set():
+        return
+    _probing.set()
+
+    def run():
+        try:
+            choices(config, True)
+        except Exception:  # noqa: BLE001 - the page keeps the quick list
+            pass
+        finally:
+            _probing.clear()
+    threading.Thread(target=run, name="squad-probe", daemon=True).start()
+
+
 def forget() -> None:
     with _lock:
         _cache.update(at=0.0, probed=False, choices=None)

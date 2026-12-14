@@ -165,7 +165,7 @@ def test_web_pending_flow(config, registry, pipe):
                                         "action": "establish", "slug": "glioblastoma", "name_zh": "胶质母细胞瘤",
                                         "name_en": "Glioblastoma", "description": "GBM", "axis": "topic"},
                follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"].startswith("/field/glioblastoma")
+    assert r.status_code == 303 and r.headers["location"] == "/review"  # stays on the review page
     assert c.get("/field/glioblastoma").status_code == 200
     bad = c.post("/review/pending", data={"csrf": _token(c), "pending_id": 999, "action": "reject"}, follow_redirects=False)
     assert "error=" in bad.headers["location"]
@@ -237,10 +237,10 @@ def test_establish_responds_while_busy_and_runs_one_handbook(config, registry, p
             deadline = time.monotonic() + 3
             while (result := c.get(url).json())["state"] == "working" and time.monotonic() < deadline:
                 time.sleep(.01)
-            assert result == {"state": "done", "url": "/field/field-creation?created=1"}
+            assert result["state"] == "done" and result["url"] == "/field/field-creation?created=1" and result["name"]
             assert "学习手册正在后台生成" in c.get(result["url"]).text
             assert "学习手册正在后台生成" not in c.get("/field/cca").text
-            assert c.post("/review/pending", data=data, follow_redirects=False).headers["location"] == result["url"]
+            assert c.post("/review/pending", data=data, follow_redirects=False).headers["location"] == "/review"
             assert calls == ["field-creation"]
         finally:
             finish.set()

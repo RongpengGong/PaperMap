@@ -999,7 +999,7 @@
   function applyCollapsed() {
     applyNavGroups();
     const c = closed();
-    // Keys starting with "~" are folded until the user opens them (用途). The list under 全部论文 is always shown.
+    // Keys starting with "~" are folded until the user opens them (用途); the list under 全部论文 ("root") starts open.
     const shut = k => k.startsWith("~") ? !c.has(k) : c.has(k);
     const here = k => !!document.querySelector(`[data-children-of="${k}"][data-here]`);
     // A list opened because you are in it stays open afterwards, so the sidebar does not change height
@@ -1416,7 +1416,21 @@
 
   document.addEventListener("click", e => {
     // A parent group opens its sub-groups when its name is clicked, not only from the small arrow;
-    // clicking the group you are already on folds it again. 全部论文 is a plain item like the others (2026-12-15).
+    // clicking the group you are already on folds it again.
+    // 全部论文 folds like the sidebar sections (文献与研究…): on its own list a click on the row folds or
+    // unfolds what is under it; from anywhere else the click opens the list with those items shown (2026-12-15).
+    const rootRow = !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.target.closest(".caret") && e.target.closest(".coll-root");
+    if (rootRow) {
+      const c = closed(), box = document.querySelector('[data-children-of="root"]');
+      if (rootRow.classList.contains("active")) {
+        e.preventDefault(); e.stopPropagation();
+        if (box) box.removeAttribute("data-here");
+        c.has("root") ? c.delete("root") : c.add("root");
+      } else c.delete("root");
+      try { localStorage.setItem(closedKey, JSON.stringify([...c])); } catch (err) { /* private mode */ }
+      applyCollapsed();
+      return;
+    }
     const parentRow = !e.target.closest(".caret") && !e.metaKey && !e.ctrlKey && !e.shiftKey &&
       e.target.closest(".coll[data-cid]");
     const rowCaret = parentRow && parentRow.querySelector(".caret.has");

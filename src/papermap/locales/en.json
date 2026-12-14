@@ -3285,5 +3285,11 @@
 "正在找…": "Searching…",
 "找不到「下载」文件夹": "Downloads folder not found",
 "补上了 {n} 篇的 PDF，正在生成卡片": "Added PDFs for {n} papers; writing their cards",
-"看了 {n} 个 PDF，没有缺 PDF 论文要的": "Looked at {n} PDFs; none belongs to a paper waiting for one"
+"看了 {n} 个 PDF，没有缺 PDF 论文要的": "Looked at {n} PDFs; none belongs to a paper waiting for one",
+"展开或收起": "Expand or collapse",
+"已建立新学科「{name}」，可在知识地图和学科页查看": "Created the new field “{name}”; see it on the knowledge map and its field page",
+"正在检查已登录的订阅（Claude、ChatGPT、Antigravity 等），先显示已知的模型；检查完会自动刷新这一页。": "Checking your signed-in subscriptions (Claude, ChatGPT, Antigravity…). Known models are shown for now; this page refreshes itself when the check is done.",
+"这里保存上面各角色的模型、额外要求和步数": "Saves the models, extra instructions and step limits of the roles above",
+"保存角色设置": "Save role settings",
+"订阅检查完了。保存后刷新这一页，就能看到全部模型。": "The subscription check is done. Save, then refresh this page to see every model."
 }
