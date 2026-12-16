@@ -40,6 +40,7 @@
   function operation(body, turn) {
     if (turn.open) body.append(window.pmAssistant.openLink(turn.open));
     if (turn.sheet) body.append(window.pmAssistant.sheet(turn.sheet));
+    if (turn.roster || turn.failed) body.append(window.pmMeetingCard(turn.id, turn, cardRoom));
   }
   async function freshSheets() {  // an older sheet may have been withdrawn by a newer one
     for (const old of log.querySelectorAll('.ai-sheet[data-status="pending"]')) {
@@ -49,16 +50,18 @@
   }
   function message(turn) {
     const row = el("article", "mr-msg " + turn.look);
+    row.style.setProperty("--hue", turn.hue || 0);
     row.dataset.id = turn.id || ""; row.dataset.who = turn.speaker; row.dataset.at = turn.created;
     const body = el("div", "mr-body"), text = el("div", "mr-text" + (turn.html ? " md" : ""));
     if (turn.look === "them" || turn.look === "host") {
       const face = turn.look === "host" ? el("span", "mr-ava", "✦") : avatar(turn.face);
       face.setAttribute("aria-hidden", "true");
       const who = el("div", "mr-who"), name = el("b", "", turn.speaker);
-      name.style.setProperty("--hue", turn.hue); who.append(name);
+      who.append(name);
       who.append(el("small", "", turn.model || ""));
       row.append(face); body.append(who);
     }
+    if (turn.quote) body.append(el("blockquote", "mr-quoted", turn.quote));
     if (turn.html) text.innerHTML = turn.html; else text.textContent = turn.text;
     body.append(text); row.append(body);
     if (turn.images?.length) { const box = el("div", "mr-pics"); box.append(...turn.images.map(window.pmMeetingFigure)); body.append(box); }
@@ -74,7 +77,6 @@
     row.classList.toggle("cont", !!prev && !row.matches(".sys") && prev.className.split(" ")[1] === row.className.split(" ")[1] && prev.dataset.who === row.dataset.who);
     row.title = localTime(row.dataset.at);
   }
-  for (const tag of log.querySelectorAll("script.mr-op")) operation(tag.parentElement, JSON.parse(tag.textContent));
   for (const row of [...log.querySelectorAll(".mr-msg")]) { arrange(row); linkSources(row.querySelector(".mr-text")); }
   linkSources($("#summary-text"));
 
@@ -120,7 +122,7 @@
       row.querySelector(".mr-typing").append(el("i"), el("i"), el("i"));
       live.replaceChildren(row);
     }
-    row.querySelector(".mr-who small").textContent = now.operating ? t("正在查文献库、准备操作单…") : now.drawing ? t("正在画图…") : now.html ? "" : now.key ? t("正在思考…") : t("正在判断接下来谁来回应…");
+    row.querySelector(".mr-who small").textContent = now.operating ? t("正在查文献库、准备操作单…") : now.drawing ? t("正在画图…") : now.html ? "" : now.key || now.answering ? t("正在思考…") : t("正在判断接下来谁来回应…");
     window.pmPatchHtml(row.querySelector(".mr-text"), now.html || "");
   }
   // the member list: who is speaking now, and a click asks that member
@@ -133,7 +135,7 @@
   }
   function askable() {
     if (!input) return;
-    for (const li of root.querySelectorAll("#room-assignments li[data-key]")) { li.tabIndex = 0; li.setAttribute("role", "button"); li.title = t("点一下，直接问这位成员"); }
+    for (const li of root.querySelectorAll("#room-assignments li")) { li.tabIndex = 0; li.classList.add("askable"); li.title = li.dataset.key ? t("点一下，直接问这位成员") : t("点一下，直接问 AI 主持"); }
   }
   function ask(li) {
     const name = "@" + li.dataset.who + " ";
@@ -142,16 +144,37 @@
   }
   if (input) {
     const list = $("#room-assignments");
-    list.addEventListener("click", e => { const li = e.target.closest("li[data-key]"); if (li && !String(getSelection())) ask(li); });
-    list.addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.matches("li[data-key]")) { e.preventDefault(); ask(e.target); } });
+    list.addEventListener("click", e => { const li = e.target.closest("li"); if (li && !e.target.closest("button") && !String(getSelection())) ask(li); });
+    list.addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.matches("li")) { e.preventDefault(); ask(e.target); } });
     askable();
   }
   /* which model each member uses, and the right-click menu that changes it */
   const EFFORTS = { none: t("不思考"), minimal: t("最低"), low: t("低"), medium: t("中"), high: t("高"), xhigh: t("很高"), max: t("最高"), ultra: t("极高") };
   let people = [], host = null, options = null, loading = null;
   const dialog = document.querySelector("#mr-dialog");
+  let peers = [];
+  // what a card in the chat needs from this page
+  const cardRoom = {
+    editable: !!dialog && dialog.dataset.edit === "all" && root.dataset.closed === "0",
+    options: () => options, people: () => peers, modelName: m => modelName(m), effortName: x => EFFORTS[x] || x, avatar,
+    openModel: key => openModel?.(key),
+    change: (turn, op, data) => post(api + "/roster", { turn, op, ...data }).then(() => { say(""); active = true; return refresh(); }).catch(error => say(error.message)),
+  };
+  let openModel = null, latestCards = [];
+  function drawCards(cards) {
+    latestCards = cards || latestCards;
+    for (const c of latestCards) {
+      const old = log.querySelector('[data-card="' + c.id + '"]');
+      const sig = JSON.stringify([c.roster, c.failed]), ready = String(!!options) + peers.length;
+      if (!old || old.dataset.sig === sig && old.dataset.ready === ready) continue;
+      const fresh = window.pmMeetingCard(c.id, c, cardRoom); fresh.dataset.ready = ready; old.replaceWith(fresh);
+    }
+  }
+  if (cardRoom.editable) fetch("/api/meetings/people").then(r => r.json()).then(rows => {
+    peers = rows; drawCards();
+  }).catch(() => {});
   const loadModels = () => loading ||= fetch("/api/meetings/models").then(r => { if (!r.ok) throw new Error(t("模型列表加载失败。")); return r.json(); })
-    .then(rows => { options = rows; showModels(); return rows; }).catch(error => { loading = null; throw error; });
+    .then(rows => { options = rows; showModels(); drawCards(); return rows; }).catch(error => { loading = null; throw error; });
   const modelName = m => (options?.find(o => o.key === m.model)?.label || (m.model === "main" ? t("主模型") : m.model.split("|").pop()))
     + (m.effort ? " · " + (EFFORTS[m.effort] || m.effort) : "");
   function showModels() {
@@ -202,9 +225,12 @@
       } catch (error) { state.textContent = error.message; }
     }
     const all = dialog.dataset.edit === "all";
+    openModel = key => { const person = key ? people.find(p => p.key === key) : host && { key: "", name: t("AI 主持"), ...host }; if (person) open(person, "model"); };
+    $("#room-assignments").addEventListener("click", e => { const b = e.target.closest(".mr-model"); if (b && all) openModel(b.closest("li").dataset.key || ""); });
     function offer(x, y, person) {
       const items = [{ label: person.name + (person.model ? " · " + modelName(person) : "") }], li = [...root.querySelectorAll("#room-assignments li")].find(l => l.dataset.who === person.name);
-      if (input && person.key) items.push({ text: t("直接问这位成员"), run: () => ask(li) });
+      if (input && li) items.push({ text: person.key ? t("直接问这位成员") : t("直接问 AI 主持"), run: () => ask(li) });
+      if (person.task) items.push({ text: t("查看分工…"), run: duties });
       if (all) items.push({ text: t("更换模型…"), run: () => open(person, "model") });
       if (person.key) items.push({ text: t("换个头像…"), run: () => open(person, "face") });
       if (all && person.key && people.length > 1) items.push("-", { text: t("移出会议"), danger: true, run: async () => {
@@ -221,16 +247,30 @@
       e.preventDefault(); e.stopPropagation(); offer(e.clientX, e.clientY, person);
     });
   }
+  // everybody's full task: too long for the list beside the chat
+  function duties() {
+    const box = el("dialog", "modal-box mr-dialog mr-duties"), close = el("button", "ghost-btn", t("关闭")), foot = el("div", "modal-actions");
+    close.type = "button"; close.onclick = () => box.close(); foot.append(close);
+    box.append(el("h3", "", t("每位成员的分工")), ...people.map(m => { const d = el("section"); d.append(el("strong", "", m.name), el("p", "", m.task)); return d; }), foot);
+    box.onclose = () => box.remove(); document.body.append(box); box.showModal();
+  }
+  if ($("#mr-duties")) $("#mr-duties").onclick = duties;
+  for (const tag of log.querySelectorAll("script.mr-op")) operation(tag.parentElement, JSON.parse(tag.textContent));
   function setActive(on) {
     active = on;
     const go = $("[data-talk=nudge]"), stop = $("[data-talk=pause]");
-    if (go) go.classList.toggle("off", on);
+    if (go) go.classList.toggle("off", on || !members.length);
     if (stop) stop.hidden = !on;
+  }
+  function modelButton() {
+    const b = el(cardRoom.editable ? "button" : "em", "mr-model");
+    if (cardRoom.editable) { b.type = "button"; b.title = t("点一下更换模型"); }
+    return b;
   }
   function showMembers(rows, pairs) {
     members = pairs.map(([key, name]) => ({ key, name }));
     $("#attendees").textContent = members.map(m => m.name).join("、");
-    $("#mr-count").textContent = t("{n} 位成员").replace("{n}", members.length);
+    $("#mr-count").textContent = members.length ? t("{n} 位成员").replace("{n}", members.length) : t("还没有确认成员");
     const list = $("#room-assignments"), sig = JSON.stringify(rows || []);
     if (!rows || list.dataset.sig === sig) return;
     list.dataset.sig = sig; people = rows;
@@ -240,7 +280,7 @@
     list.replaceChildren(list.firstElementChild, ...rows.map(m => {
       const li = el("li"), face = avatar(m.face), text = el("div");
       li.dataset.key = m.key; li.dataset.who = m.name;
-      text.append(el("strong", "", m.name), el("small", "mr-state"), el("p", "", m.task), el("em", "mr-model"));
+      text.append(el("strong", "", m.name), el("small", "mr-state"), el("p", "", m.about), modelButton());
       li.append(face, text); return li;
     }));
     askable(); showModels();
@@ -281,6 +321,7 @@
         const listed = root.querySelector(".mr-chat.on small");
         if (listed && turn.look !== "sys") listed.textContent = (turn.look === "me" ? "" : turn.speaker + "：") + row.querySelector(".mr-text").textContent.replace(/\s+/g, " ").trim().slice(0, 60);
       }
+      drawCards(data.cards);
       if (data.host) host = data.host;
       showMembers(data.assignments, data.members); showModels(); showBranches(data.branches);
       setActive(data.active); drawNow(data.now); markSpeaking(data.now);
@@ -310,13 +351,14 @@
     grow();
     form.addEventListener("submit", async e => {
       e.preventDefault();
-      const text = input.value.trim();
-      if (!text && !pics?.list.length || send.disabled) return;
+      const typed = input.value.trim(), text = (quote ? "> " + quote + "\n\n" : "") + typed;
+      if (!typed && !pics?.list.length || send.disabled) return;
       send.disabled = true; menu.hidden = true;
       const images = pics?.take() || [];
       try {
         await post(api + "/turn", { action: "say", text, after, images });
-        if (input.value.trim() === text) { input.value = ""; grow(); }
+        if (input.value.trim() === typed) { input.value = ""; grow(); }
+        setQuote("");
         try { sessionStorage.removeItem(draftKey); } catch (_) { /* private mode */ }
         say(""); follow.bottom(); active = true;
         await refresh(); follow.bottom(); loop();
@@ -338,14 +380,47 @@
       if (cmd || mode !== "cmd" && !e.shiftKey && !e.altKey) { e.preventDefault(); form.requestSubmit(); }
     });
   }
-  // "@" offers the members
+  /* a passage of an answer: ask about it, or have somebody else argue against it */
+  let quote = "";
+  function setQuote(text) {
+    quote = text; const box = $("#mr-quote");
+    box.hidden = !text; box.querySelector("span").textContent = text;
+  }
+  if (input) {
+    $("#mr-quote button").onclick = () => setQuote("");
+    const bar = el("div", "mr-ask-bar"); bar.hidden = true; bar.setAttribute("role", "toolbar"); root.append(bar);
+    let picked = null;
+    const use = (lead, kept) => {
+      setQuote(picked.who + "：" + picked.text); if (!input.value.trim() || !kept) input.value = lead + input.value;
+      bar.hidden = true; getSelection().removeAllRanges(); grow(); input.focus(); input.setSelectionRange(input.value.length, input.value.length);
+    };
+    for (const [label, run] of [[t("追问"), () => use("@" + picked.who + " ")], [t("请别人反驳"), () => use(t("请换一位成员反驳这句话，并说明依据。"))]]) {
+      const b = el("button", "", label); b.type = "button"; b.onmousedown = e => e.preventDefault(); b.onclick = run; bar.append(b);
+    }
+    const show = () => {
+      const sel = getSelection(), row = sel.rangeCount && !sel.isCollapsed && (sel.anchorNode.parentElement)?.closest(".mr-msg:is(.them,.host)");
+      const inside = row && log.contains(row) && row.contains(sel.focusNode) && sel.anchorNode.parentElement.closest(".mr-text");
+      const text = inside ? String(sel).replace(/\s+/g, " ").trim() : "";
+      if (text.length < 2) { bar.hidden = true; return; }
+      picked = { who: row.dataset.who, text: text.length > 500 ? text.slice(0, 500) + "…" : text };
+      bar.hidden = false;
+      const at = sel.getRangeAt(0).getBoundingClientRect();
+      bar.style.left = Math.max(8, Math.min(innerWidth - bar.offsetWidth - 8, at.left + at.width / 2 - bar.offsetWidth / 2)) + "px";
+      bar.style.top = Math.max(8, at.top - bar.offsetHeight - 8) + "px";
+    };
+    log.addEventListener("mouseup", () => setTimeout(show));
+    log.addEventListener("keyup", show);
+    document.addEventListener("mousedown", e => { if (!bar.contains(e.target)) bar.hidden = true; });
+    $("#mr-scroll").addEventListener("scroll", () => { bar.hidden = true; });
+  }
+  // "@" offers the host and the members
   const menu = $("#mr-at");
   function suggest() {
     const upto = input.value.slice(0, input.selectionStart), hit = /@([^\s@]*)$/.exec(upto);
-    const rows = hit ? [...members, { name: t("所有人") }].filter(m => m.name.toLowerCase().includes(hit[1].toLowerCase())) : [];
+    const rows = hit ? [{ name: "AI 主持", hint: t("亲自回答") }, ...members, { name: t("所有人") }].filter(m => m.name.toLowerCase().includes(hit[1].toLowerCase())) : [];
     menu.hidden = !rows.length;
     menu.replaceChildren(...rows.map((m, i) => {
-      const b = el("button", i ? "" : "on", m.name); b.type = "button"; b.setAttribute("role", "option");
+      const b = el("button", i ? "" : "on", m.name); b.type = "button"; b.setAttribute("role", "option"); if (m.hint) b.append(el("small", "", " · " + m.hint));
       b.onmousedown = e => e.preventDefault();
       b.onclick = () => {
         const start = upto.length - hit[0].length, name = "@" + m.name + " ";

@@ -410,12 +410,7 @@ class MeetingWork:
                     raise ValueError("请先暂停主持再调整成员。")
                 if not any(m["key"] == item["key"] for m in room["members"]):
                     members = room["members"] + [
-                        dict(
-                            key=item["key"],
-                            name=item["name"],
-                            duty=item["brief"],
-                            model=room["chair_model"] or room["members"][0]["model"],
-                        )
+                        self.roster.from_library(item["key"], room["chair_model"] or "main")
                     ]
                     self.db.execute(
                         "UPDATE meetings SET members=? WHERE id=?",

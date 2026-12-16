@@ -21,10 +21,10 @@
   </details>
   <div class="mr-scroll" id="mr-scroll">
     <div id="meeting-log" aria-live="polite">{% for t in turns if t.kind != 'summary' %}
-      <article class="mr-msg {{ t.look }}" data-id="{{ t.id }}" data-who="{{ t.speaker }}" data-at="{{ t.created }}">
+      <article class="mr-msg {{ t.look }}" data-id="{{ t.id }}" data-who="{{ t.speaker }}" data-at="{{ t.created }}" style="--hue:{{ t.hue }}">
         {% if t.look == 'host' %}<span class="mr-ava" aria-hidden="true">✦</span>{% elif t.look == 'them' %}{{ face(t.face) }}{% endif %}
-        <div class="mr-body">{% if t.look in ('them', 'host') %}<div class="mr-who"><b style="--hue:{{ t.hue }}">{{ t.speaker }}</b><small>{{ t.model }}</small></div>{% endif %}
-        <div class="mr-text{% if t.html %} md{% endif %}">{% if t.html %}{{ t.html|safe }}{% else %}{{ t.text }}{% endif %}</div>{% if t.images %}<div class="mr-pics">{% for i in t.images %}<figure data-n="{{ i.n }}"><img src="{{ i.src }}" alt="{{ _("图") }}{{ i.n }} {{ i.caption }}" loading="lazy" tabindex="0" role="button"><figcaption>{{ _("图") }}{{ i.n }}{% if i.caption %} · <a href="{{ i.url }}">{{ i.caption }}</a>{% endif %}</figcaption></figure>{% endfor %}</div>{% endif %}{% if t.sheet or t.open %}<script type="application/json" class="mr-op">{{ {"sheet": t.sheet, "open": t.open}|tojson }}</script>{% endif %}</div>
+        <div class="mr-body">{% if t.look in ('them', 'host') %}<div class="mr-who"><b>{{ t.speaker }}</b><small>{{ t.model }}</small></div>{% endif %}
+        {% if t.quote %}<blockquote class="mr-quoted">{{ t.quote }}</blockquote>{% endif %}<div class="mr-text{% if t.html %} md{% endif %}">{% if t.html %}{{ t.html|safe }}{% else %}{{ t.text }}{% endif %}</div>{% if t.images %}<div class="mr-pics">{% for i in t.images %}<figure data-n="{{ i.n }}"><img src="{{ i.src }}" alt="{{ _("图") }}{{ i.n }} {{ i.caption }}" loading="lazy" tabindex="0" role="button"><figcaption>{{ _("图") }}{{ i.n }}{% if i.caption %} · <a href="{{ i.url }}">{{ i.caption }}</a>{% endif %}</figcaption></figure>{% endfor %}</div>{% endif %}{% if t.sheet or t.open or t.roster or t.failed %}<script type="application/json" class="mr-op">{{ {"id": t.id, "sheet": t.sheet, "open": t.open, "roster": t.roster, "failed": t.failed}|tojson }}</script>{% endif %}</div>
       </article>{% endfor %}</div>
     <div id="mr-live"></div>
   </div>
@@ -33,6 +33,7 @@
     <div class="mr-tools" id="mr-tools"><button type="button" data-talk="nudge" class="mr-chip"{% if room.owner %} hidden{% endif %}>{{ _("请大家继续讨论") }}</button><button type="button" data-talk="pause" class="mr-chip" hidden>{{ _("先停一下") }}</button></div>
     <div class="mr-at menu-pop" id="mr-at" role="listbox" aria-label="{{ _("成员") }}" hidden></div>
     <div class="mr-tray" id="mr-tray" hidden></div>
+    <div class="mr-quote" id="mr-quote" hidden><span></span><button type="button" class="icon-btn" aria-label="{{ _("去掉引文") }}">×</button></div>
     <form id="mr-form" class="mr-input">{% if not room.owner %}<button type="button" id="mr-attach" class="icon-btn" title="{{ _("发图片（也可以直接粘贴或拖进来）") }}" aria-label="{{ _("发图片") }}"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="3"/><circle cx="8.5" cy="10" r="1.7"/><path d="M4 17l5-4 3.5 2.5L16 11l4.5 4.5"/></svg></button>{% endif %}<textarea id="host-note" maxlength="4000" rows="1" aria-label="{{ _("发消息") }}" placeholder="{{ _("说说你的想法，@ 可以直接问某个人") }}"></textarea>
       <button type="submit" id="mr-send">{{ _("发送") }}</button></form>
     <p id="meeting-status" class="small" role="status"></p>
@@ -45,9 +46,9 @@
   <div class="mr-side-head"><strong>{{ _("会议信息") }}</strong><button type="button" class="icon-btn" id="mr-info-close" aria-label="{{ _("收起") }}">×</button></div>
   <h3>{{ _("参会成员") }} · <span id="mr-roll">{{ room.members|length }}</span></h3>
   <ul class="mr-members" id="room-assignments">
-    <li data-who="AI 主持"><span class="mr-ava host" aria-hidden="true">✦</span><div><strong>{{ _("AI 主持") }}</strong><small class="mr-state"></small><p>{{ _("判断每次由谁回应") }}</p><em class="mr-model"></em></div></li>
-    {% for m in roll %}<li data-key="{{ m.key }}" data-who="{{ m.name }}">{{ face(m.face) }}<div><strong>{{ m.name }}</strong><small class="mr-state"></small><p>{{ m.task }}</p><em class="mr-model"></em></div></li>{% endfor %}</ul>
-  {% if not request.state.remote %}<p class="muted small mr-hint">{{ _("右键成员：换模型、换头像、移出会议") }}</p>{% endif %}
+    <li data-who="AI 主持"><span class="mr-ava host" aria-hidden="true">✦</span><div><strong>{{ _("AI 主持") }}</strong><small class="mr-state"></small><p>{{ _("判断每次由谁回应，也可以直接问他") }}</p>{% if request.state.remote or room.owner or room.closed %}<em class="mr-model"></em>{% else %}<button type="button" class="mr-model" title="{{ _("点一下更换模型") }}"></button>{% endif %}</div></li>
+    {% for m in roll %}<li data-key="{{ m.key }}" data-who="{{ m.name }}">{{ face(m.face) }}<div><strong>{{ m.name }}</strong><small class="mr-state"></small><p>{{ m.about }}</p>{% if request.state.remote or room.owner or room.closed %}<em class="mr-model"></em>{% else %}<button type="button" class="mr-model" title="{{ _("点一下更换模型") }}"></button>{% endif %}</div></li>{% endfor %}</ul>
+  {% if not request.state.remote %}<p class="muted small mr-hint">{{ _("点模型可以直接更换；右键成员还能换头像、移出会议。") }} <button type="button" id="mr-duties" class="mr-link">{{ _("查看分工") }}</button></p>{% endif %}
   <p class="muted small mr-facts">{{ _(spaces[room.space][0]) }} · {{ _('手机处理') if room.owner else _('电脑处理') }}<br><time datetime="{{ room.created }}">{{ room.created }}</time> {{ _("开始") }}{% if room.ended %}<br><time datetime="{{ room.ended }}">{{ room.ended }}</time> {{ _("结束") }}{% endif %}</p>
   {% if room.material_refs %}<details id="meeting-sources" open><summary>{{ _("会议资料") }} · {{ room.material_refs|length }}</summary>
   <ol>{% for ref in room.material_refs %}<li><a href="{{ ref.url }}" data-source-index="{{ loop.index }}">{{ ref.title }}</a></li>{% endfor %}</ol></details>{% endif %}

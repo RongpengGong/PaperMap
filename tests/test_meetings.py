@@ -381,7 +381,7 @@ def test_auto_chair_accepts_interruption_and_finishes_without_polling(config, re
         assert proposed.status_code == 200, proposed.text
         body["plan"] = proposed.json()["plan"]
         assert [m["id"] for m in body["plan"]] == ["critic", ""]
-        assert body["plan"][1] == dict(id="", name="档案员", task="检查出处")
+        assert body["plan"][1].items() >= dict(id="", name="档案员", task="检查出处").items()
         assert not registry.one("SELECT 1 FROM meetings")
     url = web.post("/api/meetings", json=body).json()["url"]
     rid = int(url.rsplit("/", 1)[1])

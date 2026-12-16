@@ -120,7 +120,7 @@ def test_the_host_can_invite_somebody_new_and_limits_hold(room):
     room.create()
     guest = dict(member="", name="统计顾问", duty="检查样本量", ask="样本够吗")
     room.plans = [dict(say="", next=[guest, dict(member="nobody", ask="x")])]
-    room.send("say", text="样本量呢")
+    room.send("say", text="请统计顾问来看样本量")  # named by the researcher: no card to confirm
     room.settle()
     assert names(room) == ["统计顾问"] and "统计顾问" in [n for _, n in room.updates()["members"]]
     room.spoken.clear()
@@ -190,14 +190,174 @@ def test_streaming_answers_never_pull_the_reader_back():
     assert "pm_import_min" in (STATIC / "app.js").read_text("utf-8")
 
 
-def test_home_starts_a_chat_from_one_message_and_the_host_gathers_members(room, monkeypatch):
+def listed(*rows, reply="先请这几位。"):
+    return json.dumps(dict(reply=reply, plan=[dict(id="", name="", why="需要他", task="核对", level="medium") | r for r in rows]), ensure_ascii=False)
+
+
+@pytest.fixture
+def gathered(room, monkeypatch):
+    """A room whose host proposes the lists in ``room.lists``; every call is kept in ``room.called``."""
+    room.lists, room.called, room.down = [], [], {}
+    llm, plain = room.pipe.llm, room.pipe.llm.chat_text
+    monkeypatch.setattr(models, "roster", lambda c, probe=False: [
+        dict(key=k, model=k, label=k.upper(), provider="custom", billing="token", efforts=["low", "high"]) for k in ("main", "custom|a", "custom|b")])
+    roles = {r: dict(candidates=[dict(model="main", effort="")]) for r in models.ROLE_ORDER}
+    roles["figures"] = dict(candidates=[dict(model="gone|x", effort="high"), dict(model="custom|b", effort="high"), dict(model="custom|a", effort="")])
+    roles["critic"] = dict(candidates=[dict(model="custom|a", effort="low")])
+    monkeypatch.setattr(models, "settings", lambda c: dict(roles=roles))
+    monkeypatch.setattr("papermap.meeting_talk.RETRY_AFTER", 0)
+
+    def respond(system, user, purpose, eff, on_text=None, **extra):
+        room.called.append((eff["model"], eff["reasoning_effort"], system, user))
+        errors = room.down.get(eff["model"])
+        if errors:
+            raise errors.pop(0)
+        if "拟一份参会名单" in system:
+            return SimpleNamespace(raw=room.lists.pop(0), model="a")
+        return plain(system, user, purpose, eff, on_text)
+
+    monkeypatch.setattr(llm, "chat_text", respond)
+    room.card = lambda op, turn=None, **d: room.web.post("/api" + room.url + "/roster", json=dict(
+        csrf=room.csrf, op=op, turn=turn or room.updates()["cards"][-1]["id"], **d))
+    room.begin = lambda **k: room.create(**dict(dict(members={}, space="general", policy={}, materials=[]), **k))
+    return room
+
+
+def test_nobody_speaks_before_the_list_is_confirmed(gathered):
+    room = gathered
     home = room.web.get("/meetings").text
     assert 'id="mr-start"' in home and "meeting-home.js" in home
-    from papermap.meeting_chair import Chair
-    monkeypatch.setattr(Chair, "recommend", lambda self, *a, **k: [dict(id="figures", name="图表解读员", task="核对主图")])
+    room.lists = [listed(dict(id="figures"), dict(id="searcher"), dict(name="统计顾问", level="hard"))]
+    turns = room.begin()
+    card = turns[-1]["roster"]
+    assert card["status"] == "pending" and not room.hosted and not room.spoken and not room.updates()["members"]
+    # the models of the squad settings: the first usable one, also for a temporary role by its difficulty
+    assert [(m["model"], m["effort"]) for m in card["members"]] == [("custom|b", "high"), ("main", ""), ("custom|a", "low")]
+    assert [m["limited"] for m in card["members"]] == [False, True, False]
+    assert '"roster": {' in room.web.get(room.url).text
+    assert room.card("model", key="figures", model="custom|a", effort="low").status_code == 200
+    assert room.card("model", key="figures", model="nobody").status_code == 400
+    assert room.card("remove", key="searcher").status_code == 200
+    assert room.card("add", key="opposition").status_code == 200
+    room.send("nudge")
+    room.settle()
+    assert not room.spoken and not room.hosted
     room.plans = [dict(say="先看主图。", next=[dict(member="figures", ask="说说主图")])]
-    turns = room.create(members={}, space="general", policy={}, materials=[])
-    assert names(room) == ["图表解读员"] and "加入会议" in turns[0]["text"]
+    assert room.card("start").status_code == 200
+    turns = room.settle()
+    assert names(room) == ["图表解读员"] and [m["key"] for m in room.updates()["assignments"]][::2] == ["figures", "opposition"]
+    assert room.called[-1][:2] == ("custom|a", "low") and "没有检索工具" in room.called[-1][2]
+    assert room.updates()["cards"][0]["roster"]["status"] == "confirmed"
+    assert room.card("start").status_code == 409 and room.card("remove", key="figures").status_code == 400
+
+
+def test_the_list_is_changed_by_writing_and_started_by_writing(gathered):
+    room = gathered
+    room.lists = [listed(dict(id="figures"))]
+    room.begin()
+    room.card("model", key="figures", model="custom|a", effort="low")
+    room.lists = [listed(dict(id="figures"), dict(name="统计顾问"), reply="加了一位统计顾问。")]
+    room.send("say", text="再加一位做统计的")
+    turns = room.settle()
+    old, new = [t["roster"] for t in turns if t["roster"]]
+    assert old["status"] == "replaced" and [m["name"] for m in new["members"]] == ["图表解读员", "统计顾问"]
+    assert new["members"][0]["model"] == "custom|a"  # the researcher's choice stays
+    assert "再加一位做统计的" in room.called[-1][3] and not room.spoken
+    from papermap.meeting_sync import for_phone
+    from papermap.meeting_talk import is_user  # noqa: F401
+    row = room.pipe.registry.query("SELECT * FROM meeting_turns WHERE room=? ORDER BY id DESC LIMIT 1", (room.id,))[0]
+    assert "统计顾问" in for_phone(row)
+    room.plans = [dict(say="开始。", next=[])]
+    room.send("say", text="好，开始吧")
+    assert room.settle()[-1]["text"] == "开始。" and len(room.updates()["members"]) == 2
+
+
+def test_somebody_the_host_wants_is_a_card_to_agree_to(gathered):
+    room = gathered
+    room.create(members={"figures": "custom|a"})
+    wish = dict(member="", name="统计顾问", duty="检查样本量", why="样本小", level="hard", ask="样本够吗")
+    room.plans = [dict(next=[wish], again=True), dict(next=[wish])]
+    room.send("say", text="样本量呢")
+    card = room.settle()[-1]["roster"]
+    assert card["status"] == "pending" and not card["opening"] and not room.spoken and len(room.updates()["members"]) == 1
+    room.send("say", text="先不管他")
+    room.settle()
+    assert len([c for c in room.updates()["cards"]]) == 1  # not asked twice
+    room.card("start")
+    room.settle()
+    assert names(room) == ["统计顾问"] and "样本够吗" in room.called[-1][2]
+    room.plans = [dict(next=[dict(wish, name="伦理顾问")]), dict(next=[dict(wish, name="伦理顾问")])]
+    room.send("say", text="还有呢")
+    room.settle()
+    room.card("decline")
+    room.send("say", text="继续")
+    room.settle()
+    assert [c["roster"]["status"] for c in room.updates()["cards"]] == ["confirmed", "declined"]
+    assert "不同意邀请 伦理顾问" in room.hosted[-1][1]
+
+
+def test_a_dropped_connection_is_tried_again_then_another_model_answers(gathered):
+    from papermap.llm import LLMHTTPError
+    room = gathered
+    drop = lambda: LLMHTTPError(0, "无法连接 ChatGPT，或响应流已中断。")  # noqa: E731
+    room.create(members={"figures": "custom|b", "opposition": "custom|b"})
+    room.down = {"custom|b": [drop()]}
+    room.send("say", text="@图表解读员 说说")
+    turns = room.settle()
+    assert names(room) == ["图表解读员"] and turns[-2]["look"] == "me"  # once again, without a word about it
+    room.down = {"custom|b": [drop(), drop()]}
+    room.send("say", text="@图表解读员 再说说")
+    turns = room.settle()
+    assert "由 CUSTOM|A 代答" in turns[-2]["text"] and room.called[-1][0] == "custom|a"
+    room.down = {k: [drop() for _ in range(2)] for k in ("custom|b", "custom|a", "main")}
+    room.send("say", text="@图表解读员 最后一次")
+    last = room.settle()[-1]
+    assert "没能发言：连不上" in last["text"] and "HTTP" not in last["text"] and "HTTP 0" in last["failed"]["detail"]
+    said = len(room.spoken)
+    assert room.card("retry", last["id"]).status_code == 200
+    room.settle()
+    assert len(room.spoken) == said + 1 and room.updates()["cards"][-1]["failed"]["done"]
+
+
+def test_a_used_up_budget_is_not_tried_again(gathered):
+    from papermap.llm import BudgetExceeded
+    room = gathered
+    room.create(members={"figures": "custom|b"})
+    room.down = {"custom|b": [BudgetExceeded("本月预算已用完")] * 9}
+    before = len(room.called)
+    room.send("say", text="@图表解读员 说说")
+    assert "本月预算已用完" in room.settle()[-1]["text"] and len(room.called) == before + 1
+
+
+def test_the_host_answers_itself_when_named(gathered):
+    room = gathered
+    room.create(chair_effort="high")
+    room.says = "我的判断是：证据不足。"
+    room.plans = [dict(say="", next=[], self="给出总体判断")]
+    room.send("say", text="@AI 主持 你自己怎么看")
+    last = room.settle()[-1]
+    assert last["look"] == "host" and last["text"] == room.says and names(room) == ["AI 主持"]
+    assert room.called[-1][:2] == ("custom|a", "high") and "给出总体判断" in room.called[-1][2]
+    room.plans = [dict(say="", next=[])]  # forgot to say what: it answers all the same
+    room.send("say", text="@主持人 再想想")
+    room.settle()
+    assert names(room) == ["AI 主持"] * 2
+    room.send("say", text="@反方评议员 先说，@主持 再总结")
+    room.settle()
+    assert names(room)[2:] == ["反方评议员", "AI 主持"]
+    room.plans = [dict(say="", next=[dict(member="@host", ask="x")])]  # only when the researcher asked
+    room.send("say", text="谢谢")
+    room.settle()
+    assert len(room.spoken) == 4
+
+
+def test_a_quoted_passage_is_shown_apart(room):
+    room.create()
+    room.send("say", text="> 图表解读员：证据不足 @反方评议员\n\n@图表解读员 为什么？")
+    turn = next(t for t in room.settle() if t["look"] == "me")
+    assert turn["quote"].startswith("图表解读员：证据不足") and turn["text"] == "@图表解读员 为什么？"
+    assert names(room) == ["图表解读员"] and "证据不足" in room.spoken[0][2]
+    assert "mr-quoted" in room.web.get(room.url).text
 
 
 def test_meetings_open_in_their_own_window(monkeypatch):
@@ -292,7 +452,7 @@ def test_a_model_changed_while_others_speak_is_not_undone_by_an_invitation(room)
     room.hold = threading.Event()
     room.plans = [dict(say="", next=[dict(member="figures", ask="先说"), dict(member="", name="统计顾问", duty="核对统计")])]
     room.writing.clear()
-    room.send("say", text="看图")
+    room.send("say", text="看图，再请统计顾问来")
     assert room.writing.wait(5)
     assert room.web.post("/api" + room.url + "/member", json=dict(csrf=room.csrf, action="remove", key="opposition")).status_code == 200
     room.hold.set()

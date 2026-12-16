@@ -116,6 +116,7 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
                 or []
             )
             row["model"] = candidates[0]["model"] if candidates else "main"
+            row["candidates"] = candidates
         return rows
 
     def room_data(rid):
@@ -178,7 +179,10 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
     chair.work = work
 
     from ..meeting_talk import HOST_NAME, NOTICE, Talk, is_user
-    talk = Talk(db, chair, work, pictures, operator)
+    from .. import meeting_roster
+    cast = meeting_roster.Roster(config, db, chair, room_data, turns)
+    work.roster = cast
+    talk = Talk(db, chair, work, pictures, operator, cast)
 
     def faces(room):
         """Everyone's picture: the chosen one, or one picked by name and not yet taken in this room."""
@@ -191,6 +195,19 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
             taken.add(chosen[name])
         return chosen
 
+    def card(turn):
+        """A list to confirm, or somebody who could not answer, with what can still be done about it."""
+        raw = json.loads(turn["attached"]) if turn.get("attached") else {}
+        roster, failed = raw.get("roster"), raw.get("failed")
+        if roster:
+            looks = faces({"members": roster["members"]})
+            roster = {**{k: roster[k] for k in ("status", "opening")}, "members": [
+                {"key": m["key"], "name": m["name"], "why": m.get("why", ""), "task": m.get("task", ""), "model": m["model"],
+                 "effort": m.get("effort", ""), "limited": m.get("limited", False), "face": looks[m["name"]]} for m in roster["members"]]}
+        if failed:
+            failed = {k: failed.get(k) for k in ("key", "detail", "done")}
+        return {"roster": roster, "failed": failed}
+
     def bubble(turn, look_up=None):
         """How one record looks in the chat: whose side, colour, initial, rendered text."""
         who, text = turn["speaker"], turn["text"]
@@ -201,8 +218,9 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
         else:
             look = "host" if who == HOST_NAME else "them"
         extra = meeting_operate.attached(turn)
+        quote = re.match(r"> ([^\n]+)\n+", text) if look == "me" else None
         rich = md_html(text) if md_html and look in ("host", "them") else ""
-        return {**turn, "look": look, "hue": zlib.crc32(who.encode()) % 360, "initial": who[:1], "html": rich,
+        return {**turn, **card(turn), "quote": quote[1] if quote else "", "text": text[quote.end():] if quote else text, "look": look, "hue": zlib.crc32(who.encode()) % 360, "initial": who[:1], "html": rich,
                 "images": [dict(i, src=f"/api/meetings/{turn['room']}/image/{i['file']}") for i in meeting_images.listed(turn)],
                 "sheet": app.state.assistant_sheet(extra["sheet"]) if extra.get("sheet") else None, "open": extra.get("open"),
                 "face": (look_up or {}).get(who) or face_of(who) if look == "them" else 0}
@@ -315,6 +333,11 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
         return [{"key": m["key"], "label": m["label"], "efforts": m.get("efforts") or [],
                  "billing": m["billing"], "provider": m["provider"]} for m in roster(request.state.remote)]
 
+    @app.get("/api/meetings/people")
+    def meeting_people(request: Request):
+        access(request)
+        return [{"key": m["key"], "name": m["name"], "about": m.get("description", "")} for m in library()]
+
     @app.get("/meetings/{rid}")
     def meeting_page(request: Request, rid: int):
         access(request)
@@ -341,7 +364,9 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
     def roll(room):
         """The member list beside the chat, in the colours of the bubbles."""
         looks = faces(room)
+        known = {r["key"]: r.get("description") for r in library()}
         return [{"key": m["key"], "name": m["name"], "task": m.get("task") or m.get("duty", ""),
+                 "about": m.get("why") or known.get(m["key"]) or m.get("task") or m.get("duty", ""),
                  "model": m["model"], "effort": m.get("effort", ""), "face": looks[m["name"]],
                  "hue": zlib.crc32(m["name"].encode()) % 360} for m in room["members"]]
 
@@ -393,9 +418,39 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
             db.execute("UPDATE meetings SET members=? WHERE id=?", (json.dumps(room["members"], ensure_ascii=False), rid))
         return {"ok": True}
 
+    @app.post("/api/meetings/{rid}/roster")
+    async def roster_card(request: Request, rid: int):
+        """The list of members in the chat: change it, start with it, or answer an invitation."""
+        if request.state.remote:
+            raise HTTPException(403)
+        data = await json_body(request)
+        op = data.get("op")
+        if op in ("model", "add"):
+            await run_in_threadpool(roster, False)  # may look at the subscriptions: not inside the lock
+        with lock:
+            if room_data(rid)["closed"]:
+                raise HTTPException(409, "会议已结束")
+            turn = next((t for t in turns(rid) if t["id"] == data.get("turn")), None)
+            if turn is None:
+                raise HTTPException(404, "找不到这条消息。")
+            if op == "retry":
+                talk.retry(rid, turn, False)
+            elif op in ("start", "decline"):
+                found = meeting_roster.attached(turn)
+                if not found or found["status"] != "pending" or op == "decline" and found["opening"]:
+                    raise HTTPException(409, "这份名单已经更新，请看最新的一份。")
+                talk.answer(rid, turn, op == "start", False)
+            else:
+                try:
+                    cast.edit(rid, turn["id"], op, data)
+                except ValueError as exc:
+                    raise HTTPException(400, str(exc)) from exc
+        return {"ok": True}
+
     @app.get("/api/meetings/{rid}/updates")
     def updates(request: Request, rid: int, after: int = 0):
         access(request)
+        active = rid in chair.running  # before the messages: "not active" must mean they are all here
         room = room_data(rid)
         changes = [
             dict(t)
@@ -420,11 +475,12 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
             "turns": [{**bubble(t), "html": md_html(t["text"])} if md_html and t["kind"] == "summary" else bubble(t, looks)
                       for t in changes],
             "now": now,
-            "active": rid in chair.running,
+            "cards": [{"id": t["id"], **card(t)} for t in turns(rid) if t["attached"] and ('"roster"' in t["attached"] or '"failed"' in t["attached"])],
+            "active": active,
             "closed": bool(room["closed"]),
             "members": [(m["key"],m["name"]) for m in room["members"]],
             **({"assignments": roll(room), "host": {"model": talk.model(room), "effort": room["chair_effort"]},
-                "chairActive": rid in chair.running,
+                "chairActive": active,
                 "branches": work.branches(work.lineage(rid)[-1]["id"])} if not request.state.remote else {}),
             "processing": (
                 "等待承办手机打开会议室处理"
@@ -498,7 +554,7 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
         except Exception as exc:
             raise HTTPException(502, "主持模型未能完成推荐，请检查模型连接后重试。") from exc
         return {**({"reply":reply} if reply else {}), "plan": [{"id": "" if m["key"].startswith("guest-") else m["key"],
-                          "name": m["name"], "task": m["task"]} for m in members]}
+                          "name": m["name"], "task": m["task"], **({} if paired else {k: cast.dress(m, model)[k] for k in ("model", "effort")})} for m in members]}
 
     @app.post("/api/meetings")
     async def create(request: Request):
@@ -547,12 +603,12 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
                 raise HTTPException(400, "请重新确认主持模型与推荐名单。")
             try:
                 members = chair.assignments(confirmed, chair_model, {})
-                if sync_id:
-                    for submitted, member in zip(confirmed, members):
-                        chosen = submitted.get("model", chair_model)
-                        if not isinstance(chosen, str) or chosen not in available:
-                            raise ValueError("请选择可用的成员模型。")
-                        member["model"] = chosen
+                for submitted, member in zip(confirmed, members):
+                    chosen = submitted.get("model") or chair_model
+                    if not isinstance(chosen, str) or chosen not in available:
+                        raise ValueError("请选择可用的成员模型。")
+                    level = submitted.get("effort") or ""
+                    member.update(model=chosen, effort=level if level in (available[chosen].get("efforts") or []) else "")
             except ValueError as exc:
                 raise HTTPException(400, str(exc)) from exc
         try:
@@ -585,7 +641,7 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
                 append(rid, "主持人", "", title, images=[dict(file=pictures.keep(rid, png)) for png in shown])
             if members:
                 append(rid, NOTICE, "", "会议已建立，成员：" + "、".join(m["name"] for m in members), "chair")
-            talk.start(rid, remote, "say" if shown else "opening")
+            talk.start(rid, remote, "say" if shown and members else "opening")
         elif chair_model and inserted:
             with lock:
                 chair.start(rid, chair_model, remote, confirmed=confirmed is not None)
@@ -646,6 +702,7 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
                 return {"turns": turns(rid)}
             if action == "pause" and rid in chair.running:
                 chair.running.pop(rid)
+                talk.waiting.pop(rid, None)
                 append(rid, "AI 主持", "", "主持已暂停。", "chair")
                 return {"turns": turns(rid)}
             if rid in writing or rid in chair.running:

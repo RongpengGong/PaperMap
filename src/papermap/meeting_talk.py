@@ -8,9 +8,10 @@ host looks again only when it asked to. The chat stays open until the researcher
 import json
 import re
 import threading
+import time
 from uuid import uuid4
 
-from . import figspec, meeting_images, meeting_operate
+from . import figspec, meeting_images, meeting_operate, meeting_roster
 from .registry import now_iso
 
 USER = "主持人"  # how the researcher's own messages are stored (shared with the phones)
@@ -18,7 +19,8 @@ HOST_NAME = "AI 主持"
 NOTICE = "会议动态"
 MAX_NEXT = 4  # speakers per decision
 MAX_SPEECHES = 8  # speeches per message of the researcher, however long the members would go on
-MAX_MEMBERS = 12
+HOST_KEY = "@host"  # in a plan: the host answers itself
+RETRY_AFTER = 2  # seconds before the same model is asked again
 
 HOST = """你是群聊会议的主持人。群里有用户（会议发起人）和几位 AI 成员。用户只管说话，不负责点名；由你判断接下来该谁发言。
 - 只安排对最新发言真正有用的成员，通常 1 位；确实需要不同视角或互相核对时安排 2 到 3 位，按发言顺序排列，后一位会看到前一位的发言。
@@ -26,7 +28,7 @@ HOST = """你是群聊会议的主持人。群里有用户（会议发起人）�
 - 用户提到某位成员或某个专业时，优先安排对应的成员。
 - 寒暄、确认和流程性的话，由你在 say 里简短回应，不安排成员。
 - 问题已经答清楚，或接下来该由用户决定时，next 留空。
-- 现有成员都缺少所需专业时，可以邀请一位新成员：member 留空，写 name 和 duty。
+- 现有成员都缺少所需专业时，可以提议邀请一位新成员：member 留空，写 name、duty、why（一句话理由）和 level（simple、medium 或 hard）。用户同意后他才会加入，所以不要在 say 里说他已经来了；用户拒绝过的人不再提。
 - 成员之间有实质分歧时，可以让其中一位回应另一位。
 - again：这些成员说完后还需要你再判断要不要继续讨论时为 true，否则为 false。
 say 使用与用户最新发言相同的语言；不需要说话就留空，不要每次都复述安排。
@@ -38,7 +40,11 @@ OPERATE = """
 - 用 operate 时 say 留空，结果会由你发到群里；改动只会列成操作单，由用户点「执行」。不要说已经改好了。
 - 需要成员先讨论再操作时，可以同时安排 next，操作放在他们发言之后。"""
 
-OPENING = "会议刚建立，用户还没有发言。请用 say 说一句开场（议题和想先弄清的问题），再安排第一轮发言。"
+HOST_ASKED = """
+用户在最新发言里用 @ 直接问你本人。需要你动脑回答时，增加 "self":"你要亲自回答的具体内容"，并把 say 留空：你会接着以自己的身份完整作答。只是寒暄就用 say；只是要你操作软件或安排别人，就不写 self。需要成员在你之后补充时，可以同时安排 next。"""
+HOST_SELF = "你是会议主持，也是群里最了解全局的人。用户点名要你亲自分析：给出你自己的判断、依据和不确定的地方，不要只转述成员的话。"
+
+OPENING = "参会名单已由用户确认，会议刚开始。请用 say 说一句开场（议题和想先弄清的问题），再安排第一轮发言。"
 NUDGE = "用户请大家继续讨论。找出还没说清的分歧或没核对的证据，安排合适的成员；确实没有可谈的就在 say 里说明。"
 DELEGATE = """
 某个问题需要几位成员单独深入核查时，才增加 "delegate":{"question":"具体问题","members":["成员编号"]} 开一场子会议，结论会自动汇报到群里。"""
@@ -48,6 +54,7 @@ MEMBER = """你是{name}，正在一个群聊会议里。你的职责：{duty}
 像群聊发言那样直接回应：先说判断，再给依据，一般不超过 200 字，确有必要再展开。
 不写标题，不寒暄，不复述别人说过的话；可以同意、补充或反驳前面的成员，并点出名字。开头不要写自己的名字。
 使用与用户最新发言相同的语言。
+你目前没有检索工具，看不到会议资料以外的文献：不要声称查过文献库或网络。凭记忆提到某项研究时，说明是凭记忆、有待核对，不要编造题目、作者、年份或数字。
 图片按编号称呼，例如「图1」。一张图能明显说清问题时才发图。
 """
 
@@ -67,7 +74,7 @@ def is_user(turn):
 
 def transcript(turns):
     return "\n".join(("用户" if is_user(t) else t["speaker"]) + "：" + t["text"]
-                     + (meeting_images.note(found) if (found := meeting_images.listed(t)) else "") + meeting_operate.note(t) for t in turns)
+                     + (meeting_images.note(found) if (found := meeting_images.listed(t)) else "") + meeting_operate.note(t) + meeting_roster.note(t) for t in turns)
 
 
 def parse(raw):
@@ -81,7 +88,9 @@ def parse(raw):
 
 
 class Talk:
-    def __init__(self, db, chair, work, pictures, operator):
+    def __init__(self, db, chair, work, pictures, operator, roster):
+        self.roster = roster
+        self.waiting = {}  # room -> members who still owe an answer (just joined, or asked again)
         self.operator = operator
         self.pictures = pictures
         self.blind = set()  # models that answered they take no pictures
@@ -113,8 +122,51 @@ class Talk:
         return dict(row) if row and rid in self.running else None
 
     # ------------------------------------------------------------ model calls
-    def ask(self, rid, token, room, model, prompt, context, who, remote, *, key="", effort="", stream=False, images=()):
-        state = dict(who=who, key=key, since=now_iso(), text="")
+    def ask(self, rid, token, room, model, prompt, context, who, remote, *, key="", effort="", level="", **how):
+        """One answer. A dropped connection is tried again, then the next model of this role takes over."""
+        first = None
+        options = [dict(model=model, effort=effort)]
+        for at in range(3):
+            if at == 1:
+                options += [s for s in self.roster.spares(key or "host", level, remote) if s["model"] != model]
+            if at >= len(options):
+                break
+            option = options[at]
+            for again in (False, True):
+                try:
+                    result = self.once(rid, token, room, option["model"], prompt, context, who, remote, key=key,
+                                       effort=option["effort"], **how)
+                except Stopped:
+                    raise
+                except Exception as exc:
+                    first = first or exc
+                    if meeting_roster.final(exc):
+                        raise
+                    if again or not meeting_roster.passing(exc):
+                        break
+                    self.rest(rid, token)
+                    continue
+                if at:
+                    self.swapped(rid, token, who, model, option["model"], remote)
+                return result
+        raise first
+
+    def rest(self, rid, token):
+        until = time.monotonic() + RETRY_AFTER
+        while time.monotonic() < until:
+            if not self.active(rid, token):
+                raise Stopped
+            time.sleep(.1)
+
+    def swapped(self, rid, token, who, was, now, remote):
+        """Say once that another model answered; the member keeps the model the researcher chose."""
+        text = f"{who} 用的 {self.roster.label(was, remote)} 暂时用不了，先由 {self.roster.label(now, remote)} 代答"
+        with self.lock:
+            if self.active(rid, token) and not any(t["text"] == text for t in self.turns(rid)[-12:]):
+                self.append(rid, NOTICE, "", text, "chair")
+
+    def once(self, rid, token, room, model, prompt, context, who, remote, *, key="", effort="", stream=False, images=()):
+        state = dict(who=who, key=key, since=now_iso(), text="", answering=stream)
         self.now[rid] = state
 
         def heard(text):
@@ -147,13 +199,15 @@ class Talk:
                 self.append(rid, NOTICE, "", hint, "chair")
         return call(context + UNSEEN.format(names=names))
 
-    def decide(self, rid, token, room, history, remote, mode):
+    def decide(self, rid, token, room, history, remote, mode, asked=False):
         members = [dict(member=m["key"], name=m["name"], duty=m["duty"][:400]) for m in room["members"]]
         prompt = HOST
         if json.loads(room["policy"] or "{}"):
             prompt += DELEGATE
         if mode == "say":
             prompt += OPERATE
+        if asked:
+            prompt += HOST_ASKED
         if mode in ("opening", "nudge"):
             prompt += "\n" + (OPENING if mode == "opening" else NUDGE)
         context = (f"议题：{room['title']}\n资料（节选）：{room['source'][:6000]}\n"
@@ -171,15 +225,18 @@ class Talk:
     # ------------------------------------------------------------ members
     @staticmethod
     def tagged(room, texts):
-        """Members named with @ in the newest messages answer without asking the host."""
-        text = "\n".join(texts)
+        """Who is named with @ in the newest messages: they answer without the host choosing."""
+        text = "\n".join(line for t in texts for line in t.split("\n") if not line.startswith("> "))
         if re.search(r"@(所有人|all\b|everyone\b|alle\b)", text, re.I):
             return [dict(member=m["key"], ask="用户请每个人都说说。") for m in room["members"]][:MAX_SPEECHES]
         hits = [(text.find("@" + m["name"]), m["key"]) for m in room["members"]]
+        if host := re.search(r"@\s*(AI\s*)?(主持|host\b|moderator\b)", text, re.I):
+            hits.append((host.start(), HOST_KEY))
         return [dict(member=key, ask="用户直接在问你，请回答最新发言。") for at, key in sorted(hits) if at >= 0]
 
     def pick(self, rid, room, row):
-        """The member a decision names, inviting a new one when the host asked for that."""
+        """The member a decision names. Somebody new joins at once only when the researcher named them;
+        otherwise the host's wish becomes a card to agree to."""
         if not isinstance(row, dict):
             return None
         room["members"] = self.room(rid)["members"]  # the researcher may have changed a model or removed someone
@@ -190,15 +247,30 @@ class Talk:
                 return m
         duty = str(row.get("duty") or "").strip()[:3000]
         known = next((m for m in self.chair.library() if wanted == m["key"] or name and name == m["name"]), None)
-        if len(room["members"]) >= MAX_MEMBERS or not (known or name and duty):
+        if len(room["members"]) >= meeting_roster.MAX_MEMBERS or not (known or name and duty):
             return None
         fresh = dict(key=known["key"] if known else "guest-" + uuid4().hex, name=known["name"] if known else name,
-                     duty=known["brief"] if known else duty, task=duty, model=self.model(room))
+                     duty=(known["brief"] + "\n" if known else "") + duty, task=duty, why=str(row.get("why") or "").strip()[:200])
+        level = row.get("level") if row.get("level") in meeting_roster.LEVELS else "medium"
+        fresh = self.roster.mark(self.roster.dress(fresh, self.model(room), level))
+        history = self.turns(rid)
+        said = next((t["text"] for t in reversed(history) if is_user(t)), "")
+        if fresh["name"] not in said:
+            asked = [meeting_roster.attached(t) for t in history]
+            if not any(c and not c["opening"] and c["status"] in ("pending", "declined")
+                       and c["members"][0]["name"] == fresh["name"] for c in asked):
+                card = dict(status="pending", opening=False, members=[fresh], ask=str(row.get("ask") or "")[:1500])
+                self.append(rid, HOST_NAME, "", f"我想请 {fresh['name']} 加入讨论。", "chair", attached=dict(roster=card))
+            return None
         room["members"].append(fresh)
         self.db.execute("UPDATE meetings SET members=? WHERE id=?",
                         (json.dumps(room["members"], ensure_ascii=False), rid))
         self.append(rid, NOTICE, "", f"主持邀请 {fresh['name']} 加入会议", "chair")
         return fresh
+
+    def itself(self, room):
+        """The host as somebody who answers."""
+        return dict(key="", name=HOST_NAME, duty=HOST_SELF, model=self.model(room), effort=room["chair_effort"])
 
     def speak(self, rid, token, room, member, ask, remote):
         history = self.turns(rid)
@@ -208,7 +280,7 @@ class Talk:
         prompt = MEMBER.format(name=member["name"], duty=member["duty"][:6000], ask=ask[:1500] or "回应最新发言。")
         prompt += self.pictures.offer_text(offers) + "\n" + figspec.GUIDE
         result = self.ask(rid, token, room, member["model"], prompt, context, member["name"], remote,
-                          key=member["key"], effort=member.get("effort", ""), stream=True,
+                          key=member["key"], effort=member.get("effort", ""), level=member.get("level", ""), stream=True,
                           images=self.pictures.recent(rid, history))
         text = re.sub(r"^\s*(\*\*)?" + re.escape(member["name"]) + r"(\*\*)?\s*[：:]\s*(\*\*)?", "", result.raw).strip()
         text, posted = self.pictures.posted(rid, text, offers)
@@ -239,6 +311,7 @@ class Talk:
 
     def run(self, rid, token, remote, mode):
         handled, spoken, failed = None, 0, 0
+        begun = mode
         try:
             while self.active(rid, token):
                 room, history = self.room(rid), self.turns(rid)
@@ -255,15 +328,43 @@ class Talk:
                         tagged = self.tagged(room, [t["text"] for t in history if is_user(t) and t["id"] > since])
                     handled = latest
                 if not room["members"]:
-                    self.gather(rid, token, room, history, remote)
-                plan = (dict(next=tagged) if tagged
-                        else self.decide(rid, token, room, history, remote, mode))
+                    if not self.seat(rid, token, history):
+                        card = self.roster.waiting(rid)
+                        if not card or latest > meeting_roster.attached(card)["seen"]:
+                            self.gather(rid, token, room, history, remote, latest)
+                        with self.lock:
+                            if not self.active(rid, token):
+                                return
+                            if self.newest(rid) != latest:
+                                continue
+                            self.leave(rid, token)  # nobody speaks before the list is confirmed
+                            return
+                    mode, tagged = "opening", []
+                    room, history = self.room(rid), self.turns(rid)
+                queued = []
+                if mode in ("waiting", "again"):
+                    with self.lock:
+                        queued = self.waiting.pop(rid, [])
+                    if queued:
+                        spoken = failed = 0
+                    elif mode == "waiting":
+                        return
+                asked = [r["member"] for r in tagged] == [HOST_KEY]
+                plan = (dict(next=queued) if queued else dict(next=tagged) if tagged and not asked
+                        else self.decide(rid, token, room, history, remote, mode, asked))
                 # only a new message of the researcher can ask for an operation
-                wish = plan.get("operate") if mode == "say" and not tagged else None
+                wish = plan.get("operate") if mode == "say" and (asked or not tagged) else None
                 wish = wish.strip()[:2000] if isinstance(wish, str) else ""
                 mode = "again"
                 say = plan.get("say")
                 rows = plan.get("next") if isinstance(plan.get("next"), list) else []
+                if asked:
+                    own = plan.get("self")
+                    if isinstance(own, str) and own.strip():
+                        rows = [dict(member=HOST_KEY, ask=own)] + rows
+                    elif not (rows or wish or isinstance(say, str) and say.strip()):
+                        rows = [dict(member=HOST_KEY, ask="回答用户的最新发言。")]
+                before = spoken
                 with self.lock:
                     if not self.active(rid, token):
                         return
@@ -275,7 +376,8 @@ class Talk:
                     with self.lock:
                         if not self.active(rid, token):
                             return
-                        member = self.pick(rid, room, row)
+                        itself = isinstance(row, dict) and row.get("member") == HOST_KEY and (asked or tagged or queued)
+                        member = self.itself(room) if itself else self.pick(rid, room, row)
                     if member is None:
                         continue
                     try:
@@ -286,7 +388,8 @@ class Talk:
                         with self.lock:
                             if not self.active(rid, token):
                                 return
-                            self.append(rid, NOTICE, "", f"{member['name']} 没能发言：{str(exc)[:400]}", "chair")
+                            self.append(rid, NOTICE, "", f"{member['name']} 没能发言：{meeting_roster.plain(exc)}", "chair",
+                                        attached=dict(failed=dict(key=member["key"], ask=str(row.get("ask") or "")[:1500], detail=str(exc)[:600])))
                         failed += 1
                     spoken += 1
                     if self.newest(rid) != latest:  # the researcher cut in: look again before anyone goes on
@@ -304,29 +407,96 @@ class Talk:
                         return
                     if self.newest(rid) != latest:
                         continue
-                    if plan.get("again") is True and (rows or delegate) and not failed and spoken < MAX_SPEECHES:
+                    if self.waiting.get(rid):
+                        continue
+                    if plan.get("again") is True and (spoken > before or delegate) and not failed and spoken < MAX_SPEECHES:
                         continue
                     self.leave(rid, token)  # in the same lock, so a message sent right now starts a new loop
                     return
         except Stopped:
             pass
         except Exception as exc:
-            self.fail(rid, token, exc)
+            self.fail(rid, token, exc, begun if handled is None or mode == begun else "say")
         finally:
             self.leave(rid, token)
 
-    def gather(self, rid, token, room, history, remote):
-        """No members picked: the host brings together the ones this topic needs."""
-        self.now[rid] = dict(who=HOST_NAME, key="", since=now_iso(), text="")
-        plan = self.chair.recommend(self.model(room), room["title"], room["source"], transcript(history), remote,
-                                    room["chair_effort"])
-        members = self.chair.assignments(plan, self.model(room), {})
+    def gather(self, rid, token, room, history, remote, latest):
+        """Nobody is here yet: the host proposes who takes part, or changes the list as the researcher asked."""
+        waiting = self.roster.waiting(rid)
+        listed = [dict(id="" if m["key"].startswith("guest-") else m["key"], name=m["name"], task=m["task"])
+                  for m in meeting_roster.attached(waiting)["members"]] if waiting else []
+        catalog = [dict(id=m["key"], name=m["name"], duty=(m.get("description") or m["brief"])[:400]) for m in self.chair.library()]
+        context = (f"议题：{room['title']}\n资料（节选）：{room['source'][:12000]}\n候选成员：{json.dumps(catalog, ensure_ascii=False)}\n"
+                   f"当前名单：{json.dumps(listed, ensure_ascii=False) if listed else '（还没有）'}\n发言：{transcript(history)[-12000:]}")
+        images = self.pictures.recent(rid, history)
+        for again in (False, True):
+            result = self.ask(rid, token, room, self.model(room), meeting_roster.PROPOSE, context, HOST_NAME, remote,
+                              effort=room["chair_effort"], images=images)
+            found = parse(result.raw) or {}
+            try:
+                self.roster.people(found.get("plan"), self.model(room))
+                break
+            except ValueError:
+                if again:
+                    raise
         with self.lock:
             if not self.active(rid, token):
                 raise Stopped
-            room["members"] = members
-            self.db.execute("UPDATE meetings SET members=? WHERE id=?", (json.dumps(members, ensure_ascii=False), rid))
-            self.append(rid, NOTICE, "", "主持邀请 " + "、".join(m["name"] for m in members) + " 加入会议", "chair")
+            waiting = self.roster.waiting(rid)  # the researcher may have changed a model meanwhile
+            old = meeting_roster.attached(waiting)["members"] if waiting else []
+            card = dict(status="pending", opening=True, seen=latest, members=self.roster.people(found["plan"], self.model(room), old))
+            if waiting:
+                self.roster.save(waiting["id"], {**meeting_roster.attached(waiting), "status": "replaced"})
+            self.append(rid, HOST_NAME, result.model, str(found.get("reply") or "").strip()[:2000], "chair", attached=dict(roster=card))
+
+    def seat(self, rid, token, history):
+        """The researcher wrote "start": the same as the button on the card."""
+        with self.lock:
+            card = self.roster.waiting(rid)
+            said = next((t for t in reversed(history) if is_user(t)), None)
+            if not (card and said and said["id"] > meeting_roster.attached(card)["seen"] and meeting_roster.BEGIN.fullmatch(said["text"])):
+                return False
+            if not self.active(rid, token):
+                raise Stopped
+            self.welcome(rid, card)
+            return True
+
+    def welcome(self, rid, card):
+        fresh = self.roster.confirm(rid, card)
+        names = "、".join(m["name"] for m in fresh)
+        opening = meeting_roster.attached(card)["opening"]
+        self.append(rid, NOTICE, "", f"会议开始，成员：{names}" if opening else f"{names} 加入会议", "chair")
+
+    def answer(self, rid, card, yes, remote):
+        """The researcher's decision about a card."""
+        with self.lock:
+            found = meeting_roster.attached(card)
+            if not yes:
+                self.roster.save(card["id"], {**found, "status": "declined"})
+                return
+            self.welcome(rid, card)
+            if found["opening"]:
+                self.running.pop(rid, None)  # it may still be working on another version of the list
+                self.start(rid, remote, "opening")
+            else:
+                self.owe(rid, dict(member=found["members"][0]["key"], ask=found.get("ask") or "请先说说你的看法。"), remote)
+
+    def owe(self, rid, row, remote):
+        self.waiting.setdefault(rid, []).append(row)
+        self.start(rid, remote, "waiting")
+
+    def retry(self, rid, turn, remote):
+        """Ask again whoever could not answer."""
+        with self.lock:
+            found = json.loads(turn["attached"] or "{}").get("failed")
+            if not found or found.get("done"):
+                return
+            self.db.execute("UPDATE meeting_turns SET attached=? WHERE id=?",
+                            (json.dumps(dict(failed={**found, "done": True}), ensure_ascii=False), turn["id"]))
+            if found.get("mode"):
+                self.start(rid, remote, found["mode"])
+            else:
+                self.owe(rid, dict(member=found["key"] or HOST_KEY, ask=found["ask"]), remote)
 
     def conclude(self, rid, token, remote, mode):
         """The minutes of the chat so far; "conclude" also ends the meeting."""
@@ -345,14 +515,15 @@ class Talk:
         except Stopped:
             pass
         except Exception as exc:
-            self.fail(rid, token, exc)
+            self.fail(rid, token, exc, mode)
         finally:
             self.leave(rid, token)
 
-    def fail(self, rid, token, exc):
+    def fail(self, rid, token, exc, mode):
         with self.lock:
             if self.active(rid, token):
-                self.append(rid, NOTICE, "", "主持已暂停：" + str(exc)[:600], "chair")
+                self.append(rid, NOTICE, "", "主持已暂停：" + meeting_roster.plain(exc), "chair",
+                            attached=dict(failed=dict(key="", mode=mode, detail=str(exc)[:600])))
 
     def leave(self, rid, token):
         with self.lock:

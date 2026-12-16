@@ -16,6 +16,10 @@ PLAN = """你是会议主持。根据议题、资料和发言挑选完成任务�
 按讨论顺序排列，后续成员须回应此前的判断。"""
 
 
+class Unavailable(ValueError):
+    """This model cannot answer now; another one may."""
+
+
 class Chair:
     def __init__(
         self, config, db, pipeline, library, roster, room, turns, append, lock
@@ -30,16 +34,16 @@ class Chair:
             raise ValueError("电脑已关闭生成授权。")
         option = next((r for r in self.roster(remote) if r["key"] == model), None)
         if option is None:
-            raise ValueError("模型暂不可用，请检查电脑模型服务。")
+            raise Unavailable("模型暂不可用，请检查电脑模型服务。")
         if not isinstance(effort, str) or (effort and effort not in option.get("efforts", [])):
-            raise ValueError("这个模型不支持所选的推理强度")
+            raise Unavailable("这个模型不支持所选的推理强度")
         result = self.llm.chat_text(
             prompt + "\n" + CITATIONS, context, purpose="meeting",
             eff=chat.resolve(self.config, model, effort=effort, choices=models.choices(self.config)),
             **extra,
         )
         if not result.raw.strip():
-            raise ValueError("模型返回了空内容。")
+            raise Unavailable("模型返回了空内容。")
         return result
 
     def recommend(self, model, title, source, history, remote, effort=""):

@@ -41,7 +41,10 @@
         name.textContent=row.name;task.value=row.task;task.setAttribute('aria-label',row.name+' · 分工');
         task.oninput=()=>{row.task=task.value;saveDraft()};
         remove.type='button';remove.textContent='移除';remove.onclick=()=>{plan=plan.filter(m=>m!==row);drawPlan();saveDraft()};
-        li.append(name,task,remove);list.append(li);
+        const model=document.createElement('select');model.setAttribute('aria-label',row.name+' · '+window.t('模型'));
+        model.replaceChildren(...roster.map(m=>new Option(m.label,m.key)));if(row.model)restoreChoice(model,row.model);
+        model.hidden=!roster.length;model.onchange=()=>{row.model=model.value;row.effort='';saveDraft()};
+        li.append(name,model,task,remove);list.append(li);
       }
     }
     function saveDraft(){
@@ -63,7 +66,7 @@
       form.querySelector('#add-plan-member').onclick=()=>{
         const select=form.querySelector('#extra-member'), opt=select.selectedOptions[0];
         if(!opt || plan?.some(m=>m.id===opt.value)) return;
-        (plan ||= []).push({id:opt.value,name:opt.text,task:opt.dataset.duty||opt.text});drawPlan();saveDraft();
+        (plan ||= []).push({id:opt.value,name:opt.text,task:opt.dataset.duty||opt.text,model:opt.dataset.model});drawPlan();saveDraft();
       };
       form.querySelector('#discuss-plan').onclick=()=>{if(!note.value.trim()){note.focus();return} requestDiscussion()};
       for(const link of form.querySelectorAll('[data-prep-exit]'))link.onclick=()=>{saveDraft();sessionStorage.setItem('pm-prep-return',location.pathname+location.search+'#create-meeting')};
@@ -118,6 +121,7 @@
           updateEffort();restoreChoice(fields.chair_effort,draft.effort);
           notice.textContent = roster.length ? '' : window.t('请先在电脑配置一个可用模型。');
           retry.hidden = !!roster.length;
+          drawPlan();
           renderForm();
         } catch {
           notice.textContent = window.t('模型列表加载失败。');
