@@ -8,6 +8,7 @@
   let paper = form.querySelector(".mr-material");
   const say = text => { state.textContent = text; };
   paper?.querySelector("button").addEventListener("click", () => { paper.remove(); paper = null; });
+  const pics = window.pmMeetingPictures(document.querySelector("#mr-tray"), title, form, document.querySelector("#mr-attach"));
   const draft = "pm-meeting-topic";
   try { title.value = sessionStorage.getItem(draft) || ""; } catch (e) { /* private mode */ }
   title.addEventListener("input", () => { try { sessionStorage.setItem(draft, title.value); } catch (e) { /* private mode */ } });
@@ -30,7 +31,7 @@
     if (!text || send.disabled) return;
     send.disabled = true; say(t("正在建立会议…"));
     try {
-      const made = await post("/api/meetings", { title: text, space: paper ? "seminar" : "general", chair: chair.value, members: {}, flow: "chat",
+      const made = await post("/api/meetings", { title: text, space: paper ? "seminar" : "general", chair: chair.value, members: {}, flow: "chat", images: pics.list,
         policy: {}, materials: paper ? [{ kind: "paper", id: paper.dataset.id }] : [] });
       try { localStorage.setItem(kept, chair.value); sessionStorage.removeItem(draft); } catch (_) { /* private mode */ }
       location.assign(made.url);

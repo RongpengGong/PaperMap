@@ -67,6 +67,22 @@ def index(db):
     ]
 
 
+def for_phone(turn):
+    """Phones show text only: pictures and drawings are named, and seen on the computer."""
+    from . import figspec, meeting_images
+
+    def named(m):
+        try:
+            title = str(json.loads(m.group(2)).get("title") or "")
+        except (ValueError, AttributeError):
+            title = ""
+        return f"（示意图：{title or '未命名'}，请在电脑上查看）"
+
+    text = figspec.FENCE.sub(named, turn["text"])
+    images = meeting_images.listed(turn)
+    return (text + "\n" + meeting_images.note(images)[:-1] + "，请在电脑上查看）").strip() if images else text
+
+
 def snapshot(db, rid, since=0):
     with db.transaction() as c:
         r = c.execute("SELECT * FROM meetings WHERE id=?", (rid,)).fetchone()
@@ -83,7 +99,7 @@ def snapshot(db, rid, since=0):
                 uid=t["sync_id"] or f"desk-{t['id']}",
                 who=t["speaker"],
                 model=t["model"],
-                text=t["text"],
+                text=for_phone(t),
                 at=t["created"],
                 kind=t["kind"],
                 seq=t["id"],

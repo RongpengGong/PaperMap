@@ -3342,5 +3342,13 @@
 "更换模型…": "Change model…",
 "换个头像…": "Change avatar…",
 "移出会议": "Remove from meeting",
-"把这位成员移出会议？已有的发言会保留。": "Remove this member from the meeting? What they already said stays."
+"把这位成员移出会议？已有的发言会保留。": "Remove this member from the meeting? What they already said stays.",
+"发图片（也可以直接粘贴或拖进来）": "Send a picture (you can also paste or drop it)",
+"发图片": "Send a picture",
+"图": "Image ",
+"要发送的图片": "Picture to send",
+"一次最多发 4 张图片": "Up to 4 pictures per message",
+"这张图片打不开": "This picture can't be opened",
+"就这张图提问": "Ask about this picture",
+"存为图片…": "Save picture…"
 }

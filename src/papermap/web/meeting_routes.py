@@ -11,6 +11,7 @@ import zlib
 import pymupdf
 from fastapi import HTTPException, Request
 from starlette.concurrency import run_in_threadpool
+from starlette.responses import FileResponse
 
 from uuid import uuid4
 from . import meeting_materials
@@ -133,11 +134,38 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
             )
         ]
 
-    def append(rid, speaker, model, text, kind="speech"):
-        db.execute(
-            "INSERT INTO meeting_turns(room,speaker,model,text,created,kind) VALUES(?,?,?,?,?,?)",
-            (rid, speaker, model, text, now_iso(), kind),
-        )
+    from .. import meeting_images
+    pictures = meeting_images.Pictures(config, db, pipeline)
+
+    def append(rid, speaker, model, text, kind="speech", images=()):
+        def write(kept=""):
+            db.execute(
+                "INSERT INTO meeting_turns(room,speaker,model,text,created,kind,images) VALUES(?,?,?,?,?,?,?)",
+                (rid, speaker, model, text, now_iso(), kind, kept),
+            )
+
+        if not images:
+            return write()
+        with lock:  # two messages never get the same picture number
+            write(json.dumps(pictures.numbered(rid, images), ensure_ascii=False))
+
+    async def received(rid, sent):
+        """Pictures of the researcher's message, checked and stored."""
+        if not sent:
+            return []
+        try:
+            return [dict(file=pictures.keep(rid, png)) for png in await run_in_threadpool(pictures.decode, sent)]
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.get("/api/meetings/{rid}/image/{name}")
+    def meeting_image(request: Request, rid: int, name: str):
+        access(request)
+        room_data(rid)
+        path = pictures.path(rid, name)
+        if path is None:
+            raise HTTPException(404, "找不到这张图片。")
+        return FileResponse(path, media_type="image/png", headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
     from ..meeting_chair import Chair, CITATIONS
     chair = Chair(config, db, pipeline, library, roster, room_data, turns, append, lock)
@@ -148,7 +176,7 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
     chair.work = work
 
     from ..meeting_talk import HOST_NAME, NOTICE, Talk, is_user
-    talk = Talk(db, chair, work)
+    talk = Talk(db, chair, work, pictures)
 
     def faces(room):
         """Everyone's picture: the chosen one, or one picked by name and not yet taken in this room."""
@@ -172,11 +200,12 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
             look = "host" if who == HOST_NAME else "them"
         rich = md_html(text) if md_html and look in ("host", "them") else ""
         return {**turn, "look": look, "hue": zlib.crc32(who.encode()) % 360, "initial": who[:1], "html": rich,
+                "images": [dict(i, src=f"/api/meetings/{turn['room']}/image/{i['file']}") for i in meeting_images.listed(turn)],
                 "face": (look_up or {}).get(who) or face_of(who) if look == "them" else 0}
 
     def chats():
         """Every top-level meeting as a conversation, the latest activity first."""
-        rows = db.query("""SELECT m.id,m.title,m.space,m.closed,m.created,t.speaker,t.model,t.kind,t.text,
+        rows = db.query("""SELECT m.id,m.title,m.space,m.closed,m.created,t.speaker,t.model,t.kind,t.text,COALESCE(t.images,'') AS images,
             COALESCE(t.created,m.created) AS at FROM meetings m LEFT JOIN meeting_turns t ON t.id=
             (SELECT max(id) FROM meeting_turns WHERE room=m.id) WHERE m.deleted='' AND m.parent_id IS NULL
             ORDER BY at DESC,m.id DESC LIMIT 60""")
@@ -184,6 +213,7 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
         for r in rows:
             row = dict(r)
             text = re.sub(r"[#*_`>|\s]+", " ", row.pop("text") or "").strip()[:80]
+            text = text or ("[" + tr("图片") + "]" if row["images"] else "")
             mine = bool(text) and is_user(row)
             found.append({**row, "last": text if mine or not text else f"{row['speaker']}：{text}",
                           "hue": zlib.crc32(row["title"].encode()) % 360, "busy": row["id"] in chair.running})
@@ -285,7 +315,7 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
     def meeting_page(request: Request, rid: int):
         access(request)
         room = room_data(rid)
-        history, pictures = turns(rid), faces(room)
+        history, looks = turns(rid), faces(room)
         summary = next(
             (t["text"] for t in reversed(history) if t["kind"] == "summary"), ""
         )
@@ -296,7 +326,7 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
             roll=roll(room),
             work=work.view(rid) if not request.state.remote else {},
             candidates=library() if not request.state.remote else [],
-            turns=[bubble(t, pictures) for t in history],
+            turns=[bubble(t, looks) for t in history],
             face_count=FACES,
             chats=chats(),
             summary=summary,
@@ -306,9 +336,9 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
 
     def roll(room):
         """The member list beside the chat, in the colours of the bubbles."""
-        pictures = faces(room)
+        looks = faces(room)
         return [{"key": m["key"], "name": m["name"], "task": m.get("task") or m.get("duty", ""),
-                 "model": m["model"], "effort": m.get("effort", ""), "face": pictures[m["name"]],
+                 "model": m["model"], "effort": m.get("effort", ""), "face": looks[m["name"]],
                  "hue": zlib.crc32(m["name"].encode()) % 360} for m in room["members"]]
 
     @app.post("/api/meetings/{rid}/member")
@@ -377,12 +407,13 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
         now = talk.status(rid)
         if now:
             now["hue"] = zlib.crc32(now["who"].encode()) % 360
-            now["html"] = md_html(now.pop("text")) if md_html and now["text"] else now.pop("text")
-        pictures = faces(room)
+            text, now["drawing"] = chat.unfinished(meeting_images.while_writing(now.pop("text")))
+            now["html"] = md_html(text) if md_html and text else text
+        looks = faces(room)
         if now:
-            now["face"] = (pictures.get(now["who"]) or face_of(now["who"])) if now["key"] else 0
+            now["face"] = (looks.get(now["who"]) or face_of(now["who"])) if now["key"] else 0
         return {
-            "turns": [{**bubble(t), "html": md_html(t["text"])} if md_html and t["kind"] == "summary" else bubble(t, pictures)
+            "turns": [{**bubble(t), "html": md_html(t["text"])} if md_html and t["kind"] == "summary" else bubble(t, looks)
                       for t in changes],
             "now": now,
             "active": rid in chair.running,
@@ -520,6 +551,10 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
                         member["model"] = chosen
             except ValueError as exc:
                 raise HTTPException(400, str(exc)) from exc
+        try:
+            shown = await run_in_threadpool(pictures.decode, data["images"]) if data.get("images") and not sync_id else []
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
         policy = work.policy(data["policy"]) if "policy" in data and (not remote or sync_id) else {}
         refs, source = await prepare_materials(data, remote and not sync_id)
         rid = db.execute(
@@ -542,21 +577,25 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
         if sync_id:
             rid = db.one("SELECT id FROM meetings WHERE sync_id=?", (sync_id,))["id"]
         if inserted and data.get("flow") == "chat":  # a group chat: open until the researcher ends it
+            if shown:  # the question came with pictures: it is the first message
+                append(rid, "主持人", "", title, images=[dict(file=pictures.keep(rid, png)) for png in shown])
             if members:
                 append(rid, NOTICE, "", "会议已建立，成员：" + "、".join(m["name"] for m in members), "chair")
-            talk.start(rid, remote, "opening")
+            talk.start(rid, remote, "say" if shown else "opening")
         elif chair_model and inserted:
             with lock:
                 chair.start(rid, chair_model, remote, confirmed=confirmed is not None)
         return {"url": f"/meetings/{rid}"}
 
-    def chat_action(rid, room, action, body, remote):
+    def chat_action(rid, room, action, body, remote, images):
         """What the researcher does in the chat window; who answers is the AI host's decision."""
         if action == "say":
             msg = str(body.get("text") or "").strip()
-            if not 0 < len(msg) <= 4000:
+            if len(msg) > 4000 or not msg and not images:
                 raise HTTPException(400, "请输入 1 至 4000 字。")
-            append(rid, "主持人", "", msg)
+            if images and room.get("owner"):
+                raise HTTPException(400, "手机承办的会议暂时不能发图片。")
+            append(rid, "主持人", "", msg, images=images)
         if room.get("owner"):  # a phone runs this meeting: it reads the message when it syncs
             if action != "say":
                 raise HTTPException(400, "请从承办设备处理。")
@@ -573,11 +612,13 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
 
     async def apply_turn(rid, body, remote):
         action = body.get("action")
+        room_data(rid)
+        images = await received(rid, body.get("images")) if action == "say" else []
         with lock:
             room = room_data(rid)
             history = turns(rid)
             if not room["closed"] and action in ("say", "nudge", "recap", "conclude"):
-                return chat_action(rid, room, action, body, remote)
+                return chat_action(rid, room, action, body, remote, images)
             if (room["closed"] and action != "summary") or (action not in ("host","pause") or rid not in chair.running) and body.get("after") != (
                 history[-1]["id"] if history else 0
             ):

@@ -10,6 +10,7 @@ import re
 import threading
 from uuid import uuid4
 
+from . import figspec, meeting_images
 from .registry import now_iso
 
 USER = "主持人"  # how the researcher's own messages are stored (shared with the phones)
@@ -40,7 +41,12 @@ MEMBER = """你是{name}，正在一个群聊会议里。你的职责：{duty}
 主持人请你：{ask}
 像群聊发言那样直接回应：先说判断，再给依据，一般不超过 200 字，确有必要再展开。
 不写标题，不寒暄，不复述别人说过的话；可以同意、补充或反驳前面的成员，并点出名字。开头不要写自己的名字。
-使用与用户最新发言相同的语言。"""
+使用与用户最新发言相同的语言。
+图片按编号称呼，例如「图1」。一张图能明显说清问题时才发图。
+"""
+
+SEEN = "\n附上的图片依次是：{names}。只依据图里看得到的内容说话，看不清的地方直说。"
+UNSEEN = "\n会议里有图片（{names}），但你的模型看不了图片。不要猜测图片内容；需要看图才能回答时，直接说明你看不到这张图。"
 
 SUMMARY = "你是会议主持。根据全部发言写会议纪要：结论、依据和出处、分歧、证据缺口、待办。使用与用户发言相同的语言。"
 
@@ -54,7 +60,8 @@ def is_user(turn):
 
 
 def transcript(turns):
-    return "\n".join(("用户" if is_user(t) else t["speaker"]) + "：" + t["text"] for t in turns)
+    return "\n".join(("用户" if is_user(t) else t["speaker"]) + "：" + t["text"]
+                     + (meeting_images.note(found) if (found := meeting_images.listed(t)) else "") for t in turns)
 
 
 def parse(raw):
@@ -68,7 +75,9 @@ def parse(raw):
 
 
 class Talk:
-    def __init__(self, db, chair, work):
+    def __init__(self, db, chair, work, pictures):
+        self.pictures = pictures
+        self.blind = set()  # models that answered they take no pictures
         self.db, self.chair, self.work = db, chair, work
         self.lock, self.running = chair.lock, chair.running
         self.room, self.turns, self.append = chair.room, chair.turns, chair.append
@@ -97,7 +106,7 @@ class Talk:
         return dict(row) if row and rid in self.running else None
 
     # ------------------------------------------------------------ model calls
-    def ask(self, rid, token, room, model, prompt, context, who, remote, *, key="", effort="", stream=False):
+    def ask(self, rid, token, room, model, prompt, context, who, remote, *, key="", effort="", stream=False, images=()):
         state = dict(who=who, key=key, since=now_iso(), text="")
         self.now[rid] = state
 
@@ -107,9 +116,29 @@ class Talk:
             state["text"] = text
 
         extra = {"on_text": heard} if stream else {}
-        if json.loads(room["policy"] or "{}") or room["parent_id"]:
-            return self.work.generate(rid, model, prompt, context, effort, remote=remote, **extra)
-        return self.chair.generate(model, prompt, context, remote, effort, **extra)
+
+        def call(text, **more):
+            if json.loads(room["policy"] or "{}") or room["parent_id"]:
+                return self.work.generate(rid, model, prompt, text, effort, remote=remote, **extra, **more)
+            return self.chair.generate(model, prompt, text, remote, effort, **extra, **more)
+
+        if not images:
+            return call(context)
+        names = "、".join(f"图{i['n']}（{i['caption'] or ('用户发的' if i['who'] == USER else i['who'])}）" for i in images)
+        if model not in self.blind:
+            try:
+                return call(context + SEEN.format(names=names), images=[i["png"] for i in images])
+            except Stopped:
+                raise
+            except Exception as exc:
+                if not meeting_images.refused(exc):
+                    raise
+                self.blind.add(model)
+        with self.lock:
+            hint = f"{who} 用的模型看不了图片；右键成员可以换一个能看图的模型。"
+            if self.active(rid, token) and not any(t["text"] == hint for t in self.turns(rid)):
+                self.append(rid, NOTICE, "", hint, "chair")
+        return call(context + UNSEEN.format(names=names))
 
     def decide(self, rid, token, room, history, remote, mode):
         members = [dict(member=m["key"], name=m["name"], duty=m["duty"][:400]) for m in room["members"]]
@@ -120,9 +149,9 @@ class Talk:
             prompt += "\n" + (OPENING if mode == "opening" else NUDGE)
         context = (f"议题：{room['title']}\n资料（节选）：{room['source'][:6000]}\n"
                    f"成员：{json.dumps(members, ensure_ascii=False)}\n发言：{transcript(history)[-24000:]}")
-        effort = room["chair_effort"]
+        effort, images = room["chair_effort"], self.pictures.recent(rid, history)
         for _ in range(2):
-            result = self.ask(rid, token, room, self.model(room), prompt, context, HOST_NAME, remote, effort=effort)
+            result = self.ask(rid, token, room, self.model(room), prompt, context, HOST_NAME, remote, effort=effort, images=images)
             if not self.active(rid, token):
                 raise Stopped
             found = parse(result.raw)
@@ -163,16 +192,23 @@ class Talk:
         return fresh
 
     def speak(self, rid, token, room, member, ask, remote):
+        history = self.turns(rid)
         context = (f"议题：{room['title']}\n资料：{room['source']}\n"
-                   f"群成员：{'、'.join(m['name'] for m in room['members'])}\n发言：{transcript(self.turns(rid))[-48000:]}")
+                   f"群成员：{'、'.join(m['name'] for m in room['members'])}\n发言：{transcript(history)[-48000:]}")
+        offers = self.pictures.offers(room, "\n".join([ask, room["title"], *(t["text"] for t in reversed(history[-8:]))]))
         prompt = MEMBER.format(name=member["name"], duty=member["duty"][:6000], ask=ask[:1500] or "回应最新发言。")
+        prompt += self.pictures.offer_text(offers) + "\n" + figspec.GUIDE
         result = self.ask(rid, token, room, member["model"], prompt, context, member["name"], remote,
-                          key=member["key"], effort=member.get("effort", ""), stream=True)
+                          key=member["key"], effort=member.get("effort", ""), stream=True,
+                          images=self.pictures.recent(rid, history))
         text = re.sub(r"^\s*(\*\*)?" + re.escape(member["name"]) + r"(\*\*)?\s*[：:]\s*(\*\*)?", "", result.raw).strip()
+        text, posted = self.pictures.posted(rid, text, offers)
+        if not text and not posted:
+            raise ValueError("模型返回了空内容。")
         with self.lock:
             if not self.active(rid, token):
                 raise Stopped
-            self.append(rid, member["name"], result.model, text or result.raw.strip())
+            self.append(rid, member["name"], result.model, text, images=posted)
 
     # ------------------------------------------------------------ loops
     def newest(self, rid):

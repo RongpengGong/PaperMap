@@ -1704,6 +1704,16 @@ html[data-reduce-glass] body.app > .content { background:var(--bg); }
 .meetings .mr-recent { padding:6px; }
 .mr-ava { flex:none; width:34px; height:34px; display:grid; place-items:center; border-radius:10px; font-size:14px; font-weight:600;
   color:#fff; background:hsl(var(--hue) 42% 46%); user-select:none; }
+.mr-pics { display:flex; flex-wrap:wrap; gap:8px; margin-top:6px; } .mr-msg.me .mr-pics { justify-content:flex-end; }
+.mr-pics figure { margin:0; max-width:min(340px,100%); padding:6px; box-sizing:border-box; border:1px solid var(--line); border-radius:14px; background:var(--card); }
+.mr-pics img { display:block; max-width:100%; max-height:300px; margin:auto; border-radius:9px; cursor:zoom-in; background:#fff; }
+.mr-pics figcaption { margin:5px 3px 0; font-size:11.5px; color:var(--muted); }
+.mr-zoom { width:auto !important; } .mr-zoom img { display:block; max-width:100%; max-height:80vh; margin:auto; background:#fff; border-radius:8px; }
+.mr-tray { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 8px; } .mr-tray[hidden] { display:none; }
+.mr-tray span { position:relative; } .mr-tray img { display:block; height:64px; max-width:130px; object-fit:cover; border:1px solid var(--line); border-radius:10px; background:#fff; }
+.mr-tray button { position:absolute; top:-6px; right:-6px; width:20px; height:20px; min-height:0; margin:0; padding:0; border-radius:50%; line-height:1; font-size:13px; }
+.mr #mr-attach { flex:none; display:grid; place-items:center; width:38px; height:38px; min-width:0; margin:0; padding:0; border-radius:50%; }
+.mr-drop { outline:3px dashed var(--accent); outline-offset:-8px; border-radius:18px; }
 .mr-ava:has(img) { background:none; overflow:hidden; } .mr-ava img { display:block; width:100%; height:100%; }
 .mr-members .mr-model { display:inline-block; max-width:100%; box-sizing:border-box; margin-top:4px; padding:1px 8px; border-radius:999px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:top;
   background:color-mix(in srgb,var(--fg) 7%,transparent); color:var(--muted); font-size:11px; font-style:normal; }

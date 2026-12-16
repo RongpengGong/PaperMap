@@ -24,7 +24,7 @@
       <article class="mr-msg {{ t.look }}" data-id="{{ t.id }}" data-who="{{ t.speaker }}" data-at="{{ t.created }}">
         {% if t.look == 'host' %}<span class="mr-ava" aria-hidden="true">✦</span>{% elif t.look == 'them' %}{{ face(t.face) }}{% endif %}
         <div class="mr-body">{% if t.look in ('them', 'host') %}<div class="mr-who"><b style="--hue:{{ t.hue }}">{{ t.speaker }}</b><small>{{ t.model }}</small></div>{% endif %}
-        <div class="mr-text{% if t.html %} md{% endif %}">{% if t.html %}{{ t.html|safe }}{% else %}{{ t.text }}{% endif %}</div></div>
+        <div class="mr-text{% if t.html %} md{% endif %}">{% if t.html %}{{ t.html|safe }}{% else %}{{ t.text }}{% endif %}</div>{% if t.images %}<div class="mr-pics">{% for i in t.images %}<figure data-n="{{ i.n }}"><img src="{{ i.src }}" alt="{{ _("图") }}{{ i.n }} {{ i.caption }}" loading="lazy" tabindex="0" role="button"><figcaption>{{ _("图") }}{{ i.n }}{% if i.caption %} · <a href="{{ i.url }}">{{ i.caption }}</a>{% endif %}</figcaption></figure>{% endfor %}</div>{% endif %}</div>
       </article>{% endfor %}</div>
     <div id="mr-live"></div>
   </div>
@@ -32,7 +32,8 @@
   <div class="mr-compose">
     <div class="mr-tools" id="mr-tools"><button type="button" data-talk="nudge" class="mr-chip"{% if room.owner %} hidden{% endif %}>{{ _("请大家继续讨论") }}</button><button type="button" data-talk="pause" class="mr-chip" hidden>{{ _("先停一下") }}</button></div>
     <div class="mr-at menu-pop" id="mr-at" role="listbox" aria-label="{{ _("成员") }}" hidden></div>
-    <form id="mr-form" class="mr-input"><textarea id="host-note" maxlength="4000" rows="1" aria-label="{{ _("发消息") }}" placeholder="{{ _("说说你的想法，@ 可以直接问某个人") }}"></textarea>
+    <div class="mr-tray" id="mr-tray" hidden></div>
+    <form id="mr-form" class="mr-input">{% if not room.owner %}<button type="button" id="mr-attach" class="icon-btn" title="{{ _("发图片（也可以直接粘贴或拖进来）") }}" aria-label="{{ _("发图片") }}"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="3"/><circle cx="8.5" cy="10" r="1.7"/><path d="M4 17l5-4 3.5 2.5L16 11l4.5 4.5"/></svg></button>{% endif %}<textarea id="host-note" maxlength="4000" rows="1" aria-label="{{ _("发消息") }}" placeholder="{{ _("说说你的想法，@ 可以直接问某个人") }}"></textarea>
       <button type="submit" id="mr-send">{{ _("发送") }}</button></form>
     <p id="meeting-status" class="small" role="status"></p>
   </div>

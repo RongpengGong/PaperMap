@@ -50,6 +50,7 @@
     }
     if (turn.html) text.innerHTML = turn.html; else text.textContent = turn.text;
     body.append(text); row.append(body);
+    if (turn.images?.length) { const box = el("div", "mr-pics"); box.append(...turn.images.map(window.pmMeetingFigure)); body.append(box); }
     return row;
   }
   // consecutive messages of one speaker form a block; a pause of five minutes shows the time
@@ -106,7 +107,7 @@
       row.querySelector(".mr-typing").append(el("i"), el("i"), el("i"));
       live.replaceChildren(row);
     }
-    row.querySelector(".mr-who small").textContent = now.html ? "" : now.key ? t("正在思考…") : t("正在判断接下来谁来回应…");
+    row.querySelector(".mr-who small").textContent = now.drawing ? t("正在画图…") : now.html ? "" : now.key ? t("正在思考…") : t("正在判断接下来谁来回应…");
     window.pmPatchHtml(row.querySelector(".mr-text"), now.html || "");
   }
   // the member list: who is speaking now, and a click asks that member
@@ -290,21 +291,23 @@
   }
   const grow = () => { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight + 2, 180) + "px"; };
   const draftKey = "pm-meeting-say:" + root.dataset.id;
+  const pics = $("#mr-attach") ? window.pmMeetingPictures($("#mr-tray"), input, root, $("#mr-attach")) : null;
   if (form) {
     try { input.value = sessionStorage.getItem(draftKey) || ""; } catch (e) { /* private mode */ }
     grow();
     form.addEventListener("submit", async e => {
       e.preventDefault();
       const text = input.value.trim();
-      if (!text || send.disabled) return;
+      if (!text && !pics?.list.length || send.disabled) return;
       send.disabled = true; menu.hidden = true;
+      const images = pics?.take() || [];
       try {
-        await post(api + "/turn", { action: "say", text, after });
+        await post(api + "/turn", { action: "say", text, after, images });
         if (input.value.trim() === text) { input.value = ""; grow(); }
         try { sessionStorage.removeItem(draftKey); } catch (_) { /* private mode */ }
         say(""); follow.bottom(); active = true;
         await refresh(); follow.bottom(); loop();
-      } catch (error) { say(error.message); }
+      } catch (error) { say(error.message); if (images.length) pics.put(images); }
       finally { send.disabled = false; input.focus(); }
     });
     input.addEventListener("input", () => { grow(); suggest(); try { sessionStorage.setItem(draftKey, input.value); } catch (e) { /* private mode */ } });

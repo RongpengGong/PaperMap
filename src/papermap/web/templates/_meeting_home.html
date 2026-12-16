@@ -10,7 +10,8 @@
     <form id="mr-start">
       {% if initial_material %}<p class="mr-material" data-id="{{ initial_material.id }}">📄 {{ initial_material.title }} <button type="button" class="ghost-btn" aria-label="{{ _("移除") }}">×</button></p>{% endif %}
       <textarea name="title" maxlength="500" rows="3" required autofocus aria-label="{{ _("议题") }}" placeholder="{{ _("例如：这组空间转录组证据，能不能支持成纤维生态位的结论？") }}"></textarea>
-      <div class="mr-start-row"><label>{{ _("主持模型") }} <select name="chair" disabled></select></label><span class="grow"></span><button type="submit" disabled>{{ _("开始会议") }}</button></div>
+      <div class="mr-tray" id="mr-tray" hidden></div>
+      <div class="mr-start-row"><button type="button" id="mr-attach" class="icon-btn" title="{{ _("发图片（也可以直接粘贴或拖进来）") }}" aria-label="{{ _("发图片") }}"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="3"/><circle cx="8.5" cy="10" r="1.7"/><path d="M4 17l5-4 3.5 2.5L16 11l4.5 4.5"/></svg></button><label>{{ _("主持模型") }} <select name="chair" disabled></select></label><span class="grow"></span><button type="submit" disabled>{{ _("开始会议") }}</button></div>
       <p class="small" id="mr-start-state" role="status">{{ _("正在加载可用模型…") }}</p>
     </form>
     <p class="muted small">{{ _("想先选资料、挑成员，按类型发起：") }}</p>

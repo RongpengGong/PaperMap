@@ -24,7 +24,7 @@ def room(config, registry, pdfs, monkeypatch):
         dict(key="custom|a", model="a", label="a", provider="custom", billing="token")])
     monkeypatch.setattr(models, "choices", lambda c: [])
     monkeypatch.setattr(chat, "resolve", lambda c, key, choices, effort="": {"model": key, "reasoning_effort": effort})
-    r = SimpleNamespace(web=web, csrf=_token(web), plans=[], hosted=[], spoken=[], hold=None, writing=threading.Event())
+    r = SimpleNamespace(web=web, csrf=_token(web), plans=[], hosted=[], spoken=[], hold=None, writing=threading.Event(), says="", pipe=pipe)
 
     def respond(system, user, purpose, eff, on_text=None):
         if "群聊会议的主持人" in system:
@@ -40,7 +40,7 @@ def room(config, registry, pdfs, monkeypatch):
             if r.hold:
                 assert r.hold.wait(10)
                 on_text("写完了")
-            return SimpleNamespace(raw=f"{name}：看法{len(r.spoken)}", model="a")
+            return SimpleNamespace(raw=r.says or f"{name}：看法{len(r.spoken)}", model="a")
         return SimpleNamespace(raw="## 结论\n纪要", model="a")
 
     monkeypatch.setattr(pipe.llm, "chat_text", respond)
@@ -298,3 +298,100 @@ def test_a_model_changed_while_others_speak_is_not_undone_by_an_invitation(room)
     room.hold.set()
     room.settle()
     assert [m["name"] for m in room.updates()["assignments"]][1:] == ["统计顾问"]
+
+
+def picture(colour=(200, 30, 30), size=(2400, 900)):
+    import base64
+
+    import pymupdf
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, *size), False)
+    pix.set_rect(pix.irect, colour)
+    return "data:image/png;base64," + base64.b64encode(pix.tobytes("png")).decode()
+
+
+def with_images(room, monkeypatch, refuse=False):
+    """Let the fake model take (or refuse) pictures and remember what it got."""
+    got, llm = [], room.pipe.llm
+    answer = llm.chat_text
+
+    def respond(system, user, purpose, eff, on_text=None, images=None):
+        got.append((images or [], user))
+        if images and refuse:
+            error = RuntimeError("unknown variant `image_url`, expected `text`")
+            error.status_code = 400
+            raise error
+        return answer(system, user, purpose, eff, on_text)
+
+    monkeypatch.setattr(llm, "chat_text", respond)
+    return got
+
+
+def test_the_researcher_sends_pictures_and_the_members_see_them(room, monkeypatch):
+    import pymupdf
+    got = with_images(room, monkeypatch)
+    room.create()
+    got.clear()
+    room.plans = [dict(say="", next=[dict(member="figures", ask="看图")])]
+    assert room.send("say", text="", images=[picture(), picture((0, 0, 200))]).status_code == 200  # no words needed
+    turns = room.settle()
+    mine = next(t for t in turns if t["look"] == "me")
+    assert [i["n"] for i in mine["images"]] == [1, 2]
+    shown = room.web.get(mine["images"][0]["src"])
+    assert shown.headers["content-type"] == "image/png" and pymupdf.Pixmap(shown.content).width == 2400
+    assert len(got) == 2  # the host and the member both looked
+    assert all(len(images) == 2 and max(pymupdf.Pixmap(i).width for i in images) == 1600 and "图2" in user for images, user in got)
+    assert room.web.get(room.url).text.count('class="mr-pics"') == 1
+    assert room.send("say", text="", images=[]).status_code == 400
+    assert room.send("say", text="x", images=["data:image/png;base64,bm90IGFuIGltYWdl"]).status_code == 400
+    assert room.send("say", text="x", images=[picture(size=(5, 5))] * 5).status_code == 400
+    assert room.web.get(f"/api{room.url}/image/..%2Fpapermap.db").status_code == 404
+
+
+def test_a_model_without_eyes_says_so_instead_of_guessing(room, monkeypatch):
+    got = with_images(room, monkeypatch, refuse=True)
+    room.create()
+    got.clear()
+    room.plans = [dict(say="", next=[dict(member="figures", ask="看图")])]
+    room.send("say", text="看看", images=[picture(size=(50, 50))])
+    turns = room.settle()
+    assert turns[-1]["speaker"] == "图表解读员" and "看不了图片" in got[-1][1] and not got[-1][0]
+    hints = [t["text"] for t in turns if "看不了图片；" in t["text"]]
+    assert len(hints) == 2  # once for the host, once for the member
+    assert sum(bool(images) for images, _ in got) == 1  # not tried again with the same model
+    room.plans = [dict(say="", next=[dict(member="figures", ask="再看")])]
+    room.send("say", text="再看看")
+    assert len([t for t in room.settle() if "看不了图片；" in t["text"]]) == 2
+
+
+def test_members_post_real_figures_and_drawings_only(room, registry, config, pdfs, monkeypatch):
+    from papermap import figures
+    from papermap.evidence import document_revision
+    from papermap.meeting_sync import for_phone
+    figures.ensure_schema(registry)
+    pid = registry.query("SELECT id FROM papers WHERE status!='ignored' ORDER BY id LIMIT 1")[0]["id"]
+    pdf = room.pipe.pdf_for(pid)
+    fid = registry.execute("INSERT INTO figures(paper_id,label,page,x0,y0,x1,y1,legend) VALUES(?,?,?,?,?,?,?,?)",
+                           (pid, "Fig. 2", 0, 10, 10, 200, 200, "Visium map of fibroblast niches in HCC")).lastrowid
+    registry.execute("INSERT OR REPLACE INTO figures_state VALUES(?,?)", (pid, document_revision(pdf)))
+    room.create()
+    drawing = '```figure\n{"type":"diagram","title":"机制","nodes":[{"id":"a","text":"CAF","row":0,"col":0}],"edges":[]}\n```'
+    room.says = f"看这张。\n\n[[figure:{fid}]]\n[[figure:99999]]\n\n{drawing}"
+    room.plans = [dict(say="", next=[dict(member="figures", ask="Visium fibroblast")])]
+    room.send("say", text="fibroblast niches 的证据？")
+    said = room.settle()[-1]
+    assert f"{fid} | " in room.spoken[-1][1]  # the member was offered the figure with its legend
+    assert "[[figure" not in said["text"] and len(said["images"]) == 1  # the invented number is dropped
+    assert "Fig. 2" in said["images"][0]["caption"] and said["images"][0]["url"] == f"/reader/{pid}?page=1"
+    assert room.web.get(said["images"][0]["src"]).status_code == 200
+    assert "<svg" in said["html"]
+    row = registry.one("SELECT * FROM meeting_turns WHERE id=?", (said["id"],))
+    phone = for_phone(row)
+    assert "示意图：机制" in phone and "图1" in phone and "```" not in phone
+
+
+def test_a_meeting_can_start_from_a_picture(room, monkeypatch):
+    got = with_images(room, monkeypatch)
+    room.plans = [dict(say="", next=[dict(member="figures", ask="看图")])]
+    turns = room.create(title="这张图说明什么？", images=[picture(size=(60, 40))])
+    assert [t["text"] for t in turns if t["images"]] == ["这张图说明什么？"]
+    assert all(images for images, _ in got)
