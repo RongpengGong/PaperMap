@@ -3376,5 +3376,22 @@
 "请别人反驳": "Ask for a rebuttal",
 "请换一位成员反驳这句话，并说明依据。": "Have another member argue against this statement, with reasons.",
 "亲自回答": "answers personally",
-"还没有确认成员": "Members not confirmed yet"
+"还没有确认成员": "Members not confirmed yet",
+"看过原文": "Read the paper’s pages",
+"只看了论文卡片": "Only read the card",
+"仅依据摘要": "Abstract only",
+"仅依据题目": "Title only",
+"库外": "Outside the library",
+"正在读 {q}…": "Reading {q}…",
+"正在查库外文献：{q}": "Searching outside the library: {q}",
+"正在查文献库：{q}": "Searching the library: {q}",
+"正在查文献…": "Searching the literature…",
+"依据 {n} 篇文献": "Based on {n} source(s)",
+"查过文献，没有找到可引用的支持": "Searched the literature, found nothing to cite",
+"已收进，正在找 PDF": "Added, looking for the PDF",
+"检索记录：": "Searches: ",
+"没查成": "failed",
+"{n} 条": "{n} hits",
+"{s} 没连上": "{s} not reachable",
+"看过原文片段": "Read matching passages"
 }

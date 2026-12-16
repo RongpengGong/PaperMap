@@ -4,6 +4,7 @@ import json
 from contextlib import contextmanager
 from uuid import uuid4
 
+from . import meeting_sources
 from .registry import now_iso
 
 
@@ -127,7 +128,7 @@ class MeetingWork:
             if not summary:
                 return
             speaker = "子会议 · " + room["title"]
-            text = f"子会议 #{rid} · 汇报 #{summary['id']}\n{summary['text']}"
+            text = f"子会议 #{rid} · 汇报 #{summary['id']}\n{meeting_sources.plain(summary)}"
             if not self.db.one(
                 "SELECT 1 FROM meeting_turns WHERE room=? AND speaker=? AND text=?",
                 (parent["id"], speaker, text),

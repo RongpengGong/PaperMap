@@ -84,9 +84,10 @@ class MetadataClient:
                     self.registry.cache_put(cache_key, 404, None)
                 return None
             if resp.status_code in (429, 500, 502, 503, 504):
-                if attempt >= self.retries:
-                    raise MetadataUnavailable(f"{host}: HTTP {resp.status_code}")
                 retry_after = resp.headers.get("Retry-After", "")
+                # a used-up daily quota answers with hours: report it instead of holding the caller
+                if attempt >= self.retries or retry_after.isdigit() and int(retry_after) > 60:
+                    raise MetadataUnavailable(f"{host}: HTTP {resp.status_code}")
                 time.sleep(float(retry_after) if retry_after.isdigit() else delay)
                 delay *= 2
                 continue

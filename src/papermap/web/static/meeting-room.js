@@ -38,6 +38,7 @@
   }
   // what the host did or prepared in PaperMap: a link to open, a sheet the researcher runs
   function operation(body, turn) {
+    const based = window.pmMeetingSources(turn, cardRoom); if (based) body.append(based);
     if (turn.open) body.append(window.pmAssistant.openLink(turn.open));
     if (turn.sheet) body.append(window.pmAssistant.sheet(turn.sheet));
     if (turn.roster || turn.failed) body.append(window.pmMeetingCard(turn.id, turn, cardRoom));
@@ -122,7 +123,7 @@
       row.querySelector(".mr-typing").append(el("i"), el("i"), el("i"));
       live.replaceChildren(row);
     }
-    row.querySelector(".mr-who small").textContent = now.operating ? t("正在查文献库、准备操作单…") : now.drawing ? t("正在画图…") : now.html ? "" : now.key || now.answering ? t("正在思考…") : t("正在判断接下来谁来回应…");
+    row.querySelector(".mr-who small").textContent = now.operating ? t("正在查文献库、准备操作单…") : now.looking ? window.pmMeetingLooking(now.looking) : now.drawing ? t("正在画图…") : now.html ? "" : now.key || now.answering ? t("正在思考…") : t("正在判断接下来谁来回应…");
     window.pmPatchHtml(row.querySelector(".mr-text"), now.html || "");
   }
   // the member list: who is speaking now, and a click asks that member
@@ -130,7 +131,7 @@
     for (const li of root.querySelectorAll("#room-assignments li")) {
       const on = !!now && li.dataset.who === now.who;
       li.classList.toggle("speaking", on);
-      li.querySelector(".mr-state").textContent = on ? (now.html ? t("正在发言") : t("正在思考…")) : "";
+      li.querySelector(".mr-state").textContent = on ? (now.looking ? t("正在查文献…") : now.html ? t("正在发言") : t("正在思考…")) : "";
     }
   }
   function askable() {
@@ -158,6 +159,8 @@
     editable: !!dialog && dialog.dataset.edit === "all" && root.dataset.closed === "0",
     options: () => options, people: () => peers, modelName: m => modelName(m), effortName: x => EFFORTS[x] || x, avatar,
     openModel: key => openModel?.(key),
+    canCollect: !!dialog && dialog.dataset.edit === "all",
+    collect: work => post(api + "/collect", { work }).then(r => { say(""); return r; }).catch(error => { say(error.message); return null; }),
     change: (turn, op, data) => post(api + "/roster", { turn, op, ...data }).then(() => { say(""); active = true; return refresh(); }).catch(error => say(error.message)),
   };
   let openModel = null, latestCards = [];

@@ -11,6 +11,9 @@ from __future__ import annotations
 
 import json
 import re
+import time
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -23,6 +26,7 @@ from . import store
 
 OBS_LIMIT = 12000
 PAGES_LIMIT = 24000
+SEARCH_SECONDS = 25   # for the sites outside the library, together
 
 
 class ToolError(Exception):
@@ -36,6 +40,10 @@ class Ctx:
     task_key: str = ""
     member: str = ""
     scope_ids: list[int] | None = None   # the team's scope; None = whole library
+    works: Callable[[dict], int] | None = None   # where outside works are kept; None = with the squad run
+
+    def add_work(self, rec: dict) -> int:
+        return self.works(rec) if self.works else store.add_work(self.registry, self.run_id, rec)
 
     @property
     def registry(self) -> Registry:
@@ -373,18 +381,28 @@ def external_search(ctx: Ctx, args: dict) -> str:
     sources = models.settings(ctx.config)["external_sources"]
     ranked: dict[str, list[dict]] = {}
     failed = []
-    for src in sources:
+
+    def ask(src: str) -> list[dict]:
+        if src == "openalex":
+            flt = f"title_and_abstract.search:{q.replace(',', ' ')},type:article|preprint|review"
+            if since:
+                flt += f",from_publication_date:{since}-01-01"
+            return tracking.OpenAlexSource(ctx.pipeline.metadata)._get(flt, True, limit)  # noqa: SLF001
+        pq = _str(args, "pubmed_query", limit=400) if args.get("pubmed_query") else q
+        return tracking.PubMedSource(ctx.pipeline.metadata).search(pq, limit, since)
+
+    # side by side, and a site that does not answer must not hold up what the other one found
+    pool = ThreadPoolExecutor(max_workers=max(1, len(sources)))
+    until = time.monotonic() + SEARCH_SECONDS
+    jobs = {src: pool.submit(ask, src) for src in sources}
+    for src, job in jobs.items():
         try:
-            if src == "openalex":
-                flt = f"title_and_abstract.search:{q.replace(',', ' ')},type:article|preprint|review"
-                if since:
-                    flt += f",from_publication_date:{since}-01-01"
-                ranked[src] = tracking.OpenAlexSource(ctx.pipeline.metadata)._get(flt, True, limit)  # noqa: SLF001
-            elif src == "pubmed":
-                pq = _str(args, "pubmed_query", limit=400) if args.get("pubmed_query") else q
-                ranked[src] = tracking.PubMedSource(ctx.pipeline.metadata).search(pq, limit, since)
+            ranked[src] = job.result(timeout=max(0.1, until - time.monotonic()))
+        except FutureTimeout:
+            failed.append(f"{models.EXTERNAL_SOURCES[src]} search failed: no answer within {SEARCH_SECONDS} seconds")
         except Exception as exc:  # noqa: BLE001
             failed.append(f"{models.EXTERNAL_SOURCES[src]} search failed: {exc}")
+    pool.shutdown(wait=False)
     if not ranked:
         raise ToolError("; ".join(failed) or "no outside source is enabled")
     merged = _merge_works(ranked, limit)
@@ -395,7 +413,7 @@ def external_search(ctx: Ctx, args: dict) -> str:
     out = []
     for rec in merged:
         inlib = rec.get("doi") and rec["doi"] in lib_dois
-        wid = store.add_work(ctx.registry, ctx.run_id, rec)
+        wid = ctx.add_work(rec)
         first = (rec.get("authors") or [""])[0]
         first = first.get("name", "") if isinstance(first, dict) else str(first)
         ids = " ".join(x for x in (f"doi:{rec['doi']}" if rec.get("doi") else "",
@@ -455,7 +473,7 @@ def missing_key_papers(ctx: Ctx, args: dict) -> str:
     for r in rows:
         rec = {"doi": r["doi"], "openalex_id": r["ref_id"], "title": r["title"] or r["ref_id"], "year": r["year"],
                "journal": r["journal"] or "", "authors": [r["first_author"]] if r["first_author"] else []}
-        wid = store.add_work(ctx.registry, ctx.run_id, rec)
+        wid = ctx.add_work(rec)
         cited = ", ".join(f"P{x}" for x in r["citing"][:8])
         out.append(f"[W{wid}] {r['first_author'] or '?'} {r['year'] or ''} — {rec['title']} — cited by {r['n']} "
                    f"library papers ({cited})")

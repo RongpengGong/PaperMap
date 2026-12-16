@@ -17,7 +17,6 @@
       const li = el("li"), text = el("div"), name = el("strong", "", m.name);
       name.title = m.task; text.append(name);
       if (m.why) text.append(el("p", "", m.why));
-      if (m.limited) text.append(el("p", "mr-limited", t("目前只能讨论，不能检索文献")));
       if (open && options) {
         const row = el("div", "mr-pick"), model = el("select"), effort = el("select");
         model.setAttribute("aria-label", m.name + " · " + t("模型")); effort.setAttribute("aria-label", m.name + " · " + t("推理强度"));
@@ -57,6 +56,46 @@
     box.append(again, button(t("更换模型…"), () => room.openModel(f.key), "mr-chip"));
     return box;
   }
+
+  // what a speech rests on: each source, how it was read, and the searches behind it
+  const READ = { pages: "看过原文", snippet: "看过原文片段", card: "只看了论文卡片", material: "会议资料", abstract: "仅依据摘要", title: "仅依据题目" };
+  const WHERE = { library: "文献库", outside: "库外", paper: "论文" };
+  const label = s => [t("看过原文"), t("看过原文片段"), t("只看了论文卡片"), t("会议资料"), t("仅依据摘要"), t("仅依据题目"), t("文献库"), t("库外"), t("论文")] && t(s);
+  window.pmMeetingLooking = l => l.where === "paper" ? t("正在读 {q}…").replace("{q}", l.query)
+    : (l.where === "outside" ? t("正在查库外文献：{q}") : t("正在查文献库：{q}")).replace("{q}", l.query || "…");
+  window.pmMeetingSources = (turn, room) => {
+    const found = turn.sources || [], looked = turn.searched || [];
+    if (!found.length && !looked.length) return null;
+    const box = el("details", "mr-sources"), head = el("summary", "", found.length ? t("依据 {n} 篇文献").replace("{n}", found.length)
+      : t("查过文献，没有找到可引用的支持"));
+    if (!found.length) box.classList.add("none");
+    box.append(head);
+    const list = el("ul");
+    for (const s of found) {
+      const li = el("li"), text = el("div"), name = el(s.href ? "a" : "span", "", s.title || s.label);
+      if (s.href) { name.href = s.href; if (/^https:/.test(s.href)) { name.target = "_blank"; name.rel = "noopener"; } }
+      const pages = s.pages.length && !s.outside ? " p." + [...s.pages].sort((a, b) => a - b).join("、") : "";
+      text.append(name, el("p", "", [s.label, s.journal].filter(Boolean).join(" · ")));
+      const tags = el("p", "mr-tags");
+      tags.append(el("span", s.outside ? "out" : "in", s.outside ? t("库外") : t("文献库")), el("span", "", label(READ[s.read] || READ.card) + pages));
+      text.append(tags); li.append(text);
+      if (s.outside && s.paper) { const a = el("a", "mr-have", t("已在库里")); a.href = "/paper/" + s.paper; li.append(a); }
+      else if (s.outside && room.canCollect) {
+        const b = button(t("收进试读区"), async () => {
+          b.disabled = true;
+          const r = await room.collect(Number(s.mark.slice(1)));
+          if (!r) { b.disabled = false; return; }
+          b.textContent = r.already ? t("已在库里") : t("已收进，正在找 PDF");
+        }, "mr-chip");
+        li.append(b);
+      }
+      list.append(li);
+    }
+    if (found.length) box.append(list);
+    if (looked.length) box.append(el("p", "mr-looked", t("检索记录：") + looked.map(l => label(WHERE[l.where]) + "「" + (l.query || "…") + "」"
+      + (l.failed ? t("没查成") : t("{n} 条").replace("{n}", l.found) + (l.missed?.length ? "，" + t("{s} 没连上").replace("{s}", l.missed.join("、")) : ""))).join("；")));
+    return box;
+  };
 
   window.pmMeetingCard = (id, card, room) => {
     const node = card.roster ? roster(id, card.roster, room) : failed(id, card.failed, room);

@@ -40,6 +40,8 @@ def room(config, registry, pdfs, monkeypatch):
             if r.hold:
                 assert r.hold.wait(10)
                 on_text("写完了")
+            if isinstance(r.says, list) and r.says:
+                return SimpleNamespace(raw=r.says.pop(0), model="a")
             return SimpleNamespace(raw=r.says or f"{name}：看法{len(r.spoken)}", model="a")
         return SimpleNamespace(raw="## 结论\n纪要", model="a")
 
@@ -233,7 +235,6 @@ def test_nobody_speaks_before_the_list_is_confirmed(gathered):
     assert card["status"] == "pending" and not room.hosted and not room.spoken and not room.updates()["members"]
     # the models of the squad settings: the first usable one, also for a temporary role by its difficulty
     assert [(m["model"], m["effort"]) for m in card["members"]] == [("custom|b", "high"), ("main", ""), ("custom|a", "low")]
-    assert [m["limited"] for m in card["members"]] == [False, True, False]
     assert '"roster": {' in room.web.get(room.url).text
     assert room.card("model", key="figures", model="custom|a", effort="low").status_code == 200
     assert room.card("model", key="figures", model="nobody").status_code == 400
@@ -246,7 +247,7 @@ def test_nobody_speaks_before_the_list_is_confirmed(gathered):
     assert room.card("start").status_code == 200
     turns = room.settle()
     assert names(room) == ["图表解读员"] and [m["key"] for m in room.updates()["assignments"]][::2] == ["figures", "opposition"]
-    assert room.called[-1][:2] == ("custom|a", "low") and "没有检索工具" in room.called[-1][2]
+    assert room.called[-1][:2] == ("custom|a", "low") and "search_library" in room.called[-1][2]
     assert room.updates()["cards"][0]["roster"]["status"] == "confirmed"
     assert room.card("start").status_code == 409 and room.card("remove", key="figures").status_code == 400
 

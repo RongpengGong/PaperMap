@@ -139,6 +139,11 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
     pictures = meeting_images.Pictures(config, db, pipeline)
     from .. import meeting_operate
     operator = meeting_operate.Operator(config, db, pipeline, tr)
+    from .. import meeting_sources
+    sources = meeting_sources.Sources(config, db, pipeline)
+
+    def rendered(text, rid):
+        return md_html(sources.linked(text, rid)) if md_html and text else ""
 
     def append(rid, speaker, model, text, kind="speech", images=(), attached=None):
         def write(kept=""):
@@ -182,7 +187,7 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
     from .. import meeting_roster
     cast = meeting_roster.Roster(config, db, chair, room_data, turns)
     work.roster = cast
-    talk = Talk(db, chair, work, pictures, operator, cast)
+    talk = Talk(db, chair, work, pictures, operator, cast, sources)
 
     def faces(room):
         """Everyone's picture: the chosen one, or one picked by name and not yet taken in this room."""
@@ -203,7 +208,7 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
             looks = faces({"members": roster["members"]})
             roster = {**{k: roster[k] for k in ("status", "opening")}, "members": [
                 {"key": m["key"], "name": m["name"], "why": m.get("why", ""), "task": m.get("task", ""), "model": m["model"],
-                 "effort": m.get("effort", ""), "limited": m.get("limited", False), "face": looks[m["name"]]} for m in roster["members"]]}
+                 "effort": m.get("effort", ""), "face": looks[m["name"]]} for m in roster["members"]]}
         if failed:
             failed = {k: failed.get(k) for k in ("key", "detail", "done")}
         return {"roster": roster, "failed": failed}
@@ -219,10 +224,11 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
             look = "host" if who == HOST_NAME else "them"
         extra = meeting_operate.attached(turn)
         quote = re.match(r"> ([^\n]+)\n+", text) if look == "me" else None
-        rich = md_html(text) if md_html and look in ("host", "them") else ""
+        rich = rendered(text, turn["room"]) if look in ("host", "them") else ""
         return {**turn, **card(turn), "quote": quote[1] if quote else "", "text": text[quote.end():] if quote else text, "look": look, "hue": zlib.crc32(who.encode()) % 360, "initial": who[:1], "html": rich,
                 "images": [dict(i, src=f"/api/meetings/{turn['room']}/image/{i['file']}") for i in meeting_images.listed(turn)],
                 "sheet": app.state.assistant_sheet(extra["sheet"]) if extra.get("sheet") else None, "open": extra.get("open"),
+                "sources": sources.view(turn), "searched": extra.get("searched") or [],
                 "face": (look_up or {}).get(who) or face_of(who) if look == "them" else 0}
 
     def chats():
@@ -234,7 +240,7 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
         found = []
         for r in rows:
             row = dict(r)
-            text = re.sub(r"[#*_`>|\s]+", " ", row.pop("text") or "").strip()[:80]
+            text = re.sub(r"[#*_`>|\s]+", " ", meeting_sources.MARK.sub("", row.pop("text") or "")).strip()[:80]
             text = text or ("[" + tr("图片") + "]" if row["images"] else "")
             mine = bool(text) and is_user(row)
             found.append({**row, "last": text if mine or not text else f"{row['speaker']}：{text}",
@@ -357,7 +363,7 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
             face_count=FACES,
             chats=chats(),
             summary=summary,
-            summary_html=md_html(summary) if md_html and summary else "",
+            summary_html=rendered(summary, rid),
             spaces=SPACES,
         )
 
@@ -466,13 +472,13 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
         now = talk.status(rid)
         if now:
             now["hue"] = zlib.crc32(now["who"].encode()) % 360
-            text, now["drawing"] = chat.unfinished(meeting_images.while_writing(now.pop("text")))
+            text, now["drawing"] = chat.unfinished(meeting_images.while_writing(meeting_sources.visible(now.pop("text"))))
             now["html"] = md_html(text) if md_html and text else text
         looks = faces(room)
         if now:
             now["face"] = (looks.get(now["who"]) or face_of(now["who"])) if now["key"] else 0
         return {
-            "turns": [{**bubble(t), "html": md_html(t["text"])} if md_html and t["kind"] == "summary" else bubble(t, looks)
+            "turns": [{**bubble(t), "html": rendered(t["text"], rid)} if md_html and t["kind"] == "summary" else bubble(t, looks)
                       for t in changes],
             "now": now,
             "cards": [{"id": t["id"], **card(t)} for t in turns(rid) if t["attached"] and ('"roster"' in t["attached"] or '"failed"' in t["attached"])],
@@ -490,6 +496,21 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
             if jobs
             else "",
         }
+
+    @app.post("/api/meetings/{rid}/collect")
+    async def collect_work(request: Request, rid: int):
+        """An outside work cited in the chat goes to the trial area, on the researcher's click."""
+        if request.state.remote:
+            raise HTTPException(403)
+        data = await json_body(request)
+        room_data(rid)
+        work_id = data.get("work")
+        if not isinstance(work_id, int) or isinstance(work_id, bool) or not 0 < work_id < 2**63:
+            raise HTTPException(400, "找不到这篇文献。")
+        try:
+            return await run_in_threadpool(sources.collect, rid, work_id)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
 
     def paper_source(paper_id):
         try:
@@ -689,7 +710,8 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
                 msg = str(body.get("text") or "").strip()
                 if not 0 < len(msg) <= 12000:
                     raise HTTPException(400, "会议总结需为 1 至 12000 字。")
-                append(rid, "主持人", "", msg, "summary")
+                cited = sources.cited(msg, rid, history)
+                append(rid, "主持人", "", msg, "summary", attached=dict(sources=cited) if cited else None)
                 work.report(rid)
                 return {"turns": turns(rid)}
             if rid in closing:

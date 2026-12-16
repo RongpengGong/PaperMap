@@ -3376,5 +3376,22 @@
 "请别人反驳": "Gegenargument holen",
 "请换一位成员反驳这句话，并说明依据。": "Ein anderes Mitglied soll diese Aussage widerlegen und begründen.",
 "亲自回答": "antwortet selbst",
-"还没有确认成员": "Mitglieder noch nicht bestätigt"
+"还没有确认成员": "Mitglieder noch nicht bestätigt",
+"看过原文": "Originalseiten gelesen",
+"只看了论文卡片": "Nur die Karte gelesen",
+"仅依据摘要": "Nur Abstract",
+"仅依据题目": "Nur Titel",
+"库外": "Außerhalb der Bibliothek",
+"正在读 {q}…": "Liest {q}…",
+"正在查库外文献：{q}": "Sucht außerhalb der Bibliothek: {q}",
+"正在查文献库：{q}": "Durchsucht die Bibliothek: {q}",
+"正在查文献…": "Sucht Literatur…",
+"依据 {n} 篇文献": "Gestützt auf {n} Quelle(n)",
+"查过文献，没有找到可引用的支持": "Literatur durchsucht, nichts Zitierbares gefunden",
+"已收进，正在找 PDF": "Hinzugefügt, PDF wird gesucht",
+"检索记录：": "Suchen: ",
+"没查成": "fehlgeschlagen",
+"{n} 条": "{n} Treffer",
+"{s} 没连上": "{s} nicht erreichbar",
+"看过原文片段": "Passende Stellen gelesen"
 }

@@ -17,13 +17,13 @@ from .squad import models
 
 MAX_MEMBERS = 12
 LEVELS = {"simple": "searcher", "medium": "reader", "hard": "critic"}  # whose models a temporary role borrows
-SEARCHERS = {"searcher", "screener", "literature"}  # their work needs tools that meetings do not have yet
+SEARCHERS = {"searcher", "screener", "literature"}  # they look things up before anything else
 BEGIN = re.compile(r"\s*(好的?|可以|行|ok|okay)?[，,。\s]*(就这样)?[，,。\s]*(开始(会议|开会|讨论)?|开会|start|begin|go|los|anfangen)(吧|了)?[。！!.\s]*", re.I)
 
 PROPOSE = """你是会议主持。会议还没有开始，请先拟一份参会名单，由用户确认。
 - 根据议题、资料和用户的话挑选完成任务需要的最少人数，通常 2 到 4 位；用户指定了人数或人选时照办。
 - 优先选择候选成员；缺少专业视角时才创建仅本场有效的角色（id 留空）。
-- 成员目前只能讨论会议资料和已有知识，不能检索文献库或网络。除非用户要求，不要为了检索而请人。
+- 成员发言前都能检索用户的文献库和库外文献（OpenAlex、PubMed）。议题要找文献、比较已有研究时，请检索员。
 - why 用一句不超过 30 字的话说明为什么请这一位；task 写清专业职责、具体问题和预期交付。
 - level 是这份工作的难度：simple、medium 或 hard。
 - 已有名单时，按用户最新意见调整，保留未要求改变的成员和他们的 id、name。
@@ -136,20 +136,20 @@ class Roster:
                 m.update({k: kept[k] for k in ("key", "model", "effort", "level", "face") if k in kept})
             else:
                 m = self.dress(m, fallback, level)
-            found.append(self.mark(m))
+            found.append(m)
         return found
 
-    def mark(self, m):
-        row = next((r for r in self.chair.library() if r["key"] == m["key"]), None)
-        return {**m, "limited": bool(row and (row.get("base") or row["key"]) in SEARCHERS)}
+    def searches(self, key):
+        row = next((r for r in self.chair.library() if r["key"] == key), None)
+        return bool(row and (row.get("base") or row["key"]) in SEARCHERS)
 
     def from_library(self, key, fallback):
         row = next((m for m in self.chair.library() if m["key"] == key), None)
         if row is None:
             raise ValueError("请选择成员。")
         duty = row["brief"] + "\n" + row.get("extra", "")
-        return self.mark(self.dress(dict(key=row["key"], name=row["name"], duty=duty, why=row.get("description", ""),
-                                         task=row.get("description") or row["brief"]), fallback))
+        return self.dress(dict(key=row["key"], name=row["name"], duty=duty, why=row.get("description", ""),
+                                         task=row.get("description") or row["brief"]), fallback)
 
     def edit(self, rid, turn_id, op, data):
         """The researcher changes a card that is still waiting. The caller holds the room's lock."""
