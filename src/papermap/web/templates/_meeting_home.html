@@ -1,0 +1,19 @@
+{# The meeting window without a chat open: conversations on the left, one message starts a new one. #}
+<aside class="mr-side">
+  <div class="mr-side-head"><strong>{{ _("会议") }}</strong></div>
+  {% if chats %}{{ chat_list(chats) }}{% else %}<p class="muted small mr-none">{{ _("还没有会议记录") }}</p>{% endif %}
+</aside>
+<div class="mr-main">
+  <div class="mr-start">
+    <h2>{{ _("这次想讨论什么？") }}</h2>
+    <p class="muted">{{ _("说出你的问题就能开会。AI 主持会请来合适的成员，并判断每次由谁回应。") }}</p>
+    <form id="mr-start">
+      {% if initial_material %}<p class="mr-material" data-id="{{ initial_material.id }}">📄 {{ initial_material.title }} <button type="button" class="ghost-btn" aria-label="{{ _("移除") }}">×</button></p>{% endif %}
+      <textarea name="title" maxlength="500" rows="3" required autofocus aria-label="{{ _("议题") }}" placeholder="{{ _("例如：这组空间转录组证据，能不能支持成纤维生态位的结论？") }}"></textarea>
+      <div class="mr-start-row"><label>{{ _("主持模型") }} <select name="chair" disabled></select></label><span class="grow"></span><button type="submit" disabled>{{ _("开始会议") }}</button></div>
+      <p class="small" id="mr-start-state" role="status">{{ _("正在加载可用模型…") }}</p>
+    </form>
+    <p class="muted small">{{ _("想先选资料、挑成员，按类型发起：") }}</p>
+    <div class="mr-kinds">{% for key, details in spaces.items() %}<a class="mr-chip" href="/meetings?space={{ key }}{% if paper %}&amp;paper={{ paper }}{% endif %}" title="{{ _(details[1]) }}">{{ _(details[0]) }}</a>{% endfor %}</div>
+  </div>
+</div>

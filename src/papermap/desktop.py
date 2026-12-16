@@ -20,7 +20,8 @@ from typing import Callable
 
 log = logging.getLogger(__name__)
 
-_state = {"quitting": False, "window": None, "on_files": None, "shutdown": None, "base": "", "workbench": None}
+_state = {"quitting": False, "window": None, "on_files": None, "shutdown": None, "base": "", "workbench": None,
+          "meetings": None}
 
 
 def exit_now(cleanup: Callable[[], None] | None = None, code: int = 0) -> None:
@@ -118,26 +119,45 @@ class JsApi:
 
     def open_workbench(self, path: str = "/workbench") -> bool:
         """The workbench gets its own window (CLAUDE.md §20); a second call brings it back."""
-        import webview
+        return _own_window("workbench", "PaperMap · 工作台", path, (1440, 900), (960, 600))
 
-        if not path.startswith("/workbench"):
-            path = "/workbench"
-        w = _state["workbench"]
-        if w is not None:
-            w.load_url(_state["base"] + path)
-            w.show()
-            w.restore()
-            return True
-        w = webview.create_window("PaperMap · 工作台", _state["base"] + path, width=1440, height=900,
-                                  min_size=(960, 600), js_api=JsApi(), text_select=True,
-                                  background_color="#FFFFFF")
+    def open_meetings(self, path: str = "/meetings") -> bool:
+        """Meetings are a chat window of their own; calling it again keeps the open chat."""
+        return _own_window("meetings", "PaperMap · 会议室", path, (1160, 800), (720, 540), keep=True)
 
-        def closed():
-            _state["workbench"] = None
-
-        w.events.closed += closed
-        _state["workbench"] = w
+    def open_main(self, path: str) -> bool:
+        """A link to the library, followed in the chat window, opens in the main window."""
+        w = _state["window"]
+        if w is None or not path.startswith("/") or path.startswith("//"):
+            return False
+        w.load_url(_state["base"] + path)
+        show_window()
         return True
+
+
+def _own_window(key: str, title: str, path: str, size: tuple, min_size: tuple, keep: bool = False) -> bool:
+    import webview
+
+    home = "/" + key
+    if path.split("?")[0] != home and not path.startswith(home + "/"):
+        path = home
+    plain = path.split("?")[0] == home and path.split("?")[-1] in (home, "win=1")
+    w = _state[key]
+    if w is not None:
+        if not (keep and plain):
+            w.load_url(_state["base"] + path)
+        w.show()
+        w.restore()
+        return True
+    w = webview.create_window(title, _state["base"] + path, width=size[0], height=size[1], min_size=min_size,
+                              js_api=JsApi(), text_select=True, background_color="#FFFFFF")
+
+    def closed():
+        _state[key] = None
+
+    w.events.closed += closed
+    _state[key] = w
+    return True
 
 
 def show_window() -> None:

@@ -1,11 +1,11 @@
 {# One meeting as a group chat. The researcher writes; the AI host decides who answers (meeting_talk.py). #}
 <aside class="mr-side">
-  <div class="mr-side-head"><strong>{{ _("会议") }}</strong><a class="button" href="/meetings?space={{ room.space }}#create-meeting" title="{{ _("发起会议") }}" aria-label="{{ _("发起会议") }}">＋</a></div>
+  <div class="mr-side-head"><strong>{{ _("会议") }}</strong><a class="button" href="{% if request.state.remote %}/meetings?space={{ room.space }}#create-meeting{% else %}/meetings{% endif %}" title="{{ _("发起会议") }}" aria-label="{{ _("发起会议") }}">＋</a></div>
   {{ chat_list(chats, room.id) }}
 </aside>
 <div class="mr-main">
   <header class="mr-head">
-    <a class="mr-back" href="/meetings?space={{ room.space }}" title="{{ _(spaces[room.space][0]) }}" aria-label="{{ _("返回") }}">‹</a>
+    <a class="mr-back" href="{% if request.state.remote %}/meetings?space={{ room.space }}{% else %}/meetings{% endif %}" title="{{ _(spaces[room.space][0]) }}" aria-label="{{ _("返回") }}">‹</a>
     <div class="mr-title"><h2>{{ room.title }}</h2><p class="muted small"><span id="mr-count">{{ _("{n} 位成员", n=room.members|length) }}</span> · <span id="attendees">{{ room.members|map(attribute='name')|join('、') }}</span></p></div>
     {% if not room.closed and not room.owner %}<button type="button" data-talk="conclude" class="mr-end">{{ _("总结并结束") }}</button>{% endif %}
     <button type="button" id="mr-info-btn" aria-expanded="false" aria-controls="mr-info" title="{{ _("会议信息：成员、资料、子会议、调度授权") }}">{{ _("会议信息") }}</button>

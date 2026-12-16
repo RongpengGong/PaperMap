@@ -52,7 +52,7 @@
       const response=await fetch('/api/meetings/'+rid+'/work/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
       const result=await response.json(); if(!response.ok) throw Error(result.detail || '操作失败');
       if(result.url) location.assign(result.url);
-      else if(action==='delete' && current) location.assign(box.querySelector('a[href^="/meetings?space="]').href);
+      else if(action==='delete' && current) location.assign('/meetings');
       else location.reload();
     }catch(error){window.pmToast(error.message)}finally{btn.disabled=false}
   });

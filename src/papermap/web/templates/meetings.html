@@ -1,10 +1,13 @@
 {% extends "base.html" %}
 {% block title %}{{ _("会议室") }} · PaperMap{% endblock %}
-{% block content_class %}{% if room %}mr-content{% endif %}{% endblock %}
+{% block content_class %}{% if room or home %}mr-content{% endif %}{% endblock %}
 {% block content %}
 {% from "_meeting_chats.html" import chat_list %}
-<section class="meetings{% if room %} mr{% endif %}" id="meeting" {% if room %}data-closed="{{ 1 if room.closed else 0 }}" data-id="{{ room.id }}" data-after="{{ turns[-1].id if turns else 0 }}"{% endif %}>
-{% if not room %}
+{% if not request.state.remote %}<script>try{if(new URLSearchParams(location.search).get("win"))sessionStorage.setItem("pm_meeting_win","1");if(sessionStorage.getItem("pm_meeting_win"))document.body.classList.add("mr-standalone","wb-standalone");}catch(e){}</script>{% endif %}
+<section class="meetings{% if room or home %} mr{% endif %}{% if home %} mr-home{% endif %}" id="meeting" {% if room %}data-closed="{{ 1 if room.closed else 0 }}" data-id="{{ room.id }}" data-after="{{ turns[-1].id if turns else 0 }}"{% endif %}>
+{% if home %}
+{% include "_meeting_home.html" %}
+{% elif not room %}
 <header class="meeting-heading"><h2>{{ _("会议室") }}</h2>
 {% if not request.state.remote and not space %}<a class="button meeting-primary" href="/meetings?space=general{% if paper %}&amp;paper={{ paper }}{% endif %}#create-meeting">{{ _("AI 按议题选人") }}</a>{% endif %}</header>
 <details class="card" {% if accounts %}open{% endif %}><summary>{{ _("电脑订阅与授权") }}</summary>
@@ -72,6 +75,6 @@
 {% else %}
 {% include "_meeting_room.html" %}
 {% endif %}
-{% if not room %}<p id="meeting-status" role="status"></p>{% endif %}</section>
+{% if not room and not home %}<p id="meeting-status" role="status"></p>{% endif %}</section>
 {% endblock %}
-{% block scripts %}<script src="/static/meeting-work.js?v={{ static_v }}" defer></script>{% if space and not room and not request.state.remote %}<script src="/static/meeting-materials.js?v={{ static_v }}" defer></script>{% endif %}<script src="/static/meetings.js?v={{ static_v }}" defer></script>{% if room %}<script src="/static/meeting-room.js?v={{ static_v }}" defer></script>{% endif %}{% endblock %}
+{% block scripts %}<script src="/static/meeting-work.js?v={{ static_v }}" defer></script>{% if space and not room and not request.state.remote %}<script src="/static/meeting-materials.js?v={{ static_v }}" defer></script>{% endif %}<script src="/static/meetings.js?v={{ static_v }}" defer></script>{% if home %}<script src="/static/meeting-home.js?v={{ static_v }}" defer></script>{% endif %}{% if room %}<script src="/static/meeting-room.js?v={{ static_v }}" defer></script>{% endif %}{% endblock %}

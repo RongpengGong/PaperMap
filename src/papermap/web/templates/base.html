@@ -221,7 +221,14 @@ try {
   <div class="welcome-foot"><a class="ghost-btn" href="/guide">{{ _("看使用指南") }}</a><span class="grow"></span><button type="button" data-welcome-ok>{{ _("知道了") }}</button></div>
 </div></div></template>
 <script>(function(){try{var k="pm_welcome_v2";if(localStorage.getItem(k))return;var tpl=document.getElementById("welcome_tpl");if(!tpl)return;var n=tpl.content.firstElementChild.cloneNode(true);document.body.appendChild(n);var done=function(){localStorage.setItem(k,"1");n.remove();};n.addEventListener("click",function(e){if(e.target===n||e.target.closest("[data-welcome-ok]")||e.target.closest("a"))done();});}catch(e){}})();</script>{% endif %}
-<script>document.addEventListener("click",function(e){var a=e.target.closest&&e.target.closest('a[href="/workbench"]');var api=window.pywebview&&window.pywebview.api;if(a&&api&&api.open_workbench&&!e.metaKey){e.preventDefault();api.open_workbench("/workbench?win=1");}});</script>
+<script>document.addEventListener("click",function(e){
+  var a=e.target.closest&&e.target.closest("a[href^='/']"),api=window.pywebview&&window.pywebview.api;
+  if(!a||!api||e.metaKey||e.defaultPrevented)return;
+  var to=a.getAttribute("href"),meet=/^\/meetings(?:[\/?#]|$)/.test(to),own=document.body.classList.contains("mr-standalone");
+  if(to==="/workbench"&&api.open_workbench){e.preventDefault();api.open_workbench("/workbench?win=1");}
+  else if(own&&!meet&&api.open_main){e.preventDefault();api.open_main(to);}  // the chat window keeps the chat
+  else if(!own&&meet&&api.open_meetings){e.preventDefault();var p=to.split("#");api.open_meetings(p[0]+(p[0].includes("?")?"&":"?")+"win=1"+(p[1]?"#"+p[1]:""));}
+});</script>
 <script>
 (() => {
   const back=sessionStorage.getItem('pm-prep-return');

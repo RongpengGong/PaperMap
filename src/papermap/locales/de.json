@@ -3323,5 +3323,10 @@
 "返回": "Zurück",
 "这场会议由手机承办：你发的消息会同步过去，成员的发言也在手机上生成。": "Ein Telefon führt diese Besprechung durch: Deine Nachrichten werden dorthin synchronisiert, und die Mitglieder antworten dort.",
 "正在思考…": "Denkt nach…",
-"正在判断接下来谁来回应…": "Entscheidet, wer antwortet…"
+"正在判断接下来谁来回应…": "Entscheidet, wer antwortet…",
+"说出你的问题就能开会。AI 主持会请来合适的成员，并判断每次由谁回应。": "Stell deine Frage, und es geht los. Die KI-Moderation holt passende Mitglieder dazu und entscheidet, wer jeweils antwortet.",
+"例如：这组空间转录组证据，能不能支持成纤维生态位的结论？": "Zum Beispiel: Stützen diese räumlichen Transkriptomdaten eine Fibroblasten-Nische?",
+"想先选资料、挑成员，按类型发起：": "Erst Quellen und Mitglieder auswählen? Nach Art starten:",
+"正在建立会议…": "Besprechung wird gestartet…",
+"PaperMap · 会议室": "PaperMap · Besprechungsraum"
 }

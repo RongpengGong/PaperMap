@@ -1771,7 +1771,26 @@ html[data-reduce-glass] body.app > .content { background:var(--bg); }
 .mr-members li:hover p { -webkit-line-clamp:unset; }
 .app:has(.mr) .ai-fab { display:none; }  /* the host is the AI here, and its button would cover "send" */
 .app.ai-open .mr-side { display:none; }
-@media (max-width:1080px) { .mr-side { display:none; } .mr-info { position:absolute; inset:0 0 0 auto; z-index:6; width:min(340px,92%); background:var(--card); box-shadow:var(--popover-shadow); } }
+/* its own window: no app sidebar, the conversation list stays */
+body.mr-standalone .sidebar, body.mr-standalone .ai-fab, body.mr-standalone .jot-fab { display:none !important; }
+.mr-none { padding:0 8px; }
+.mr-start { width:min(640px,100%); margin:auto; padding:24px; box-sizing:border-box; }
+.mr-start h2 { margin:0 0 6px; font-size:22px; }
+.mr-home .mr-main { overflow-y:auto; }
+.mr-start form { margin:18px 0 22px; padding:12px 14px; border:1px solid var(--line); border-radius:18px; background:var(--card); }
+.mr-start textarea { width:100%; box-sizing:border-box; margin:0; border:0; background:none; box-shadow:none; resize:vertical; font-size:15px; line-height:1.55; }
+.mr-start textarea:focus { outline:0; }
+.mr-start form:focus-within { border-color:var(--accent); }
+.mr-start-row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.mr-start-row label { margin:0; font-size:12.5px; color:var(--muted); } .mr-start-row select { max-width:260px; margin:0; }
+.mr-start-row button { margin:0; border-radius:20px; }
+.mr-start-row .grow { flex:1; }
+#mr-start-state { margin:6px 0 0; color:var(--muted); } #mr-start-state:empty { display:none; }
+.mr-material { margin:0 0 6px; font-size:13px; }
+.mr-kinds { display:flex; flex-wrap:wrap; gap:8px; }
+.mr a.mr-chip { text-decoration:none; padding:5px 14px; }
+@media (max-width:1080px) { body:not(.mr-standalone) .mr:not(.mr-home) .mr-side { display:none; } .mr-info { position:absolute; inset:0 0 0 auto; z-index:6; width:min(340px,92%); background:var(--card); box-shadow:var(--popover-shadow); } }
+@media (max-width:700px) { .meetings.mr .mr-side { flex-basis:190px; } body:not(.mr-standalone) .mr .mr-side { display:none; } }
 @media (max-width:640px) { .mr-msg { max-width:94%; } .mr-head { flex-wrap:wrap; } .mr-title { flex:1 0 75%; } }
 
 /* trial area: tidy in bulk */

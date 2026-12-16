@@ -188,3 +188,59 @@ def test_streaming_answers_never_pull_the_reader_back():
     for name in ("chat.js", "workbench.js", "meeting-room.js"):
         assert "pmFollow(" in (STATIC / name).read_text("utf-8"), name
     assert "pm_import_min" in (STATIC / "app.js").read_text("utf-8")
+
+
+def test_home_starts_a_chat_from_one_message_and_the_host_gathers_members(room, monkeypatch):
+    home = room.web.get("/meetings").text
+    assert 'id="mr-start"' in home and "meeting-home.js" in home
+    from papermap.meeting_chair import Chair
+    monkeypatch.setattr(Chair, "recommend", lambda self, *a, **k: [dict(id="figures", name="图表解读员", task="核对主图")])
+    room.plans = [dict(say="先看主图。", next=[dict(member="figures", ask="说说主图")])]
+    turns = room.create(members={}, space="general", policy={}, materials=[])
+    assert names(room) == ["图表解读员"] and "加入会议" in turns[0]["text"]
+
+
+def test_meetings_open_in_their_own_window(monkeypatch):
+    import sys
+
+    from papermap import desktop
+
+    made = []
+
+    class Window:
+        def __init__(self, title, url, **kw):
+            self.url, self.shown = url, 0
+            self.events = SimpleNamespace(closed=Event())
+            made.append(self)
+
+        def load_url(self, url):
+            self.url = url
+
+        def show(self):
+            self.shown += 1
+
+        restore = show
+
+    class Event(list):
+        def __iadd__(self, fn):
+            self.append(fn)
+            return self
+
+    monkeypatch.setitem(sys.modules, "webview", SimpleNamespace(create_window=Window))
+    main = Window("main", "base/")
+    for key, value in dict(base="base", window=main, meetings=None, workbench=None).items():
+        monkeypatch.setitem(desktop._state, key, value)
+    api = desktop.JsApi()
+    api.open_meetings("/meetings?win=1")
+    chat_window = made[-1]
+    chat_window.load_url("base/meetings/7")
+    api.open_meetings("/meetings?win=1")
+    assert len(made) == 2 and chat_window.url == "base/meetings/7" and chat_window.shown  # the chat stays
+    api.open_meetings("/meetings?paper=3&win=1")
+    assert chat_window.url == "base/meetings?paper=3&win=1"
+    api.open_meetings("/settings")
+    assert "settings" not in chat_window.url
+    assert api.open_main("/?id=3") and main.url == "base/?id=3"
+    assert not api.open_main("//elsewhere") and not api.open_main("https://elsewhere")
+    chat_window.events.closed[0]()
+    assert desktop._state["meetings"] is None

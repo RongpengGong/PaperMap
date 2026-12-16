@@ -219,6 +219,7 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
             request,
             "meetings.html",
             room=None,
+            home=not space and not accounts and not request.state.remote,  # the phone keeps the page with rooms
             spaces=SPACES,
             space=space,
             chats=chats() if not space else [],

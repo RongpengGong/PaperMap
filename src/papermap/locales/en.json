@@ -3323,5 +3323,10 @@
 "返回": "Back",
 "这场会议由手机承办：你发的消息会同步过去，成员的发言也在手机上生成。": "A phone runs this meeting: your messages sync to it, and the members answer there.",
 "正在思考…": "Thinking…",
-"正在判断接下来谁来回应…": "Deciding who should answer…"
+"正在判断接下来谁来回应…": "Deciding who should answer…",
+"说出你的问题就能开会。AI 主持会请来合适的成员，并判断每次由谁回应。": "Ask your question to start. The AI host brings in the right members and decides who answers each time.",
+"例如：这组空间转录组证据，能不能支持成纤维生态位的结论？": "For example: does this spatial transcriptomics evidence support a fibroblast niche?",
+"想先选资料、挑成员，按类型发起：": "To choose sources and members first, start by type:",
+"正在建立会议…": "Starting the meeting…",
+"PaperMap · 会议室": "PaperMap · Meeting room"
 }
