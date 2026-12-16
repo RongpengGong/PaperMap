@@ -144,6 +144,7 @@ class Talk:
         """The member a decision names, inviting a new one when the host asked for that."""
         if not isinstance(row, dict):
             return None
+        room["members"] = self.room(rid)["members"]  # the researcher may have changed a model or removed someone
         wanted = str(row.get("member") or "").strip()
         name = str(row.get("name") or "").strip()[:100]
         for m in room["members"]:
@@ -166,7 +167,7 @@ class Talk:
                    f"群成员：{'、'.join(m['name'] for m in room['members'])}\n发言：{transcript(self.turns(rid))[-48000:]}")
         prompt = MEMBER.format(name=member["name"], duty=member["duty"][:6000], ask=ask[:1500] or "回应最新发言。")
         result = self.ask(rid, token, room, member["model"], prompt, context, member["name"], remote,
-                          key=member["key"], stream=True)
+                          key=member["key"], effort=member.get("effort", ""), stream=True)
         text = re.sub(r"^\s*(\*\*)?" + re.escape(member["name"]) + r"(\*\*)?\s*[：:]\s*(\*\*)?", "", result.raw).strip()
         with self.lock:
             if not self.active(rid, token):

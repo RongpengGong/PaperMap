@@ -42,6 +42,13 @@ SPACES = {
 }
 
 
+FACES = 26  # static/avatars/01.svg … (drawn by packaging/avatars.py)
+
+
+def face_of(name):
+    return zlib.crc32(name.encode()) % FACES + 1
+
+
 def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_status, md_html=None):
     db.execute("""CREATE TABLE IF NOT EXISTS meetings(
         id INTEGER PRIMARY KEY, title TEXT NOT NULL, source TEXT NOT NULL, members TEXT NOT NULL,
@@ -78,6 +85,7 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
             conn.execute(
                 "UPDATE meeting_turns SET kind='summary' WHERE speaker='会议纪要'"
             )
+    db.execute("CREATE TABLE IF NOT EXISTS meeting_faces(key TEXT PRIMARY KEY, face INTEGER NOT NULL)")
     meeting_sync.migrate(db)
     writing = set()
     closing = set()
@@ -142,7 +150,18 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
     from ..meeting_talk import HOST_NAME, NOTICE, Talk, is_user
     talk = Talk(db, chair, work)
 
-    def bubble(turn):
+    def faces(room):
+        """Everyone's picture: the chosen one, or one picked by name and not yet taken in this room."""
+        known = {r["key"]: r["face"] for r in db.query("SELECT key,face FROM meeting_faces")}
+        chosen = {m["name"]: m.get("face") or known.get(m["key"]) for m in room["members"]}
+        taken = {f for f in chosen.values() if f}
+        for name in [n for n, f in chosen.items() if not f]:
+            start = face_of(name) - 1
+            chosen[name] = next((f for i in range(FACES) if (f := (start + i) % FACES + 1) not in taken), start + 1)
+            taken.add(chosen[name])
+        return chosen
+
+    def bubble(turn, look_up=None):
         """How one record looks in the chat: whose side, colour, initial, rendered text."""
         who, text = turn["speaker"], turn["text"]
         if is_user(turn):
@@ -152,7 +171,8 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
         else:
             look = "host" if who == HOST_NAME else "them"
         rich = md_html(text) if md_html and look in ("host", "them") else ""
-        return {**turn, "look": look, "hue": zlib.crc32(who.encode()) % 360, "initial": who[:1], "html": rich}
+        return {**turn, "look": look, "hue": zlib.crc32(who.encode()) % 360, "initial": who[:1], "html": rich,
+                "face": (look_up or {}).get(who) or face_of(who) if look == "them" else 0}
 
     def chats():
         """Every top-level meeting as a conversation, the latest activity first."""
@@ -265,7 +285,7 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
     def meeting_page(request: Request, rid: int):
         access(request)
         room = room_data(rid)
-        history = turns(rid)
+        history, pictures = turns(rid), faces(room)
         summary = next(
             (t["text"] for t in reversed(history) if t["kind"] == "summary"), ""
         )
@@ -273,14 +293,71 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
             request,
             "meetings.html",
             room=room,
+            roll=roll(room),
             work=work.view(rid) if not request.state.remote else {},
             candidates=library() if not request.state.remote else [],
-            turns=[bubble(t) for t in history],
+            turns=[bubble(t, pictures) for t in history],
+            face_count=FACES,
             chats=chats(),
             summary=summary,
             summary_html=md_html(summary) if md_html and summary else "",
             spaces=SPACES,
         )
+
+    def roll(room):
+        """The member list beside the chat, in the colours of the bubbles."""
+        pictures = faces(room)
+        return [{"key": m["key"], "name": m["name"], "task": m.get("task") or m.get("duty", ""),
+                 "model": m["model"], "effort": m.get("effort", ""), "face": pictures[m["name"]],
+                 "hue": zlib.crc32(m["name"].encode()) % 360} for m in room["members"]]
+
+    @app.post("/api/meetings/{rid}/member")
+    async def change_member(request: Request, rid: int):
+        """What a right click on a member offers: another model, another face, leaving the meeting."""
+        if request.state.remote:
+            raise HTTPException(403)
+        data = await json_body(request)
+        key, action = data.get("key"), data.get("action")
+        label = ""
+        if action == "model":
+            options = {r["key"]: r for r in await run_in_threadpool(roster, False)}
+            option, effort = options.get(data.get("model")), data.get("effort") or ""
+            if option is None:
+                raise HTTPException(400, "请选择可用的模型。")
+            if effort and effort not in (option.get("efforts") or []):
+                raise HTTPException(400, "这个模型不支持所选的推理强度")
+            label = option["label"]
+        with lock:
+            room = room_data(rid)
+            if room["owner"] and action != "face":
+                raise HTTPException(400, "请从承办设备处理。")
+            member = next((m for m in room["members"] if m["key"] == key), None)
+            if key == "" and action == "model":  # the host
+                db.execute("UPDATE meetings SET chair_model=?,chair_effort=? WHERE id=?", (data["model"], effort, rid))
+                append(rid, NOTICE, "", f"{HOST_NAME} 改用 {label}", "chair")
+                return {"ok": True}
+            if member is None:
+                raise HTTPException(404, "找不到这位成员。")
+            if action == "model":
+                member.update(model=data["model"], effort=effort)
+                append(rid, NOTICE, "", f"{member['name']} 改用 {label}", "chair")
+            elif action == "face":
+                face = data.get("face")
+                if type(face) is not int or not 1 <= face <= FACES:
+                    raise HTTPException(400, "没有这个头像。")
+                member["face"] = face
+                if not member["key"].startswith("guest-"):  # the same person looks the same in the next meeting
+                    db.execute("INSERT INTO meeting_faces(key,face) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET face=excluded.face",
+                               (member["key"], face))
+            elif action == "remove":
+                if len(room["members"]) < 2:
+                    raise HTTPException(400, "会议里至少留一位成员。")
+                room["members"].remove(member)
+                append(rid, NOTICE, "", f"你把 {member['name']} 移出了会议", "chair")
+            else:
+                raise HTTPException(400, "未知操作。")
+            db.execute("UPDATE meetings SET members=? WHERE id=?", (json.dumps(room["members"], ensure_ascii=False), rid))
+        return {"ok": True}
 
     @app.get("/api/meetings/{rid}/updates")
     def updates(request: Request, rid: int, after: int = 0):
@@ -301,14 +378,17 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
         if now:
             now["hue"] = zlib.crc32(now["who"].encode()) % 360
             now["html"] = md_html(now.pop("text")) if md_html and now["text"] else now.pop("text")
+        pictures = faces(room)
+        if now:
+            now["face"] = (pictures.get(now["who"]) or face_of(now["who"])) if now["key"] else 0
         return {
-            "turns": [{**bubble(t), "html": md_html(t["text"])} if md_html and t["kind"] == "summary" else bubble(t)
+            "turns": [{**bubble(t), "html": md_html(t["text"])} if md_html and t["kind"] == "summary" else bubble(t, pictures)
                       for t in changes],
             "now": now,
             "active": rid in chair.running,
             "closed": bool(room["closed"]),
             "members": [(m["key"],m["name"]) for m in room["members"]],
-            **({"assignments": [{"name": m["name"], "task": m.get("task") or m.get("duty", "")} for m in room["members"]],
+            **({"assignments": roll(room), "host": {"model": talk.model(room), "effort": room["chair_effort"]},
                 "chairActive": rid in chair.running,
                 "branches": work.branches(work.lineage(rid)[-1]["id"])} if not request.state.remote else {}),
             "processing": (

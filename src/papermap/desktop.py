@@ -123,7 +123,7 @@ class JsApi:
 
     def open_meetings(self, path: str = "/meetings") -> bool:
         """Meetings are a chat window of their own; calling it again keeps the open chat."""
-        return _own_window("meetings", "PaperMap · 会议室", path, (1160, 800), (720, 540), keep=True)
+        return _own_window("meetings", "PaperMap · 会议室", path, (1240, 820), (720, 540), keep=True)
 
     def open_main(self, path: str) -> bool:
         """A link to the library, followed in the chat window, opens in the main window."""

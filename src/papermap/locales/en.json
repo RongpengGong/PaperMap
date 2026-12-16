@@ -3328,5 +3328,19 @@
 "例如：这组空间转录组证据，能不能支持成纤维生态位的结论？": "For example: does this spatial transcriptomics evidence support a fibroblast niche?",
 "想先选资料、挑成员，按类型发起：": "To choose sources and members first, start by type:",
 "正在建立会议…": "Starting the meeting…",
-"PaperMap · 会议室": "PaperMap · Meeting room"
+"PaperMap · 会议室": "PaperMap · Meeting room",
+"AI 主持": "AI host",
+"判断每次由谁回应": "Decides who answers each time",
+"正在发言": "speaking",
+"点一下，直接问这位成员": "Click to ask this member directly",
+"右键成员：换模型、换头像、移出会议": "Right-click a member to change the model or avatar, or to remove them",
+"从下一次发言开始用新模型，只影响这场会议。": "The new model is used from the next message on, in this meeting only.",
+"头像": "Avatar",
+"更换模型": "Change model",
+"换个头像": "Change avatar",
+"直接问这位成员": "Ask this member directly",
+"更换模型…": "Change model…",
+"换个头像…": "Change avatar…",
+"移出会议": "Remove from meeting",
+"把这位成员移出会议？已有的发言会保留。": "Remove this member from the meeting? What they already said stays."
 }

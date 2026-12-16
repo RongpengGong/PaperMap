@@ -244,3 +244,57 @@ def test_meetings_open_in_their_own_window(monkeypatch):
     assert not api.open_main("//elsewhere") and not api.open_main("https://elsewhere")
     chat_window.events.closed[0]()
     assert desktop._state["meetings"] is None
+
+
+def test_a_member_can_change_model_and_face_or_leave(room, monkeypatch):
+    from papermap.web.meeting_routes import FACES
+    assert len(list((STATIC / "avatars").glob("*.svg"))) == FACES
+    monkeypatch.setattr(models, "roster", lambda c, probe=False: [
+        dict(key="custom|a", model="a", label="模型甲", provider="custom", billing="token"),
+        dict(key="custom|b", model="b", label="模型乙", provider="custom", billing="token", efforts=["high"])])
+    room.create()
+    used = []
+    real = chat.resolve
+    monkeypatch.setattr(chat, "resolve", lambda c, key, choices, effort="": used.append((key, effort)) or real(c, key, choices, effort))
+    url = "/api" + room.url + "/member"
+
+    def change(**body):
+        return room.web.post(url, json=dict(csrf=room.csrf, **body))
+
+    def people():
+        return {m["key"]: m for m in room.updates()["assignments"]}
+
+    faces = [m["face"] for m in people().values()]
+    assert len(set(faces)) == 2 and all(1 <= f <= FACES for f in faces)
+    assert change(action="model", key="figures", model="custom|b", effort="high").status_code == 200
+    assert change(action="model", key="", model="custom|b").status_code == 200
+    assert people()["figures"]["model"] == "custom|b" and room.updates()["host"]["model"] == "custom|b"
+    assert "改用 模型乙" in room.updates()["turns"][-1]["text"]
+    room.plans = [dict(say="", next=[dict(member="figures", ask="说说")])]
+    room.send("say", text="看图")
+    turns = room.settle()
+    assert used == [("custom|b", ""), ("custom|b", "high")]
+    assert change(action="face", key="figures", face=22).status_code == 200
+    assert people()["figures"]["face"] == 22
+    assert next(t for t in reversed(room.updates()["turns"]) if t["look"] == "them")["face"] == 22
+    for bad in (dict(action="face", key="figures", face=99), dict(action="model", key="figures", model="nope"),
+                dict(action="model", key="figures", model="custom|a", effort="high")):
+        assert change(**bad).status_code == 400
+    assert change(action="remove", key="opposition").status_code == 200
+    assert list(people()) == ["figures"]
+    assert change(action="remove", key="figures").status_code == 400  # someone has to stay
+    room.create()
+    assert people()["figures"]["face"] == 22  # the same person in the next meeting
+
+
+def test_a_model_changed_while_others_speak_is_not_undone_by_an_invitation(room):
+    room.create()
+    room.hold = threading.Event()
+    room.plans = [dict(say="", next=[dict(member="figures", ask="先说"), dict(member="", name="统计顾问", duty="核对统计")])]
+    room.writing.clear()
+    room.send("say", text="看图")
+    assert room.writing.wait(5)
+    assert room.web.post("/api" + room.url + "/member", json=dict(csrf=room.csrf, action="remove", key="opposition")).status_code == 200
+    room.hold.set()
+    room.settle()
+    assert [m["name"] for m in room.updates()["assignments"]][1:] == ["统计顾问"]

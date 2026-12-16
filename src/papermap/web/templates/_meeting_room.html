@@ -1,4 +1,5 @@
 {# One meeting as a group chat. The researcher writes; the AI host decides who answers (meeting_talk.py). #}
+{% macro face(n) %}<span class="mr-ava" aria-hidden="true"><img src="/static/avatars/{{ '%02d'|format(n) }}.svg" alt=""></span>{% endmacro %}
 <aside class="mr-side">
   <div class="mr-side-head"><strong>{{ _("会议") }}</strong><a class="button" href="{% if request.state.remote %}/meetings?space={{ room.space }}#create-meeting{% else %}/meetings{% endif %}" title="{{ _("发起会议") }}" aria-label="{{ _("发起会议") }}">＋</a></div>
   {{ chat_list(chats, room.id) }}
@@ -21,7 +22,7 @@
   <div class="mr-scroll" id="mr-scroll">
     <div id="meeting-log" aria-live="polite">{% for t in turns if t.kind != 'summary' %}
       <article class="mr-msg {{ t.look }}" data-id="{{ t.id }}" data-who="{{ t.speaker }}" data-at="{{ t.created }}">
-        {% if t.look in ('them', 'host') %}<span class="mr-ava" style="--hue:{{ t.hue }}" aria-hidden="true">{{ '✦' if t.look == 'host' else t.initial }}</span>{% endif %}
+        {% if t.look == 'host' %}<span class="mr-ava" aria-hidden="true">✦</span>{% elif t.look == 'them' %}{{ face(t.face) }}{% endif %}
         <div class="mr-body">{% if t.look in ('them', 'host') %}<div class="mr-who"><b style="--hue:{{ t.hue }}">{{ t.speaker }}</b><small>{{ t.model }}</small></div>{% endif %}
         <div class="mr-text{% if t.html %} md{% endif %}">{% if t.html %}{{ t.html|safe }}{% else %}{{ t.text }}{% endif %}</div></div>
       </article>{% endfor %}</div>
@@ -41,9 +42,12 @@
 </div>
 <aside class="mr-info" id="mr-info" aria-label="{{ _("会议信息") }}" hidden>
   <div class="mr-side-head"><strong>{{ _("会议信息") }}</strong><button type="button" class="icon-btn" id="mr-info-close" aria-label="{{ _("收起") }}">×</button></div>
-  <p class="muted small">{{ _(spaces[room.space][0]) }} · {{ _('手机处理') if room.owner else _('电脑处理') }}<br><time datetime="{{ room.created }}">{{ room.created }}</time> {{ _("开始") }}{% if room.ended %}<br><time datetime="{{ room.ended }}">{{ room.ended }}</time> {{ _("结束") }}{% endif %}</p>
-  <h3>{{ _("参会成员") }}</h3>
-  <ul class="mr-members" id="room-assignments">{% for m in room.members %}<li data-key="{{ m.key }}"><strong>{{ m.name }}</strong><p>{{ m.task or m.duty }}</p></li>{% endfor %}</ul>
+  <h3>{{ _("参会成员") }} · <span id="mr-roll">{{ room.members|length }}</span></h3>
+  <ul class="mr-members" id="room-assignments">
+    <li data-who="AI 主持"><span class="mr-ava host" aria-hidden="true">✦</span><div><strong>{{ _("AI 主持") }}</strong><small class="mr-state"></small><p>{{ _("判断每次由谁回应") }}</p><em class="mr-model"></em></div></li>
+    {% for m in roll %}<li data-key="{{ m.key }}" data-who="{{ m.name }}">{{ face(m.face) }}<div><strong>{{ m.name }}</strong><small class="mr-state"></small><p>{{ m.task }}</p><em class="mr-model"></em></div></li>{% endfor %}</ul>
+  {% if not request.state.remote %}<p class="muted small mr-hint">{{ _("右键成员：换模型、换头像、移出会议") }}</p>{% endif %}
+  <p class="muted small mr-facts">{{ _(spaces[room.space][0]) }} · {{ _('手机处理') if room.owner else _('电脑处理') }}<br><time datetime="{{ room.created }}">{{ room.created }}</time> {{ _("开始") }}{% if room.ended %}<br><time datetime="{{ room.ended }}">{{ room.ended }}</time> {{ _("结束") }}{% endif %}</p>
   {% if room.material_refs %}<details id="meeting-sources" open><summary>{{ _("会议资料") }} · {{ room.material_refs|length }}</summary>
   <ol>{% for ref in room.material_refs %}<li><a href="{{ ref.url }}" data-source-index="{{ loop.index }}">{{ ref.title }}</a></li>{% endfor %}</ol></details>{% endif %}
   {% if room.owner and not room.closed and room.members %}
@@ -53,3 +57,11 @@
   {% endif %}
   {% if not request.state.remote %}{% include "_meeting_work.html" %}{% endif %}
 </aside>
+{% if not request.state.remote %}<dialog class="modal-box mr-dialog" id="mr-dialog" data-faces="{{ face_count }}" data-edit="{% if room.owner %}face{% else %}all{% endif %}"><form method="dialog">
+  <h3></h3>
+  <div data-part="model"><label>{{ _("模型") }}<select name="model"></select></label><label>{{ _("推理强度") }}<select name="effort"></select></label>
+    <p class="muted small">{{ _("从下一次发言开始用新模型，只影响这场会议。") }}</p></div>
+  <div data-part="face" class="mr-faces" role="radiogroup" aria-label="{{ _("头像") }}"></div>
+  <p class="small mr-dialog-state" role="status"></p>
+  <div class="modal-actions"><button type="button" class="ghost-btn" data-cancel>{{ _("取消") }}</button><button type="submit" data-save>{{ _("保存") }}</button></div>
+</form></dialog>{% endif %}

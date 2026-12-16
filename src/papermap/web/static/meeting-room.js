@@ -30,13 +30,19 @@
       return a;
     }));
   }
+  function avatar(n) {
+    const face = el("span", "mr-ava"), img = el("img");
+    face.setAttribute("aria-hidden", "true"); img.alt = "";
+    img.src = "/static/avatars/" + String(n).padStart(2, "0") + ".svg"; face.append(img);
+    return face;
+  }
   function message(turn) {
     const row = el("article", "mr-msg " + turn.look);
     row.dataset.id = turn.id || ""; row.dataset.who = turn.speaker; row.dataset.at = turn.created;
     const body = el("div", "mr-body"), text = el("div", "mr-text" + (turn.html ? " md" : ""));
     if (turn.look === "them" || turn.look === "host") {
-      const face = el("span", "mr-ava", turn.look === "host" ? "✦" : turn.initial);
-      face.style.setProperty("--hue", turn.hue); face.setAttribute("aria-hidden", "true");
+      const face = turn.look === "host" ? el("span", "mr-ava", "✦") : avatar(turn.face);
+      face.setAttribute("aria-hidden", "true");
       const who = el("div", "mr-who"), name = el("b", "", turn.speaker);
       name.style.setProperty("--hue", turn.hue); who.append(name);
       who.append(el("small", "", turn.model || ""));
@@ -93,7 +99,7 @@
     let row = live.querySelector(".mr-msg");
     if (!row || row.dataset.who !== now.who || row.dataset.since !== now.since) {
       const look = now.key ? "them" : "host";
-      row = message({ look, speaker: now.who, hue: now.hue, initial: now.who.slice(0, 1), model: "", created: now.since, html: " ", text: "" });
+      row = message({ look, speaker: now.who, hue: now.hue, face: now.face, model: "", created: now.since, html: " ", text: "" });
       row.dataset.since = now.since; row.classList.add("writing");
       row.querySelector(".mr-text").replaceChildren();
       row.querySelector(".mr-body").append(el("span", "mr-typing"));
@@ -102,6 +108,104 @@
     }
     row.querySelector(".mr-who small").textContent = now.html ? "" : now.key ? t("正在思考…") : t("正在判断接下来谁来回应…");
     window.pmPatchHtml(row.querySelector(".mr-text"), now.html || "");
+  }
+  // the member list: who is speaking now, and a click asks that member
+  function markSpeaking(now) {
+    for (const li of root.querySelectorAll("#room-assignments li")) {
+      const on = !!now && li.dataset.who === now.who;
+      li.classList.toggle("speaking", on);
+      li.querySelector(".mr-state").textContent = on ? (now.html ? t("正在发言") : t("正在思考…")) : "";
+    }
+  }
+  function askable() {
+    if (!input) return;
+    for (const li of root.querySelectorAll("#room-assignments li[data-key]")) { li.tabIndex = 0; li.setAttribute("role", "button"); li.title = t("点一下，直接问这位成员"); }
+  }
+  function ask(li) {
+    const name = "@" + li.dataset.who + " ";
+    if (!input.value.includes(name.trim())) input.setRangeText(name, 0, 0, "end");
+    input.focus(); input.setSelectionRange(input.value.length, input.value.length); input.dispatchEvent(new Event("input"));
+  }
+  if (input) {
+    const list = $("#room-assignments");
+    list.addEventListener("click", e => { const li = e.target.closest("li[data-key]"); if (li && !String(getSelection())) ask(li); });
+    list.addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.matches("li[data-key]")) { e.preventDefault(); ask(e.target); } });
+    askable();
+  }
+  /* which model each member uses, and the right-click menu that changes it */
+  const EFFORTS = { none: t("不思考"), minimal: t("最低"), low: t("低"), medium: t("中"), high: t("高"), xhigh: t("很高"), max: t("最高"), ultra: t("极高") };
+  let people = [], host = null, options = null, loading = null;
+  const dialog = document.querySelector("#mr-dialog");
+  const loadModels = () => loading ||= fetch("/api/meetings/models").then(r => { if (!r.ok) throw new Error(t("模型列表加载失败。")); return r.json(); })
+    .then(rows => { options = rows; showModels(); return rows; }).catch(error => { loading = null; throw error; });
+  const modelName = m => (options?.find(o => o.key === m.model)?.label || (m.model === "main" ? t("主模型") : m.model.split("|").pop()))
+    + (m.effort ? " · " + (EFFORTS[m.effort] || m.effort) : "");
+  function showModels() {
+    const rows = root.querySelectorAll("#room-assignments li");
+    if (host && rows[0]) rows[0].querySelector(".mr-model").textContent = modelName(host);
+    for (const li of rows) { const m = people.find(p => p.key === li.dataset.key); if (m) li.querySelector(".mr-model").textContent = modelName(m); }
+  }
+  if (dialog) {
+    loadModels().catch(() => {});
+    const part = name => dialog.querySelector("[data-part=" + name + "]"), model = dialog.querySelector("[name=model]"), effort = dialog.querySelector("[name=effort]");
+    const state = dialog.querySelector(".mr-dialog-state"), save = dialog.querySelector("[data-save]");
+    let who = null, what = "", face = 0;
+    const efforts = chosen => {
+      const list = options?.find(o => o.key === model.value)?.efforts || [];
+      effort.replaceChildren(new Option(t("默认强度"), ""), ...list.map(x => new Option(EFFORTS[x] || x, x)));
+      effort.value = list.includes(chosen) ? chosen : ""; effort.disabled = !list.length;
+    };
+    model.onchange = () => efforts("");
+    const change = body => post(api + "/member", body).then(refresh);
+    dialog.querySelector("[data-cancel]").onclick = () => dialog.close();
+    dialog.querySelector("form").onsubmit = async e => {
+      e.preventDefault();
+      save.disabled = true;
+      try { await change({ action: what, key: who.key, ...(what === "model" ? { model: model.value, effort: effort.value } : { face }) }); dialog.close(); }
+      catch (error) { state.textContent = error.message; } finally { save.disabled = false; }
+    };
+    async function open(person, kind) {
+      who = person; what = kind; state.textContent = "";
+      dialog.querySelector("h3").textContent = person.name + " · " + (kind === "model" ? t("更换模型") : t("换个头像"));
+      part("model").hidden = kind !== "model"; part("face").hidden = kind !== "face";
+      if (kind === "face") {
+        face = person.face;
+        part("face").replaceChildren(...Array.from({ length: Number(dialog.dataset.faces) }, (_, i) => {
+          const b = el("button"); b.type = "button"; b.setAttribute("role", "radio"); b.setAttribute("aria-label", t("头像") + " " + (i + 1));
+          b.setAttribute("aria-checked", String(i + 1 === face)); b.append(avatar(i + 1));
+          b.onclick = () => { face = i + 1; for (const x of part("face").children) x.setAttribute("aria-checked", String(x === b)); };
+          return b;
+        }));
+      }
+      save.disabled = kind === "model"; dialog.showModal();
+      if (kind !== "model") return;
+      if (!options) state.textContent = t("正在加载可用模型…");
+      try {
+        await loadModels(); state.textContent = "";
+        model.replaceChildren(...options.map(o => new Option(o.label, o.key))); model.value = person.model;
+        if (model.selectedIndex < 0) model.selectedIndex = 0;
+        efforts(person.effort); save.disabled = !options.length;
+      } catch (error) { state.textContent = error.message; }
+    }
+    const all = dialog.dataset.edit === "all";
+    function offer(x, y, person) {
+      const items = [{ label: person.name + (person.model ? " · " + modelName(person) : "") }], li = [...root.querySelectorAll("#room-assignments li")].find(l => l.dataset.who === person.name);
+      if (input && person.key) items.push({ text: t("直接问这位成员"), run: () => ask(li) });
+      if (all) items.push({ text: t("更换模型…"), run: () => open(person, "model") });
+      if (person.key) items.push({ text: t("换个头像…"), run: () => open(person, "face") });
+      if (all && person.key && people.length > 1) items.push("-", { text: t("移出会议"), danger: true, run: async () => {
+        if (!await window.pmConfirm(t("把这位成员移出会议？已有的发言会保留。"))) return;
+        change({ action: "remove", key: person.key }).catch(error => say(error.message));
+      } });
+      window.pmMenu(x, y, items);
+    }
+    root.addEventListener("contextmenu", e => {
+      const li = e.target.closest("#room-assignments li"), row = e.target.closest(".mr-ava")?.closest(".mr-msg");
+      const name = li ? li.dataset.who : row?.dataset.who;
+      const person = people.find(p => p.name === name) || (host && (li ? !li.dataset.key : row?.classList.contains("host")) ? { key: "", name: t("AI 主持"), ...host } : null);
+      if (!person) return;
+      e.preventDefault(); e.stopPropagation(); offer(e.clientX, e.clientY, person);
+    });
   }
   function setActive(on) {
     active = on;
@@ -115,8 +219,17 @@
     $("#mr-count").textContent = t("{n} 位成员").replace("{n}", members.length);
     const list = $("#room-assignments"), sig = JSON.stringify(rows || []);
     if (!rows || list.dataset.sig === sig) return;
-    list.dataset.sig = sig;
-    list.replaceChildren(...rows.map(m => { const li = el("li"); li.append(el("strong", "", m.name), el("p", "", m.task)); return li; }));
+    list.dataset.sig = sig; people = rows;
+    // a new face also changes what this member said before
+    for (const m of rows) for (const row of log.querySelectorAll(".mr-msg.them")) if (row.dataset.who === m.name) { const img = row.querySelector(".mr-ava img"), next = avatar(m.face).firstChild; if (img.src !== next.src) img.src = next.src; }
+    $("#mr-roll").textContent = rows.length;
+    list.replaceChildren(list.firstElementChild, ...rows.map(m => {
+      const li = el("li"), face = avatar(m.face), text = el("div");
+      li.dataset.key = m.key; li.dataset.who = m.name;
+      text.append(el("strong", "", m.name), el("small", "mr-state"), el("p", "", m.task), el("em", "mr-model"));
+      li.append(face, text); return li;
+    }));
+    askable(); showModels();
     const pick = $("#speaker");
     if (pick) { const was = pick.value; pick.replaceChildren(...members.map(m => new Option(m.name, m.key))); if (members.some(m => m.key === was)) pick.value = was; }
   }
@@ -154,8 +267,9 @@
         const listed = root.querySelector(".mr-chat.on small");
         if (listed && turn.look !== "sys") listed.textContent = (turn.look === "me" ? "" : turn.speaker + "：") + row.querySelector(".mr-text").textContent.replace(/\s+/g, " ").trim().slice(0, 60);
       }
-      showMembers(data.assignments, data.members); showBranches(data.branches);
-      setActive(data.active); drawNow(data.now);
+      if (data.host) host = data.host;
+      showMembers(data.assignments, data.members); showModels(); showBranches(data.branches);
+      setActive(data.active); drawNow(data.now); markSpeaking(data.now);
       if (data.processing || status.dataset.phone) { say(t(data.processing || "")); status.dataset.phone = data.processing ? "1" : ""; }
       follow.grew();
     } finally { busy = false; }
@@ -250,9 +364,9 @@
   const info = $("#mr-info"), infoBtn = $("#mr-info-btn");
   window.pmMeetingInfo = on => {
     info.hidden = !on; infoBtn.setAttribute("aria-expanded", String(on));
-    try { sessionStorage.setItem("pm_meeting_info", on ? "1" : ""); } catch (e) { /* private mode */ }
+    try { localStorage.setItem("pm_meeting_info", on ? "1" : "0"); } catch (e) { /* private mode */ }
   };
   infoBtn.onclick = () => window.pmMeetingInfo(info.hidden);
   $("#mr-info-close").onclick = () => window.pmMeetingInfo(false);
-  try { if (sessionStorage.getItem("pm_meeting_info") === "1" && innerWidth > 1000) window.pmMeetingInfo(true); } catch (e) { /* closed */ }
+  try { if (localStorage.getItem("pm_meeting_info") !== "0" && innerWidth > (document.body.classList.contains("mr-standalone") ? 900 : 1080)) window.pmMeetingInfo(true); } catch (e) { /* closed */ }
 })();
