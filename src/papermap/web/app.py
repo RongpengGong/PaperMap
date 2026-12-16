@@ -3221,7 +3221,7 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
     from .squad_routes import mount_squads
 
     from .meeting_routes import mount_meetings
-    mobile.meeting_request = mount_meetings(app, config, registry, pipeline, render, json_body, _gettext, mobile.status)
+    mobile.meeting_request = mount_meetings(app, config, registry, pipeline, render, json_body, _gettext, mobile.status, md_html)
     mount_squads(app, config, registry, pipeline, render, json_body, md_html, _gettext, mobile.status)
     from .chat_routes import mount_chat
 

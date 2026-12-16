@@ -25,7 +25,7 @@ class Chair:
         self.turns, self.append, self.lock = turns, append, lock
         self.running = {}
 
-    def generate(self, model, prompt, context, remote, effort=""):
+    def generate(self, model, prompt, context, remote, effort="", **extra):
         if remote and not self.authorized():
             raise ValueError("电脑已关闭生成授权。")
         option = next((r for r in self.roster(remote) if r["key"] == model), None)
@@ -36,6 +36,7 @@ class Chair:
         result = self.llm.chat_text(
             prompt + "\n" + CITATIONS, context, purpose="meeting",
             eff=chat.resolve(self.config, model, effort=effort, choices=models.choices(self.config)),
+            **extra,
         )
         if not result.raw.strip():
             raise ValueError("模型返回了空内容。")

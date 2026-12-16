@@ -1,0 +1,190 @@
+"""Group-chat meetings: the researcher writes, the AI host decides who answers."""
+
+import json
+import threading
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from papermap import chat
+from papermap.squad import models
+
+from .test_reader import client
+from .test_web import _token
+
+STATIC = Path(__file__).parents[1] / "src/papermap/web/static"
+
+
+@pytest.fixture
+def room(config, registry, pdfs, monkeypatch):
+    web, pipe, _ = client(config, registry, pdfs)
+    monkeypatch.setattr(models, "roster", lambda c, probe=False: [
+        dict(key="custom|a", model="a", label="a", provider="custom", billing="token")])
+    monkeypatch.setattr(models, "choices", lambda c: [])
+    monkeypatch.setattr(chat, "resolve", lambda c, key, choices, effort="": {"model": key, "reasoning_effort": effort})
+    r = SimpleNamespace(web=web, csrf=_token(web), plans=[], hosted=[], spoken=[], hold=None, writing=threading.Event())
+
+    def respond(system, user, purpose, eff, on_text=None):
+        if "群聊会议的主持人" in system:
+            r.hosted.append((system, user))
+            plan = r.plans.pop(0) if r.plans else dict(say="", next=[])
+            return SimpleNamespace(raw=plan if isinstance(plan, str) else json.dumps(plan, ensure_ascii=False), model="a")
+        if "群聊会议里" in system:
+            name = system.split("你是", 1)[1].split("，", 1)[0]
+            r.spoken.append((name, system, user))
+            if on_text:
+                on_text("写到一半")
+            r.writing.set()
+            if r.hold:
+                assert r.hold.wait(10)
+                on_text("写完了")
+            return SimpleNamespace(raw=f"{name}：看法{len(r.spoken)}", model="a")
+        return SimpleNamespace(raw="## 结论\n纪要", model="a")
+
+    monkeypatch.setattr(pipe.llm, "chat_text", respond)
+
+    def create(**body):
+        answer = web.post("/api/meetings", json=dict(
+            dict(title="议题", space="seminar", flow="chat", chair="custom|a", csrf=r.csrf,
+                 members={"figures": "custom|a", "opposition": "custom|a"}), **body))
+        assert answer.status_code == 200, answer.text
+        r.url = answer.json()["url"]
+        r.id = int(r.url.rsplit("/", 1)[1])
+        return settle()
+
+    def send(action, **args):
+        return web.post("/api" + r.url + "/turn", json=dict(csrf=r.csrf, action=action, after=0, **args))
+
+    def updates():
+        return web.get("/api" + r.url + "/updates?after=0").json()
+
+    def settle():
+        for _ in range(200):
+            data = updates()
+            if not data["active"]:
+                return data["turns"]
+            time.sleep(.02)
+        raise AssertionError("the room never settled")
+
+    r.create, r.send, r.updates, r.settle = create, send, updates, settle
+    r.closed = lambda: registry.one("SELECT closed FROM meetings WHERE id=?", (r.id,))["closed"]
+    return r
+
+
+def names(r):
+    return [s[0] for s in r.spoken]
+
+
+def test_the_host_opens_and_then_picks_who_answers(room):
+    room.plans = [dict(say="先看主图。", next=[dict(member="figures", ask="说说主图")]),
+                  dict(say="", next=[dict(member="opposition", ask="还有别的解释吗")])]
+    turns = room.create()
+    assert names(room) == ["图表解读员"] and not room.closed()  # the chat stays open
+    assert [t["look"] for t in turns][-2:] == ["host", "them"]
+    assert turns[-1]["text"] == "看法1"  # the repeated name is dropped
+    assert room.send("say", text="会不会是批次效应？").status_code == 200  # no speaker given
+    turns = room.settle()
+    assert names(room) == ["图表解读员", "反方评议员"]
+    assert "会不会是批次效应？" in room.hosted[-1][1] and "还有别的解释吗" in room.spoken[-1][1]
+    assert [t["look"] for t in turns][-2:] == ["me", "them"]
+
+
+def test_small_talk_gets_the_host_only_and_bad_plans_are_reported(room):
+    room.create()
+    room.plans = [dict(say="不客气。", next=[])]
+    room.send("say", text="谢谢")
+    assert room.settle()[-1]["text"] == "不客气。" and not room.spoken
+    room.plans = ["没有 JSON", "还是没有"]
+    room.send("say", text="继续")
+    last = room.settle()[-1]
+    assert last["look"] == "sys" and "主持已暂停" in last["text"]
+    room.plans = [dict(say="好了", next=[])]  # the room still answers afterwards
+    room.send("say", text="再试一次")
+    assert room.settle()[-1]["text"] == "好了"
+
+
+def test_mentions_go_straight_to_the_member(room):
+    room.create()
+    asked = len(room.hosted)
+    room.send("say", text="@反方评议员 你怎么看")
+    room.settle()
+    assert names(room) == ["反方评议员"] and len(room.hosted) == asked
+    room.send("say", text="@所有人 各说一句")
+    room.settle()
+    assert len(room.spoken) == 3 and len(room.hosted) == asked
+
+
+def test_the_host_can_invite_somebody_new_and_limits_hold(room):
+    room.create()
+    guest = dict(member="", name="统计顾问", duty="检查样本量", ask="样本够吗")
+    room.plans = [dict(say="", next=[guest, dict(member="nobody", ask="x")])]
+    room.send("say", text="样本量呢")
+    room.settle()
+    assert names(room) == ["统计顾问"] and "统计顾问" in [n for _, n in room.updates()["members"]]
+    room.spoken.clear()
+    room.plans = [dict(say="", next=[dict(member="figures", ask="x")] * 6, again=True) for _ in range(9)]
+    room.send("say", text="展开讨论")
+    room.settle()
+    assert len(room.spoken) == 8  # per message, however long the host would go on
+
+
+def test_writing_while_a_member_answers_makes_the_host_look_again(room):
+    room.create()
+    room.hold = threading.Event()
+    room.plans = [dict(next=[dict(member="figures", ask="1"), dict(member="opposition", ask="2")]),
+                  dict(say="改谈统计。", next=[])]
+    room.send("say", text="先看图")
+    assert room.writing.wait(10)
+    live = room.updates()
+    assert live["now"]["who"] == "图表解读员" and "写到一半" in live["now"]["html"]
+    room.send("say", text="等等，先谈统计")
+    room.hold.set()
+    turns = room.settle()
+    assert names(room) == ["图表解读员"] and turns[-1]["text"] == "改谈统计。"
+
+
+def test_pause_drops_the_answer_still_being_written(room):
+    room.create()
+    room.hold = threading.Event()
+    room.plans = [dict(next=[dict(member="figures", ask="1")])]
+    room.send("say", text="先看图")
+    assert room.writing.wait(10)
+    assert room.send("pause").status_code == 200
+    room.hold.set()
+    time.sleep(.2)
+    assert "主持已暂停" in room.settle()[-1]["text"]
+
+
+def test_minutes_keep_the_chat_open_and_conclude_ends_it(room):
+    room.create()
+    assert room.send("recap").status_code == 400  # nothing said yet
+    room.plans = [dict(next=[dict(member="figures", ask="1")])]
+    room.send("say", text="先看图")
+    room.settle()
+    room.send("recap")
+    assert room.settle()[-1]["kind"] == "summary" and not room.closed()
+    room.send("conclude")
+    room.settle()
+    assert room.closed()
+    page = room.web.get(room.url).text
+    assert "会议已结束" in page and 'id="mr-form"' not in page
+    assert room.send("say", text="还在吗").status_code == 409
+
+
+def test_the_room_has_no_speaker_picker_and_escapes_what_people_write(room):
+    room.create()
+    room.send("say", text="<img src=x onerror=alert(1)>")
+    room.settle()
+    page = room.web.get(room.url).text
+    assert 'id="speaker"' not in page and 'id="mr-form"' in page
+    assert "<img src=x" not in page
+
+
+def test_streaming_answers_never_pull_the_reader_back():
+    motion = (STATIC / "motion.js").read_text("utf-8")
+    assert "window.pmFollow" in motion and "window.pmPatchHtml" in motion
+    for name in ("chat.js", "workbench.js", "meeting-room.js"):
+        assert "pmFollow(" in (STATIC / name).read_text("utf-8"), name
+    assert "pm_import_min" in (STATIC / "app.js").read_text("utf-8")

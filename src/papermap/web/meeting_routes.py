@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import re
 import socket
 import threading
+import zlib
 
 import pymupdf
 from fastapi import HTTPException, Request
@@ -40,7 +42,7 @@ SPACES = {
 }
 
 
-def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_status):
+def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_status, md_html=None):
     db.execute("""CREATE TABLE IF NOT EXISTS meetings(
         id INTEGER PRIMARY KEY, title TEXT NOT NULL, source TEXT NOT NULL, members TEXT NOT NULL,
         closed INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL)""")
@@ -137,6 +139,36 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
     work = MeetingWork(db, chair, room_data, turns, append, library, lock)
     chair.work = work
 
+    from ..meeting_talk import HOST_NAME, NOTICE, Talk, is_user
+    talk = Talk(db, chair, work)
+
+    def bubble(turn):
+        """How one record looks in the chat: whose side, colour, initial, rendered text."""
+        who, text = turn["speaker"], turn["text"]
+        if is_user(turn):
+            look = "me"
+        elif who in (NOTICE, "会议分工") or who == HOST_NAME and re.match("主持已暂停|已确认参会分工|正在根据议题", text):
+            look = "sys"
+        else:
+            look = "host" if who == HOST_NAME else "them"
+        rich = md_html(text) if md_html and look in ("host", "them") else ""
+        return {**turn, "look": look, "hue": zlib.crc32(who.encode()) % 360, "initial": who[:1], "html": rich}
+
+    def chats():
+        """Every top-level meeting as a conversation, the latest activity first."""
+        rows = db.query("""SELECT m.id,m.title,m.space,m.closed,m.created,t.speaker,t.model,t.kind,t.text,
+            COALESCE(t.created,m.created) AS at FROM meetings m LEFT JOIN meeting_turns t ON t.id=
+            (SELECT max(id) FROM meeting_turns WHERE room=m.id) WHERE m.deleted='' AND m.parent_id IS NULL
+            ORDER BY at DESC,m.id DESC LIMIT 60""")
+        found = []
+        for r in rows:
+            row = dict(r)
+            text = re.sub(r"[#*_`>|\s]+", " ", row.pop("text") or "").strip()[:80]
+            mine = bool(text) and is_user(row)
+            found.append({**row, "last": text if mine or not text else f"{row['speaker']}：{text}",
+                          "hue": zlib.crc32(row["title"].encode()) % 360, "busy": row["id"] in chair.running})
+        return found
+
     @app.get("/api/meetings/{rid}/children")
     def child_count(request: Request, rid: int):
         if request.state.remote:
@@ -189,6 +221,7 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
             room=None,
             spaces=SPACES,
             space=space,
+            chats=chats() if not space else [],
             counts={
                 r["space"]: r["n"]
                 for r in db.query(
@@ -241,8 +274,10 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
             room=room,
             work=work.view(rid) if not request.state.remote else {},
             candidates=library() if not request.state.remote else [],
-            turns=history,
+            turns=[bubble(t) for t in history],
+            chats=chats(),
             summary=summary,
+            summary_html=md_html(summary) if md_html and summary else "",
             spaces=SPACES,
         )
 
@@ -261,8 +296,15 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
             "SELECT done,error FROM meeting_requests WHERE room=? ORDER BY done,rowid DESC LIMIT 1",
             (rid,),
         )
+        now = talk.status(rid)
+        if now:
+            now["hue"] = zlib.crc32(now["who"].encode()) % 360
+            now["html"] = md_html(now.pop("text")) if md_html and now["text"] else now.pop("text")
         return {
-            "turns": changes,
+            "turns": [{**bubble(t), "html": md_html(t["text"])} if md_html and t["kind"] == "summary" else bubble(t)
+                      for t in changes],
+            "now": now,
+            "active": rid in chair.running,
             "closed": bool(room["closed"]),
             "members": [(m["key"],m["name"]) for m in room["members"]],
             **({"assignments": [{"name": m["name"], "task": m.get("task") or m.get("duty", "")} for m in room["members"]],
@@ -418,10 +460,30 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
         rid = rid.lastrowid
         if sync_id:
             rid = db.one("SELECT id FROM meetings WHERE sync_id=?", (sync_id,))["id"]
-        if chair_model and inserted:
+        if inserted and data.get("flow") == "chat":  # a group chat: open until the researcher ends it
+            if members:
+                append(rid, NOTICE, "", "会议已建立，成员：" + "、".join(m["name"] for m in members), "chair")
+            talk.start(rid, remote, "opening")
+        elif chair_model and inserted:
             with lock:
                 chair.start(rid, chair_model, remote, confirmed=confirmed is not None)
         return {"url": f"/meetings/{rid}"}
+
+    def chat_action(rid, room, action, body, remote):
+        """What the researcher does in the chat window; who answers is the AI host's decision."""
+        if action == "say":
+            msg = str(body.get("text") or "").strip()
+            if not 0 < len(msg) <= 4000:
+                raise HTTPException(400, "请输入 1 至 4000 字。")
+            append(rid, "主持人", "", msg)
+        if room.get("owner"):  # a phone runs this meeting: it reads the message when it syncs
+            if action != "say":
+                raise HTTPException(400, "请从承办设备处理。")
+            return {"ok": True}
+        if action in ("recap", "conclude") and not any(t["kind"] == "speech" for t in turns(rid)):
+            raise HTTPException(400, "请先添加发言。")
+        talk.start(rid, remote, action)
+        return {"ok": True}
 
     @app.post("/api/meetings/{rid}/turn")
     async def turn(request: Request, rid: int):
@@ -433,6 +495,8 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
         with lock:
             room = room_data(rid)
             history = turns(rid)
+            if not room["closed"] and action in ("say", "nudge", "recap", "conclude"):
+                return chat_action(rid, room, action, body, remote)
             if (room["closed"] and action != "summary") or (action not in ("host","pause") or rid not in chair.running) and body.get("after") != (
                 history[-1]["id"] if history else 0
             ):

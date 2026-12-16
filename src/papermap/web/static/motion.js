@@ -210,3 +210,36 @@
   window.pmSoftReload = softReload;
   window.pmHardReload = hardReload;
 })();
+
+// A box whose newest text stays in view while it grows, until the reader scrolls up: from then on nothing
+// moves it. Scrolling back down to the end (or pressing the "latest" button) picks the following up again.
+window.pmFollow = (box, pill) => {
+  let on = true, held = false, last = box.scrollTop;
+  const gap = () => box.scrollHeight - box.scrollTop - box.clientHeight;
+  const mark = () => { if (pill) pill.hidden = on || gap() < 80; };
+  const set = v => { on = v; mark(); };
+  box.addEventListener("wheel", e => { if (e.deltaY < 0 && box.scrollTop > 0) set(false); }, { passive: true });
+  box.addEventListener("scroll", () => {
+    const top = box.scrollTop;
+    // the direction decides, not the distance: the first pixel upwards already lets go
+    if (top < last - 0.5) { if (gap() > 1) on = false; }
+    else if (top > last && gap() <= 8) on = true;
+    last = top; mark();
+  }, { passive: true });
+  // never move the text under a pressed mouse or finger (selecting, dragging the scrollbar)
+  box.addEventListener("pointerdown", () => { held = true; }, { passive: true });
+  for (const end of ["pointerup", "pointercancel"]) window.addEventListener(end, () => { held = false; }, { passive: true });
+  const bottom = () => { on = true; box.scrollTop = box.scrollHeight; last = box.scrollTop; mark(); };
+  pill?.addEventListener("click", bottom);
+  return { bottom, grew: () => { if (on && !held) bottom(); else mark(); }, get on() { return on; } };
+};
+// Show newer HTML in el, touching only the blocks that changed: what was already written keeps its
+// nodes, so a text selection and the scroll position survive while an answer is still being written.
+window.pmPatchHtml = (el, html) => {
+  const tpl = document.createElement("template"); tpl.innerHTML = html;
+  const next = [...tpl.content.childNodes], now = [...el.childNodes];
+  let i = 0;
+  while (i < next.length && i < now.length && now[i].isEqualNode(next[i])) i += 1;
+  now.slice(i).forEach(n => n.remove());
+  el.append(...next.slice(i));
+};

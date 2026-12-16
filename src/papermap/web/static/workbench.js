@@ -13,6 +13,7 @@
   const newForm = document.getElementById("wb_new");
   const panel = document.getElementById("wb_project_panel");
   const log = document.getElementById("wb_log");
+  const follower = log && window.pmFollow(log);
   const composer = document.getElementById("wb_composer");
   const box = composer.text, sendBtn = $("[data-send]", composer), stopBtn = $("[data-stop]", composer);
   const turnsEl = $("[data-turns]", root), diffEl = $("[data-diff]", root);
@@ -199,6 +200,7 @@
     clearTimeout(state.timer);
     state.session = sid; state.rev = 0; state.events.clear();
     log.innerHTML = "";
+    follower.bottom();
     panel.querySelectorAll("[data-sid]").forEach(li => li.classList.toggle("active", +li.dataset.sid === sid));
     box.disabled = false; sendBtn.disabled = false;
     history.replaceState(null, "", `/workbench?project=${state.project.id}&session=${sid}` +
@@ -273,7 +275,6 @@
   function render(ev) {
     const html = eventHtml(ev);
     let el = state.events.get(ev.id);
-    const stick = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
     const node = document.createElement("div");
     node.innerHTML = html;
     const fresh = node.firstElementChild || document.createElement("div");
@@ -282,7 +283,7 @@
       el.replaceWith(fresh);
     } else log.appendChild(fresh);
     state.events.set(ev.id, fresh);
-    if (stick) log.scrollTop = log.scrollHeight;
+    follower.grew();
   }
 
   log.addEventListener("click", async e => {
@@ -325,6 +326,7 @@
     box.value = "";
     log.querySelector(".wb-hint")?.remove();
     setRunning(true);
+    follower.bottom();
     clearTimeout(state.timer);
     poll();
   });

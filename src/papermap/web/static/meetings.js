@@ -17,23 +17,6 @@
     } catch (error) { state.textContent=error.message; }
     finally { button.disabled=false; }
   };
-  function showAssignments(list, members) {
-    list.replaceChildren(...members.map(member => {
-      const li = document.createElement('li');
-      const name = document.createElement('strong');
-      const task = document.createElement('p');
-      name.textContent = member.name;
-      task.textContent = member.task;
-      li.append(name);
-      if (member.id === '') {
-        const tag = document.createElement('small');
-        tag.textContent = window.t('临时角色');
-        li.append(tag);
-      }
-      li.append(task);
-      return li;
-    }));
-  }
   if (form) {
     const planner = form.hasAttribute('data-desktop-planner');
     const preview = form.querySelector('#meeting-preview');
@@ -92,8 +75,7 @@
       if (!planner) return;
       const auto = automatic();
       form.querySelector('#manual-members').hidden = auto;
-      form.querySelector('.meeting-chair-controls').hidden = !auto;
-      if (!auto && roster.length && !populated) {
+            if (!auto && roster.length && !populated) {
         const labels = roster.map(model => {
           const plan = ['subscription','plan'].includes(model.billing) || ['antigravity_acp','minimax_mplan','chatgpt_plan','ollama_cloud'].includes(model.provider);
           return model.label+' · '+window.t('电脑')+' · '+(plan ? window.t('订阅') : 'API');
@@ -104,7 +86,7 @@
         for(const p of draft.picks||[]){const el=form.querySelector('input[data-key="'+CSS.escape(p.key)+'"]');if(el && p.model) restoreChoice(el.closest('.meeting-member').querySelector('select'),p.model)}
         populated = true;
       }
-      form.querySelector('#plan-hint').hidden = !auto;
+      form.querySelector('#plan-hint').hidden = note.closest('label').hidden = !auto;
       preview.hidden = again.hidden = !auto || !plan;
       again.disabled = busy;
       submit.disabled = busy || !fields.chair.options.length;
@@ -156,18 +138,19 @@
       event.preventDefault();
       if (busy || (planner && !roster.length)) return;
       const auto = automatic(), version = revision;
-      const chair = auto || !planner ? fields.chair.value : '';
+      const chair = fields.chair.value;
       const members = {};
       if (!auto) form.querySelectorAll('input[data-key]:checked').forEach(input => {
         members[input.dataset.key] = input.closest('.meeting-member').querySelector('select').value;
       });
-      if ((!chair && !Object.keys(members).length)) {
+      if (!auto && !Object.keys(members).length) {
         feedback.textContent = window.t('请选择参会成员。'); return;
       }
-      const body = {space:fields.space.value, title:fields.title.value, chair, members};
+      // flow "chat": stays open as a group chat in which the AI host picks who answers
+      const body = {space:fields.space.value, title:fields.title.value, chair, members, flow:'chat'};
       if (planner) body.materials = [...form.querySelectorAll('[data-selected-material]')].map(el => ({kind:el.dataset.kind,id:el.dataset.id}));
       else body.paper = fields.paper.value;
-      if (auto) body.chair_effort = fields.chair_effort.value;
+      if (planner) body.chair_effort = fields.chair_effort.value;
       if (planner) body.policy=Object.fromEntries([...form.querySelectorAll('[data-limit]')].map(el=>[el.dataset.limit,+el.value]));
       busy = true;
       submit.disabled = true;
@@ -200,137 +183,6 @@
     return Number.isNaN(date.getTime()) ? value : date.toLocaleString(document.documentElement.lang || undefined,
       {year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
   }
-  root.querySelectorAll('time[datetime]').forEach(el=>{el.textContent=localTime(el.dateTime)});
-  const log = root.querySelector('#meeting-log');
-  const finish = root.querySelector('[data-op=finish]');
-  let hasSummary = Boolean(root.querySelector('#manual-summary')?.value);
-  const sources = [...root.querySelectorAll('#meeting-sources a[data-source-index]')];
-  function linkSources(el) {
-    if (!sources.length) return;
-    const parts = el.textContent.split(/(〔资料\d+〕)/);
-    if (parts.length === 1) return;
-    el.replaceChildren(...parts.map((text,i) => {
-      const ref = i % 2 && sources[Number(text.slice(3,-1))-1];
-      if (!ref) return text;
-      const link = document.createElement('a');
-      link.href = ref.href; link.textContent = text; link.title = ref.textContent;
-      return link;
-    }));
-  }
-  root.querySelectorAll('#meeting-log article p,#summary-text').forEach(linkSources);
-  function display(turns) {
-    for (const turn of turns) {
-      if (turn.id <= Number(root.dataset.after)) continue;
-      root.dataset.after = turn.id;
-      if (turn.kind === 'summary') {
-        root.querySelector('#summary-text').textContent = turn.text;
-        linkSources(root.querySelector('#summary-text'));
-        if (!root.querySelector('#summary-editor').open) root.querySelector('#manual-summary').value = turn.text;
-        hasSummary = true;
-        if (finish) finish.hidden = true;
-        continue;
-      }
-      const row = document.createElement('article');
-      row.className = 'card';
-      for (const [tag, value] of [['strong',turn.speaker], ['small',' '+turn.model+' · '+localTime(turn.created)], ['p',turn.text]]) {
-        const el = document.createElement(tag); el.textContent = value; if (tag === 'p') linkSources(el); row.append(el);
-      }
-      log.append(row);
-      if (finish && !hasSummary) finish.hidden = false;
-    }
-  }
-  if(root.dataset.id){
-    let updating=false, historyCursor=0;
-    const versions=root.querySelector('#summary-history'), list=versions.querySelector('div');
-    const saved=new Map();
-    async function refresh(){
-      if(updating || document.hidden)return;
-      updating=true;
-      try {
-        const after=historyCursor;
-        const response=await fetch('/api/meetings/'+root.dataset.id+'/updates?after='+after);
-        if(!response.ok)return;
-        const data=await response.json();
-        if(data.closed && root.dataset.closed==='0' && !root.querySelector('#summary-editor').open && !root.querySelector('#host-note')?.value){location.reload();return}
-        for(const t of data.turns){
-          historyCursor=t.id;
-          if(t.kind==='summary')saved.set(t.id,t);
-        }
-        if(saved.size>1){
-          versions.hidden=false;list.replaceChildren();
-          for(const t of saved.values()){
-            const b=document.createElement('button');b.type='button';b.textContent=localTime(t.created)+' · '+t.text;
-            b.onclick=()=>{root.querySelector('#manual-summary').value=t.text;root.querySelector('#summary-editor').open=true};
-            list.append(b);
-          }
-        }
-        const selector=root.querySelector('#speaker');
-        if(selector && Array.isArray(data.members)){
-          const before=selector.value;
-          if(JSON.stringify([...selector.options].map(o=>[o.value,o.text]))!==JSON.stringify(data.members)){
-            selector.replaceChildren(...data.members.map(([key,name])=>new Option(name,key)));
-            if(data.members.some(([key])=>key===before))selector.value=before;
-          }
-        }
-        if (Array.isArray(data.assignments)) {
-          const list = root.querySelector('#room-assignments');
-          const signature = JSON.stringify(data.assignments);
-          if (list && list.dataset.entries !== signature) {
-            showAssignments(list, data.assignments);
-            list.dataset.entries = signature;
-            root.querySelector('#attendees').textContent = data.assignments.map(m => m.name).join(' · ');
-          }
-          const start = root.querySelector('[data-op=chair]'), pause = root.querySelector('[data-op=pause]');
-          if (start && pause) { start.hidden = data.chairActive; pause.hidden = !data.chairActive; }
-        }
-        const tree=root.querySelector('#meeting-branches'), signature=JSON.stringify(data.branches);
-        if(tree && Array.isArray(data.branches) && tree.dataset.version!==signature){
-          tree.dataset.version=signature;
-          tree.replaceChildren(...data.branches.map(child=>{
-            const p=document.createElement('p'), a=document.createElement('a');
-            a.href='/meetings/'+child.id;a.textContent=child.title;
-            p.style.paddingLeft=(child.depth-1)*12+'px';
-            p.append(a,' · '+window.t(child.closed?'已结束':'进行中'));return p;
-          }));
-        }
-        display(data.turns);
-        if(data.processing || status.textContent.startsWith('等待承办手机'))status.textContent=data.processing || '';
-      } finally {updating=false;}
-    }
-    refresh().catch(()=>{});setInterval(()=>refresh().catch(()=>{}),4000);
-  }
-  const saveSummary = root.querySelector('#save-summary');
-  if (saveSummary) saveSummary.onclick = async () => {
-    saveSummary.disabled = true;
-    try {
-      const text = root.querySelector('#manual-summary').value;
-      const result = await post('/api/meetings/'+root.dataset.id+'/turn',{action:'summary',text,after:Number(root.dataset.after)});
-      display(result.turns);root.querySelector('#summary-editor').open=false;status.textContent='';
-    } catch(error){status.textContent=error.message}
-    finally{saveSummary.disabled=false}
-  };
-  const buttons = [...root.querySelectorAll('[data-op]')];
-  for (const btn of buttons) btn.onclick = async () => {
-    const action = btn.dataset.op, host = action === 'host';
-    const speaker = root.querySelector('#speaker'), note = root.querySelector('#host-note');
-    if (action === 'close' && !await window.pmConfirm('结束本次会议并保留全部发言？')) return;
-    if (action === 'finish' && !await window.pmConfirm('请点名的成员生成总结，成功后结束会议？')) return;
-    const keys = action === 'round' ? [...speaker.options].map(o=>o.value) : [speaker.value];
-    const affected = host ? [btn] : action === 'finish' ? buttons : buttons.filter(b=>b.dataset.op !== 'host');
-    affected.forEach(b=>b.disabled=true);
-    try {
-      for (const key of keys) {
-        status.textContent = host || ['close','chair','pause'].includes(action) ? '' : speaker.querySelector('option[value="'+CSS.escape(key)+'"]').textContent+' 正在发言…';
-        const result = await post('/api/meetings/'+root.dataset.id+'/turn', {
-          action:action === 'round' ? 'speak' : action, key, text:note.value, after:Number(root.dataset.after)
-        });
-        if (result.queued) status.textContent='等待承办手机打开会议室处理';
-        if (result.closed) { location.reload(); return; }
-        display(result.turns);
-        if (host) note.value='';
-      }
-      if (!status.textContent.startsWith('等待')) status.textContent='';
-    } catch (error) { status.textContent=error.message; }
-    finally { affected.forEach(b=>b.disabled=false); }
-  };
+  root.querySelectorAll('time[datetime]:not([data-short])').forEach(el=>{el.textContent=localTime(el.dateTime)});
+  window.pmMeeting={post,localTime};
 })();

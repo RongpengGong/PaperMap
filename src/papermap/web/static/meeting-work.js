@@ -2,14 +2,14 @@
   const box=document.querySelector('#meeting');
   const current=box.dataset.id;
   function attachHandoff(article) {
-    if (!document.querySelector('#work-question') || !document.querySelector('[data-work=child]')) return;
-    const button=document.createElement('button');button.type='button';button.className='ghost-btn';
-    button.textContent='交给子会议';
+    if (!article.matches('.them') || !document.querySelector('#work-question') || !document.querySelector('[data-work=child]')) return;
+    const button=document.createElement('button');button.type='button';button.className='ghost-btn mr-hand';
+    button.textContent=window.t('交给子会议');
     button.onclick=()=>{
       const question=document.querySelector('#work-question');
-      question.closest('details').open=true;question.value=(article.querySelector('p')?.textContent || '').slice(0,500);question.focus();
+      window.pmMeetingInfo?.(true);question.closest('details').open=true;question.value=(article.querySelector('.mr-text')?.textContent || '').trim().slice(0,500);question.focus();
     };
-    article.append(button);
+    article.querySelector('.mr-who')?.append(button);
   }
   const log=box.querySelector('#meeting-log');
   if(log){

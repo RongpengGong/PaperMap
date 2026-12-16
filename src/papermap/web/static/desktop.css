@@ -606,7 +606,7 @@ html[data-sidebar-collapsed] body.app > :is(.sidebar,[data-resize-pane="sidebar"
     --popup-shade:color-mix(in srgb,var(--rim-solid) 13%,rgb(12 17 28 / .23));
   }
   body:is(.app,.bare) :is(dialog,.welcome-box,.jump-box,.lb-box,.sel-pop,.sel-toolbar,.tr-popup,
-    .pm-tb-pop,.link-pop,.menu-pop,.ctx-menu,#toast,#tip,#drop_overlay > div) {
+    .pm-tb-pop,.link-pop,.menu-pop,.ctx-menu,#toast,#tip,.import-panel,#drop_overlay > div) {
     color:var(--fg);
     background:var(--popup-sheen),var(--popup-fill);
     border:1px solid var(--popup-line);

@@ -1,0 +1,55 @@
+{# One meeting as a group chat. The researcher writes; the AI host decides who answers (meeting_talk.py). #}
+<aside class="mr-side">
+  <div class="mr-side-head"><strong>{{ _("会议") }}</strong><a class="button" href="/meetings?space={{ room.space }}#create-meeting" title="{{ _("发起会议") }}" aria-label="{{ _("发起会议") }}">＋</a></div>
+  {{ chat_list(chats, room.id) }}
+</aside>
+<div class="mr-main">
+  <header class="mr-head">
+    <a class="mr-back" href="/meetings?space={{ room.space }}" title="{{ _(spaces[room.space][0]) }}" aria-label="{{ _("返回") }}">‹</a>
+    <div class="mr-title"><h2>{{ room.title }}</h2><p class="muted small"><span id="mr-count">{{ _("{n} 位成员", n=room.members|length) }}</span> · <span id="attendees">{{ room.members|map(attribute='name')|join('、') }}</span></p></div>
+    {% if not room.closed and not room.owner %}<button type="button" data-talk="conclude" class="mr-end">{{ _("总结并结束") }}</button>{% endif %}
+    <button type="button" id="mr-info-btn" aria-expanded="false" aria-controls="mr-info" title="{{ _("会议信息：成员、资料、子会议、调度授权") }}">{{ _("会议信息") }}</button>
+  </header>
+  <details class="mr-pin meeting-summary" id="mr-pin"{% if room.closed and summary %} open{% endif %}><summary>📌 {{ _("会议纪要") }} <span class="muted small" id="mr-pin-state">{% if not summary %}{{ _("尚未填写") }}{% endif %}</span></summary>
+    <div id="summary-text" class="md">{% if summary %}{{ summary_html|safe }}{% endif %}</div>
+    <details id="summary-editor"><summary>{{ _("填写或编辑总结") }}</summary>
+      <textarea id="manual-summary" maxlength="12000" rows="6" aria-label="{{ _("会议纪要") }}">{{ summary }}</textarea>
+      <button id="save-summary" type="button">{{ _("保存总结") }}</button></details>
+    {% if not room.closed and not room.owner %}<button type="button" data-talk="recap" class="secondary">{{ _("让主持整理到目前为止的纪要") }}</button>{% endif %}
+    <details id="summary-history" hidden><summary>{{ _("历史总结") }}</summary><div></div></details>
+  </details>
+  <div class="mr-scroll" id="mr-scroll">
+    <div id="meeting-log" aria-live="polite">{% for t in turns if t.kind != 'summary' %}
+      <article class="mr-msg {{ t.look }}" data-id="{{ t.id }}" data-who="{{ t.speaker }}" data-at="{{ t.created }}">
+        {% if t.look in ('them', 'host') %}<span class="mr-ava" style="--hue:{{ t.hue }}" aria-hidden="true">{{ '✦' if t.look == 'host' else t.initial }}</span>{% endif %}
+        <div class="mr-body">{% if t.look in ('them', 'host') %}<div class="mr-who"><b style="--hue:{{ t.hue }}">{{ t.speaker }}</b><small>{{ t.model }}</small></div>{% endif %}
+        <div class="mr-text{% if t.html %} md{% endif %}">{% if t.html %}{{ t.html|safe }}{% else %}{{ t.text }}{% endif %}</div></div>
+      </article>{% endfor %}</div>
+    <div id="mr-live"></div>
+  </div>
+  {% if not room.closed %}
+  <div class="mr-compose">
+    <div class="mr-tools" id="mr-tools"><button type="button" data-talk="nudge" class="mr-chip"{% if room.owner %} hidden{% endif %}>{{ _("请大家继续讨论") }}</button><button type="button" data-talk="pause" class="mr-chip" hidden>{{ _("先停一下") }}</button></div>
+    <div class="mr-at menu-pop" id="mr-at" role="listbox" aria-label="{{ _("成员") }}" hidden></div>
+    <form id="mr-form" class="mr-input"><textarea id="host-note" maxlength="4000" rows="1" aria-label="{{ _("发消息") }}" placeholder="{{ _("说说你的想法，@ 可以直接问某个人") }}"></textarea>
+      <button type="submit" id="mr-send">{{ _("发送") }}</button></form>
+    <p id="meeting-status" class="small" role="status"></p>
+  </div>
+  {% else %}
+  <div class="mr-compose mr-closed"><span class="muted">{{ _("会议已结束") }}</span>{% if not request.state.remote and not room.owner %}<button type="button" data-work="resume" class="mr-chip">{{ _("继续讨论") }}</button>{% endif %}<p id="meeting-status" class="small" role="status"></p></div>
+  {% endif %}
+</div>
+<aside class="mr-info" id="mr-info" aria-label="{{ _("会议信息") }}" hidden>
+  <div class="mr-side-head"><strong>{{ _("会议信息") }}</strong><button type="button" class="icon-btn" id="mr-info-close" aria-label="{{ _("收起") }}">×</button></div>
+  <p class="muted small">{{ _(spaces[room.space][0]) }} · {{ _('手机处理') if room.owner else _('电脑处理') }}<br><time datetime="{{ room.created }}">{{ room.created }}</time> {{ _("开始") }}{% if room.ended %}<br><time datetime="{{ room.ended }}">{{ room.ended }}</time> {{ _("结束") }}{% endif %}</p>
+  <h3>{{ _("参会成员") }}</h3>
+  <ul class="mr-members" id="room-assignments">{% for m in room.members %}<li data-key="{{ m.key }}"><strong>{{ m.name }}</strong><p>{{ m.task or m.duty }}</p></li>{% endfor %}</ul>
+  {% if room.material_refs %}<details id="meeting-sources" open><summary>{{ _("会议资料") }} · {{ room.material_refs|length }}</summary>
+  <ol>{% for ref in room.material_refs %}<li><a href="{{ ref.url }}" data-source-index="{{ loop.index }}">{{ ref.title }}</a></li>{% endfor %}</ol></details>{% endif %}
+  {% if room.owner and not room.closed and room.members %}
+  <details open><summary>{{ _("请手机上的成员处理") }}</summary><p class="muted small">{{ _("这场会议由手机承办：你发的消息会同步过去，成员的发言也在手机上生成。") }}</p>
+    <label>{{ _("成员") }}<select id="speaker">{% for m in room.members %}<option value="{{ m.key }}">{{ m.name }}</option>{% endfor %}</select></label>
+    <div class="row"><button type="button" data-op="speak">{{ _("请这位发言") }}</button><button type="button" data-op="minutes">{{ _("生成会议总结") }}</button><button type="button" data-op="finish">{{ _("生成总结并结束") }}</button><button type="button" data-op="close">{{ _("结束会议") }}</button></div></details>
+  {% endif %}
+  {% if not request.state.remote %}{% include "_meeting_work.html" %}{% endif %}
+</aside>

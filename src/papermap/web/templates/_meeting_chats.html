@@ -1,0 +1,10 @@
+{# Meetings as a list of conversations: the landing page and the left column of a meeting. #}
+{% macro chat_list(chats, current=0) %}
+<nav class="mr-chats" aria-label="{{ _("最近的会议") }}">
+{% for c in chats %}<a class="mr-chat{% if c.id == current %} on{% endif %}" href="/meetings/{{ c.id }}"{% if c.id == current %} aria-current="page"{% endif %}>
+  <span class="mr-ava" style="--hue:{{ c.hue }}" aria-hidden="true">{{ c.title[:1] }}</span>
+  <span class="mr-chat-main"><b>{{ c.title }}</b><small>{% if c.busy %}<i>{{ _("讨论中") }}</i>{% elif c.closed %}{{ _("已结束") }} · {% endif %}{% if not c.busy %}{{ c.last }}{% endif %}</small></span>
+  <time datetime="{{ c.at }}" data-short>{{ c.at[5:10] }}</time></a>
+{% endfor %}
+</nav>
+{% endmacro %}

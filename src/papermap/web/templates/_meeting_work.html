@@ -1,7 +1,6 @@
-<section class="card" id="meeting-work">
+<section id="meeting-work">
 {% if work.path %}<nav>{% for p in work.path %}<a href="/meetings/{{ p.id }}">{{ p.title }}</a> › {% endfor %}第 {{ work.depth }} 层</nav>{% endif %}
 {% if not room.owner %}
-{% if room.closed %}<button data-work="resume">{{ _("继续讨论") }}</button>{% endif %}
 <details><summary>{{ _("任务与子会议") }}</summary>
 <div id="meeting-branches">{% for c in work.branches %}<p style="padding-left:{{ (c.depth-1)*12 }}px"><a href="/meetings/{{ c.id }}">{{ c.title }}</a> · 上级 #{{ c.parent_id }} · {{ '已结束' if c.closed else '进行中' }}</p>{% endfor %}</div>
 {% if not room.closed %}

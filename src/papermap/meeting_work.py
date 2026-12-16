@@ -109,10 +109,10 @@ class MeetingWork:
             with self.lock:
                 self.slots[key] -= 1
 
-    def generate(self, rid, model, prompt, context, effort="", remote=False):
+    def generate(self, rid, model, prompt, context, effort="", remote=False, **extra):
         with self.slot(rid):
             self.reserve(rid)
-            return self.chair.generate(model, prompt, context, remote, effort)
+            return self.chair.generate(model, prompt, context, remote, effort, **extra)
 
     def report(self, rid):
         with self.lock:
@@ -309,6 +309,12 @@ class MeetingWork:
         choice = json.loads(raw)
         if not isinstance(choice, dict):
             raise ValueError("主持未返回可识别的调度决定。")
+        self.dispatch(rid, model, choice, active, remote=remote)
+
+    def dispatch(self, rid, model, choice, active, remote=False):
+        """Carry out the chair's decision: one member's task, or a sub-meeting that reports back."""
+        room = self.room(rid)
+        cfg = self.policy(json.loads(self.lineage(rid)[-1]["policy"]))
         with self.lock:
             if not active() or choice.get("action") == "finish":
                 return

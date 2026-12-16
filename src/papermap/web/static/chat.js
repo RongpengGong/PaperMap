@@ -143,8 +143,12 @@ window.pmSquadLive = (() => {
       refreshCount();
       putBack(p.text, p.quote);
     }
-    const scroll = () => { box.scrollTop = box.scrollHeight; };
-    const atBottom = () => box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+    // follows the answer until the reader scrolls up; the button above the input goes back to the end
+    const latest = document.createElement("button");
+    latest.type = "button"; latest.className = "follow-pill"; latest.hidden = true; latest.textContent = "↓ " + t("最新");
+    box.querySelector(".chat-compose").append(latest);
+    const follower = window.pmFollow(box, latest);
+    const scroll = follower.bottom;
 
     // The answer arrives as JSON lines: {html} = the text so far, {done} = the saved exchange.
     async function readAnswer(res, onPart) {
@@ -171,12 +175,11 @@ window.pmSquadLive = (() => {
     }
     function drawPart(wait, part) {
       if (!part.html && !part.drawing) return;
-      const follow = atBottom();  // scrolled up to reread: stay there
       let md = wait.querySelector(".md");
       if (!md) { wait.innerHTML = `<div class="md"></div><div class="chat-writing muted small"><span class="chat-dots"><i></i><i></i><i></i></span> <span></span></div>`; md = wait.querySelector(".md"); }
-      md.innerHTML = part.html;
+      window.pmPatchHtml(md, part.html);
       wait.querySelector(".chat-writing > span:last-child").textContent = part.drawing ? t("正在画图…") : "";
-      if (follow) scroll();
+      follower.grew();
     }
 
     function bubble(m) {
@@ -290,7 +293,6 @@ window.pmSquadLive = (() => {
                                     signal: me.ctl.signal })
         .then(r => readAnswer(r, part => { if (pending === me) drawPart(wait, part); })).catch(e => (e && e.name === "AbortError" ? { ok: false, stopped: true } : { ok: false, message: t("网络错误") }));
       if (pending !== me) return;  // stopped by the reader: the text is already back in the input
-      const follow = atBottom();
       setPending(null); wait.remove();
       if (j.stopped) return;
       if (!j.ok) {
@@ -298,7 +300,7 @@ window.pmSquadLive = (() => {
         const savedQuote = body.quote ? { text: body.quote, page: body.page } : null;
         if (draftKey(attachment) === draftKey(figure) && !input.value) { input.value = text; setQuote(savedQuote); }
         else if (!drafts.get(draftKey(attachment))?.text) drafts.set(draftKey(attachment), { text, quote: savedQuote });
-        bubble({ role: "error", content: j.message || t("发送失败") }); scroll(); return;
+        bubble({ role: "error", content: j.message || t("发送失败") }); follower.grew(); return;
       }
       if (j.user) { if (j.user.at) u.dataset.at = j.user.at; if (j.user.turn) u.dataset.turn = j.user.turn; }
       const r = bubble(j.reply);
@@ -310,7 +312,7 @@ window.pmSquadLive = (() => {
         tip.querySelector("button").addEventListener("click", () => { setSquad(true); input.value = text; squadAsk(text); tip.remove(); });
         r.appendChild(tip);
       }
-      if (follow) scroll();
+      follower.grew();
     }
 
     // ---- the AI that operates PaperMap: an instruction becomes look-ups, a navigation and/or an operation sheet
@@ -332,7 +334,7 @@ window.pmSquadLive = (() => {
       if (j.ok && j.question) { u.remove(); input.value = text; return false; }  // a question: the normal chat answers it
       if (!j.ok) { u.remove(); input.value = text; bubble({ role: "error", content: j.message || t("发送失败") }); scroll(); return true; }
       if (j.user?.at) u.dataset.at = j.user.at;
-      bubble(j.reply); scroll();
+      bubble(j.reply); follower.grew();
       if (j.navigate && j.reply.open) A.go(j.reply.open, isPage);
       return true;
     }

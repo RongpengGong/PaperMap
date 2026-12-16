@@ -192,9 +192,31 @@
     let el = document.getElementById("import_panel");
     if (!el) {
       el = document.createElement("aside"); el.id = "import_panel"; el.className = "import-panel"; el.setAttribute("role", "status");
-      el.innerHTML = '<header><b></b><button type="button" class="icon-btn" data-close aria-label="close">×</button></header><ol></ol>';
-      el.querySelector("[data-close]").addEventListener("click", () => { el.hidden = true; el.dataset.closed = "1"; });
-      document.body.append(el);
+      el.innerHTML = '<header><span class="ip-mark" aria-hidden="true"></span><b></b><button type="button" class="icon-btn" data-min></button><button type="button" class="icon-btn" data-close>×</button></header><ol></ol>';
+      const min = el.querySelector("[data-min]"), close = el.querySelector("[data-close]");
+      close.title = t("关闭"); close.setAttribute("aria-label", t("关闭"));
+      // minimised = one line with the progress, docked under the sidebar's import button where it covers
+      // nothing (a small pill in the corner when there is no sidebar); kept while moving between pages
+      const fold = on => {
+        el.classList.toggle("min", on);
+        const row = document.querySelector(".sidebar .import-row");
+        const dock = on && row && row.offsetParent && row.getBoundingClientRect().right > 0;
+        el.classList.toggle("docked", !!dock);
+        if (dock) row.after(el); else document.body.append(el);
+        el._label();
+        min.textContent = on ? "⌃" : "–";
+        min.title = on ? t("展开") : t("最小化"); min.setAttribute("aria-label", min.title);
+        min.setAttribute("aria-expanded", String(!on));
+        try { sessionStorage.setItem("pm_import_min", on ? "1" : ""); } catch (_) { /* this page only */ }
+      };
+      // the docked line is narrow: it says only what matters now
+      el._label = () => { const b = el.querySelector("header b"), x = el._text || ["", ""]; b.textContent = x[el.classList.contains("min") ? 1 : 0]; b.title = x[0]; };
+      let folded = false;
+      try { folded = sessionStorage.getItem("pm_import_min") === "1"; } catch (_) { /* no storage */ }
+      fold(folded);
+      min.addEventListener("click", e => { e.stopPropagation(); fold(!el.classList.contains("min")); });
+      el.querySelector("header").addEventListener("click", e => { if (el.classList.contains("min") && !e.target.closest("button")) fold(false); });
+      close.addEventListener("click", () => { el.hidden = true; el.dataset.closed = "1"; });
     }
     return el;
   }
@@ -268,13 +290,17 @@
     const el = importPanel();
     if (el.dataset.closed) return;
     el.hidden = false;
+    document.getElementById("toast")?.classList.remove("show");  // the panel says it from here on
     const items = j.items.slice();
     (j.names || []).slice(items.length).forEach((name, k) => items.push({ name, running: k === 0 && !j.finished }));
     const busy = items.filter(it => !it.outcome || (j.model_ready && ["new", "extracting"].includes(it.status))).length;
     const stuck = items.filter(it => it.in_trash || ["doi_unverified", "error"].includes(it.status)).length;
-    el.querySelector("header b").textContent = busy
+    const full = busy
       ? `${t("正在导入")} ${items.length - busy} / ${items.length}`
       : `${t("导入完成")} · ${items.length} ${t("篇")}${stuck ? ` · ${stuck} ${t("篇需要你看一下")}` : ""}`;
+    el._text = [full, busy ? full : stuck ? `${stuck} ${t("篇需要你看一下")}` : `${t("导入完成")} · ${items.length} ${t("篇")}`];
+    el._label();
+    el.dataset.state = busy ? "busy" : stuck ? "warn" : "ok";
     const ol = el.querySelector("ol"); ol.textContent = "";
     items.forEach(it => ol.append(importRow(it, j)));
     if (!busy && !stuck) { clearTimeout(el._hide); el._hide = setTimeout(() => { el.hidden = true; }, 15000); }
@@ -552,8 +578,11 @@
       if (drawer && !freshDrawer) drawer.remove();
     } else {
       preserveUpload();
+      // moving the drawer to the new panel would put its conversation back at the top
+      const talk = drawer && freshDrawer ? drawer.querySelector("[data-chat]") : null, at = talk?.scrollTop;
       if (drawer && freshDrawer) freshDrawer.replaceWith(drawer);
       detail.replaceChildren(next);
+      if (at) talk.scrollTop = at;
     }
     if (push) {
       const params = library.params();

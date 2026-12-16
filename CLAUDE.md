@@ -875,3 +875,11 @@ mobile_lan.py 负责网络身份及勾选范围，mobile_sync.py 负责将页码
 - **模型层**：`LLMClient.chat_text(on_text=)`；三种 HTTP 协议客户端、ChatGPT、Claude CLI（`stream-json` + `--include-partial-messages`）、Antigravity 的 `create` 都接受 `on_delta`（`reports_deltas = True`），OpenAI 兼容接口用 SDK 的 stream。插件等不支持流式的客户端照旧一次返回。已经开始输出后中断会报错，不自动重来。手机转发（`remote_web`）改用 `read1`，有多少转多少。
 - **API 模型的推理强度**：以前只有订阅模型有，选到 API 模型时下拉框会消失。`llm.api_efforts` 按模型名和协议给出档位（DeepSeek：不思考 / 低 / 高 / 最高；Claude、GPT-5 以上、Gemini 3 以上各按官方文档），`llm.apply_effort` 写进各协议自己的字段，并提高输出上限、去掉 temperature。不认识的模型显示「推理强度不可调」，不再隐藏。小队和会议的模型列表同样带这些档位；「推荐搭配」里的简单角色对 DeepSeek 保持默认，不因此开启思考。
 - 测试：`tests/test_chat_streaming.py`。
+
+## 25. 会议室群聊、导入面板最小化与自由滚动（2026-12-16，用户要求）
+
+- **会议室 = 群聊**（`meeting_talk.py`、`_meeting_room.html`、`static/meeting-room.js`）：左侧会议列表，中间气泡对话，右侧会议信息（成员、资料、子会议、授权）。用户只管说话，**没有「选谁发言」**：每条消息由 AI 主持读完群聊后返回 `{"say","next":[{"member","ask"}],"again"}`，决定谁来回应、回答什么；寒暄只由主持回应，缺少所需专业时可邀请新成员。`@成员` / `@所有人` 直接找人，不经过主持。成员边写边显示；用户中途发话，当前这位说完后主持重新判断。「先停一下」丢弃还没写完的回答。每条消息最多 8 次成员发言、一次最多安排 4 位、会议最多 12 位成员。
+- 会议一直开着，直到「总结并结束」；「会议纪要」置顶，可随时让主持整理或自己改。结束后可「继续讨论」。新建时带 `flow:"chat"` 才走这套；手机承办的会议和子会议仍用原来的流程（`meeting_chair.py`），手机端界面未改。系统动态用发言人「会议动态」，气泡类名是 `sys`（不要用 `notice`，与全局样式冲突）。
+- **导入面板**：颜色跟随主题；「－」最小化后停在侧栏「导入 PDF」下方，只显示进度（`pm_import_min`，本次窗口内记住）。
+- **自由滚动**（`motion.js` 的 `pmFollow` / `pmPatchHtml`）：问 AI、工作台、会议室共用。用户往上滚就停止跟随，「↓ 最新」回到末尾并恢复跟随；只替换变化的段落。后台刷新论文面板时保留对话的滚动位置。以后有边写边显示的地方都用它，不要自己写 `scrollTop = scrollHeight`。
+- 测试：`tests/test_meeting_talk.py`。
