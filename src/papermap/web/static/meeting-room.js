@@ -36,6 +36,17 @@
     img.src = "/static/avatars/" + String(n).padStart(2, "0") + ".svg"; face.append(img);
     return face;
   }
+  // what the host did or prepared in PaperMap: a link to open, a sheet the researcher runs
+  function operation(body, turn) {
+    if (turn.open) body.append(window.pmAssistant.openLink(turn.open));
+    if (turn.sheet) body.append(window.pmAssistant.sheet(turn.sheet));
+  }
+  async function freshSheets() {  // an older sheet may have been withdrawn by a newer one
+    for (const old of log.querySelectorAll('.ai-sheet[data-status="pending"]')) {
+      const r = await fetch("/api/assistant/sheet/" + old._sheet.id).then(x => x.json()).catch(() => null);
+      if (r?.sheet && r.sheet.status !== "pending") old.replaceWith(window.pmAssistant.sheet(r.sheet));
+    }
+  }
   function message(turn) {
     const row = el("article", "mr-msg " + turn.look);
     row.dataset.id = turn.id || ""; row.dataset.who = turn.speaker; row.dataset.at = turn.created;
@@ -51,6 +62,7 @@
     if (turn.html) text.innerHTML = turn.html; else text.textContent = turn.text;
     body.append(text); row.append(body);
     if (turn.images?.length) { const box = el("div", "mr-pics"); box.append(...turn.images.map(window.pmMeetingFigure)); body.append(box); }
+    operation(body, turn);
     return row;
   }
   // consecutive messages of one speaker form a block; a pause of five minutes shows the time
@@ -62,6 +74,7 @@
     row.classList.toggle("cont", !!prev && !row.matches(".sys") && prev.className.split(" ")[1] === row.className.split(" ")[1] && prev.dataset.who === row.dataset.who);
     row.title = localTime(row.dataset.at);
   }
+  for (const tag of log.querySelectorAll("script.mr-op")) operation(tag.parentElement, JSON.parse(tag.textContent));
   for (const row of [...log.querySelectorAll(".mr-msg")]) { arrange(row); linkSources(row.querySelector(".mr-text")); }
   linkSources($("#summary-text"));
 
@@ -107,7 +120,7 @@
       row.querySelector(".mr-typing").append(el("i"), el("i"), el("i"));
       live.replaceChildren(row);
     }
-    row.querySelector(".mr-who small").textContent = now.drawing ? t("正在画图…") : now.html ? "" : now.key ? t("正在思考…") : t("正在判断接下来谁来回应…");
+    row.querySelector(".mr-who small").textContent = now.operating ? t("正在查文献库、准备操作单…") : now.drawing ? t("正在画图…") : now.html ? "" : now.key ? t("正在思考…") : t("正在判断接下来谁来回应…");
     window.pmPatchHtml(row.querySelector(".mr-text"), now.html || "");
   }
   // the member list: who is speaking now, and a click asks that member
@@ -264,7 +277,7 @@
         // the finished message takes the place of the one being written, without a second entrance
         const writing = live.querySelector(".mr-msg");
         if (writing && writing.dataset.who === turn.speaker) live.replaceChildren(); else if (turn.look !== "me") row.classList.add("pm-enter");
-        log.append(row); arrange(row); linkSources(row.querySelector(".mr-text"));
+        log.append(row); arrange(row); if (turn.sheet) freshSheets(); linkSources(row.querySelector(".mr-text"));
         const listed = root.querySelector(".mr-chat.on small");
         if (listed && turn.look !== "sys") listed.textContent = (turn.look === "me" ? "" : turn.speaker + "：") + row.querySelector(".mr-text").textContent.replace(/\s+/g, " ").trim().slice(0, 60);
       }

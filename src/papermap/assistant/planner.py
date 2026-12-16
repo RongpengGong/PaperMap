@@ -133,10 +133,10 @@ def _valid(data: dict) -> list[str]:
 
 
 def plan(ctx: Ctx, llm, text: str, *, eff: dict | None = None, history: list[dict] | None = None,
-         pending: dict | None = None, store: str = "", force: bool = False) -> dict:
+         pending: dict | None = None, store: str = "", force: bool = False, background: str = "") -> dict:
     """Run the read/plan loop. Returns {question} | {reply, ask?, open?, sheet?, reads, cost}."""
     sys_prompt = system(ctx)
-    convo = context(ctx, history or [], pending) + f"\n\nInstruction: {text}"
+    convo = context(ctx, history or [], pending) + (f"\n\n{background}" if background else "") + f"\n\nInstruction: {text}"
     reads: list[str] = []
     cost = 0.0
     budget = OBS_BUDGET

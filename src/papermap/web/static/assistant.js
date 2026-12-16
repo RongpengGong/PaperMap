@@ -15,6 +15,8 @@
   const looksLikeCommand = text => !!text && text.length < 1500 && CMD.test(text)
     && !(QUESTION.test(text) && !/(打开|跳到|标|加入|列出|找出|open|list|mark)/i.test(text));
 
+  const refreshPage = () => { if (!document.querySelector("#meeting.mr")) window.pmSoftReload?.(); };  // a meeting keeps itself up to date
+
   const STATUS = { pending: "待执行", running: "执行中", done: "已执行", partial: "部分完成", failed: "没有完成", cancelled: "已取消", undone: "已撤销", undoing: "正在撤销" };
   const LEVEL = { change: "", costly: "花费 / 影响较大", propose: "知识改动，由你确认" };
 
@@ -73,7 +75,7 @@
       draw(el, j.sheet);
       const client = (j.sheet.results || []).find(r => r.client)?.client;
       if (client === "reload") { location.reload(); return; }
-      window.pmSoftReload?.();
+      refreshPage();
       document.dispatchEvent(new CustomEvent("pm:assistant-done", { detail: j.sheet }));
     } else if (what === "cancel") {
       const j = await post(`/api/assistant/sheet/${s.id}/cancel`, {});
@@ -86,7 +88,7 @@
       if (!j.ok) { toast(j.message || t("撤销失败")); return; }
       draw(el, j.sheet);
       if (j.not_undone?.length) toast(t("这些步骤无法自动撤销：") + j.not_undone.join("；"));
-      window.pmSoftReload?.();
+      refreshPage();
     }
   }
   document.addEventListener("click", e => {

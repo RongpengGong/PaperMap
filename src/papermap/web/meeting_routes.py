@@ -136,12 +136,14 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
 
     from .. import meeting_images
     pictures = meeting_images.Pictures(config, db, pipeline)
+    from .. import meeting_operate
+    operator = meeting_operate.Operator(config, db, pipeline, tr)
 
-    def append(rid, speaker, model, text, kind="speech", images=()):
+    def append(rid, speaker, model, text, kind="speech", images=(), attached=None):
         def write(kept=""):
             db.execute(
-                "INSERT INTO meeting_turns(room,speaker,model,text,created,kind,images) VALUES(?,?,?,?,?,?,?)",
-                (rid, speaker, model, text, now_iso(), kind, kept),
+                "INSERT INTO meeting_turns(room,speaker,model,text,created,kind,images,attached) VALUES(?,?,?,?,?,?,?,?)",
+                (rid, speaker, model, text, now_iso(), kind, kept, json.dumps(attached, ensure_ascii=False) if attached else ""),
             )
 
         if not images:
@@ -176,7 +178,7 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
     chair.work = work
 
     from ..meeting_talk import HOST_NAME, NOTICE, Talk, is_user
-    talk = Talk(db, chair, work, pictures)
+    talk = Talk(db, chair, work, pictures, operator)
 
     def faces(room):
         """Everyone's picture: the chosen one, or one picked by name and not yet taken in this room."""
@@ -198,9 +200,11 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
             look = "sys"
         else:
             look = "host" if who == HOST_NAME else "them"
+        extra = meeting_operate.attached(turn)
         rich = md_html(text) if md_html and look in ("host", "them") else ""
         return {**turn, "look": look, "hue": zlib.crc32(who.encode()) % 360, "initial": who[:1], "html": rich,
                 "images": [dict(i, src=f"/api/meetings/{turn['room']}/image/{i['file']}") for i in meeting_images.listed(turn)],
+                "sheet": app.state.assistant_sheet(extra["sheet"]) if extra.get("sheet") else None, "open": extra.get("open"),
                 "face": (look_up or {}).get(who) or face_of(who) if look == "them" else 0}
 
     def chats():

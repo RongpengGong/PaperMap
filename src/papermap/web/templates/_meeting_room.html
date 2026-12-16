@@ -24,7 +24,7 @@
       <article class="mr-msg {{ t.look }}" data-id="{{ t.id }}" data-who="{{ t.speaker }}" data-at="{{ t.created }}">
         {% if t.look == 'host' %}<span class="mr-ava" aria-hidden="true">✦</span>{% elif t.look == 'them' %}{{ face(t.face) }}{% endif %}
         <div class="mr-body">{% if t.look in ('them', 'host') %}<div class="mr-who"><b style="--hue:{{ t.hue }}">{{ t.speaker }}</b><small>{{ t.model }}</small></div>{% endif %}
-        <div class="mr-text{% if t.html %} md{% endif %}">{% if t.html %}{{ t.html|safe }}{% else %}{{ t.text }}{% endif %}</div>{% if t.images %}<div class="mr-pics">{% for i in t.images %}<figure data-n="{{ i.n }}"><img src="{{ i.src }}" alt="{{ _("图") }}{{ i.n }} {{ i.caption }}" loading="lazy" tabindex="0" role="button"><figcaption>{{ _("图") }}{{ i.n }}{% if i.caption %} · <a href="{{ i.url }}">{{ i.caption }}</a>{% endif %}</figcaption></figure>{% endfor %}</div>{% endif %}</div>
+        <div class="mr-text{% if t.html %} md{% endif %}">{% if t.html %}{{ t.html|safe }}{% else %}{{ t.text }}{% endif %}</div>{% if t.images %}<div class="mr-pics">{% for i in t.images %}<figure data-n="{{ i.n }}"><img src="{{ i.src }}" alt="{{ _("图") }}{{ i.n }} {{ i.caption }}" loading="lazy" tabindex="0" role="button"><figcaption>{{ _("图") }}{{ i.n }}{% if i.caption %} · <a href="{{ i.url }}">{{ i.caption }}</a>{% endif %}</figcaption></figure>{% endfor %}</div>{% endif %}{% if t.sheet or t.open %}<script type="application/json" class="mr-op">{{ {"sheet": t.sheet, "open": t.open}|tojson }}</script>{% endif %}</div>
       </article>{% endfor %}</div>
     <div id="mr-live"></div>
   </div>

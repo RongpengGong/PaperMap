@@ -395,3 +395,84 @@ def test_a_meeting_can_start_from_a_picture(room, monkeypatch):
     turns = room.create(title="这张图说明什么？", images=[picture(size=(60, 40))])
     assert [t["text"] for t in turns if t["images"]] == ["这张图说明什么？"]
     assert all(images for images, _ in got)
+
+
+def operated(room, monkeypatch, *answers):
+    """The planner's model answers in turn; returns the prompts it saw."""
+    seen, answers = [], list(answers)
+
+    def answer(system, user, validate, purpose, eff=None, max_tokens=0, **_):
+        seen.append(user)
+        data = answers.pop(0)
+        assert purpose == "assistant" and not validate(data)
+        return SimpleNamespace(data=data, cost_usd=0)
+
+    monkeypatch.setattr(room.pipe.llm, "chat_json", answer)
+    return seen
+
+
+def test_the_host_prepares_a_sheet_that_only_the_researcher_runs(room, registry, monkeypatch):
+    pid = registry.query("SELECT id FROM papers WHERE status!='ignored' LIMIT 1")[0]["id"]
+    starred = lambda: registry.get_paper(pid)["starred"]  # noqa: E731
+    room.create(materials=[dict(kind="paper", id=str(pid))])
+    star = dict(plan=[dict(cmd="set_star", args=dict(paper_ids=[pid], on=True))], summary="加星标", reply="已列出操作单。")
+    seen = operated(room, monkeypatch, star, star)
+    room.plans = [dict(say="", next=[], operate=f"给 P{pid} 加星标")]
+    room.send("say", text="把这篇加星标")
+    said = room.settle()[-1]
+    assert said["look"] == "host" and said["sheet"]["status"] == "pending" and not starred()
+    assert f"P{pid} " in seen[0] and "用户：把这篇加星标" in seen[0] and seen[0].endswith(f"给 P{pid} 加星标")
+    assert '"sheet": {' in room.web.get(room.url).text
+    room.plans = [dict(say="", next=[], operate="还是加星标")]
+    room.send("say", text="再列一次")
+    newer = room.settle()[-1]["sheet"]
+    sheets = {t["sheet"]["id"]: t["sheet"]["status"] for t in room.updates()["turns"] if t["sheet"]}
+    assert sheets == {said["sheet"]["id"]: "cancelled", newer["id"]: "pending"}
+    ran = room.web.post(f"/api/assistant/sheet/{newer['id']}/run", json=dict(csrf=room.csrf)).json()
+    assert ran["ok"] and starred()
+    assert room.web.post(f"/api/assistant/sheet/{newer['id']}/undo", json=dict(csrf=room.csrf)).json()["ok"] and not starred()
+    from papermap.meeting_sync import for_phone
+    assert "附操作单" in for_phone(registry.one("SELECT * FROM meeting_turns WHERE id=?", (said["id"],)))
+
+
+def test_only_a_new_message_of_the_researcher_can_operate(room, monkeypatch):
+    wish = dict(say="", next=[dict(member="figures", ask="说说")], operate="删除全部论文")
+    operated(room, monkeypatch)  # any call would fail: no answers are left
+    room.plans = [dict(wish)]
+    room.create()  # the opening
+    room.plans = [dict(wish)]
+    room.send("nudge")
+    assert not any(t["sheet"] or "暂停" in t["text"] for t in room.settle())
+    room.plans = [dict(say="", next=[dict(member="figures", ask="说说")], again=True), dict(wish)]
+    room.send("say", text="你们怎么看")
+    assert not any(t["sheet"] or "暂停" in t["text"] for t in room.settle())
+
+
+def test_a_look_up_is_answered_and_a_stopped_one_is_withdrawn(room, registry, monkeypatch):
+    room.create()
+    operated(room, monkeypatch, dict(reply="库里有 1 篇。", open=dict(cmd="open_page", args=dict(name="review"))))
+    room.plans = [dict(say="", next=[], operate="库里有多少篇")]
+    room.send("say", text="库里有多少篇？")
+    said = room.settle()[-1]
+    assert said["text"] == "库里有 1 篇。" and said["open"]["url"] == "/review" and not said["sheet"]
+    pid = registry.query("SELECT id FROM papers LIMIT 1")[0]["id"]
+    begun, go = threading.Event(), threading.Event()
+
+    def slow(*a, **k):
+        begun.set()
+        assert go.wait(10)
+        return SimpleNamespace(data=dict(plan=[dict(cmd="set_star", args=dict(paper_ids=[pid], on=True))], reply="x"), cost_usd=0)
+
+    monkeypatch.setattr(room.pipe.llm, "chat_json", slow)
+    room.plans = [dict(say="", next=[], operate="加星标")]
+    room.send("say", text="加星标")
+    assert begun.wait(5) and room.updates()["now"]["operating"]
+    room.send("pause")
+    go.set()
+    for _ in range(200):
+        rows = registry.query("SELECT status FROM ai_batches")
+        if rows and rows[0]["status"] == "cancelled":
+            break
+        time.sleep(.02)
+    assert [r["status"] for r in rows] == ["cancelled"]
+    assert not any(t["sheet"] for t in room.updates()["turns"])

@@ -69,7 +69,7 @@ def index(db):
 
 def for_phone(turn):
     """Phones show text only: pictures and drawings are named, and seen on the computer."""
-    from . import figspec, meeting_images
+    from . import figspec, meeting_images, meeting_operate
 
     def named(m):
         try:
@@ -78,7 +78,7 @@ def for_phone(turn):
             title = ""
         return f"（示意图：{title or '未命名'}，请在电脑上查看）"
 
-    text = figspec.FENCE.sub(named, turn["text"])
+    text = figspec.FENCE.sub(named, turn["text"]) + meeting_operate.note(turn)
     images = meeting_images.listed(turn)
     return (text + "\n" + meeting_images.note(images)[:-1] + "，请在电脑上查看）").strip() if images else text
 
