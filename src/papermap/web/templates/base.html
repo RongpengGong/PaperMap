@@ -191,7 +191,7 @@ try {
     </div>
   </div>
 </div>
-<template id="lb_chat_template"><div class="ai-drawer-body chat-body" data-chat="">{{ chat_inner() }}</div></template>
+<template id="lb_chat_template"><div class="ai-drawer-body chat-body" data-chat="">{{ chat_inner(paper=True) }}</div></template>
 {% include "_action_dialog.html" %}
 <script src="/static/motion.js?v={{ static_v }}"></script>
 <script src="/static/translation-position.js?v={{ static_v }}"></script>
@@ -205,6 +205,8 @@ try {
 <script src="/static/kbnotes.js?v={{ static_v }}"></script>
 <script src="/static/aifig.js?v={{ static_v }}"></script>
 <script src="/static/assistant.js?v={{ static_v }}"></script>
+<script src="/static/meeting-cards.js?v={{ static_v }}"></script>
+<script src="/static/paper-group.js?v={{ static_v }}"></script>
 <script src="/static/chat.js?v={{ static_v }}"></script>
 <script src="/static/selection.js?v={{ static_v }}"></script>
 <script src="/static/jump.js?v={{ static_v }}"></script>

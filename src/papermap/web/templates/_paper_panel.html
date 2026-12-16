@@ -201,7 +201,7 @@
   <aside id="paper-chat-{{ p.id }}" class="ai-drawer paper-chat-drawer" data-paper-chat-drawer hidden aria-label="{{ _("AI 对话") }}">
     <div class="ai-drawer-head"><strong>✦ {{ _("AI 对话") }}</strong><span class="grow"></span>
       <button type="button" class="icon-btn" data-action="close-chat" aria-label="{{ _("收起") }}" title="{{ _("收起") }}">×</button></div>
-    <div class="ai-drawer-body chat-body" data-chat="{{ p.id }}">{{ chat_inner() }}</div>
+    <div class="ai-drawer-body chat-body" data-chat="{{ p.id }}">{{ chat_inner(paper=True) }}</div>
   </aside>
   {% endif %}
   </div>

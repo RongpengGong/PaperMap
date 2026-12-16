@@ -79,7 +79,7 @@ def mount_assistant(app, config, registry, pipeline, md_html, json_body, render,
         if res.get("open"):
             reply["open"] = res["open"]
         chat.append(store, user, reply)
-        out = {"role": "assistant", "content": reply["content"], "html": chat.page_links(md_html(reply["content"])),
+        out = {"role": "assistant", "id": reply.get("id"), "content": reply["content"], "html": chat.page_links(md_html(reply["content"])),
                "model": reply["model"], "open": res.get("open"), "sheet": view(res.get("sheet")), "assistant": True}
         return {"ok": True, "user": user, "reply": out, "navigate": bool(res.get("open") and not res.get("sheet")
                                                                            and not res.get("ask"))}

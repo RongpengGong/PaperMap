@@ -35,8 +35,12 @@ def mount_chat(app, config, registry, pipeline, md_html, json_body, pdf_file, ba
         card = config.knowledge_dir / row["kb_path"]
         return row, card
 
-    def render(m: dict) -> dict:
-        out = {k: m.get(k) for k in ("role", "content", "model", "at", "quote", "page", "run_id", "squad_to", "turn")}
+    from .paper_talk_routes import mount_paper_talk
+
+    group = mount_paper_talk(app, config, registry, pipeline, md_html, json_body, tr)
+
+    def render(m: dict, paper_id: int = 0) -> dict:
+        out = {k: m.get(k) for k in ("role", "content", "model", "at", "quote", "page", "run_id", "squad_to", "turn", "id")}
         if m.get("figure"):
             out["figure"] = m["figure"]
         if m.get("assistant"):  # an instruction the AI carried out: its navigation and operation sheet
@@ -48,15 +52,17 @@ def mount_chat(app, config, registry, pipeline, md_html, json_body, pdf_file, ba
                 except Exception:  # noqa: BLE001 - a sheet from an older database
                     out["sheet"] = None
         out["html"] = chat.page_links(md_html(m["content"])) if m["role"] == "assistant" else ""
+        if paper_id:
+            out.update(group.dress(paper_id, m))
         return out
 
-    def archived(data: dict) -> list[dict]:
+    def archived(data: dict, paper_id: int = 0) -> list[dict]:
         out = []
         for a in (data.get("archive") or [])[:MAX_SHOWN]:
             first = next((m["content"] for m in a["messages"] if m["role"] == "user"), "")
             out.append({"ended_at": a["ended_at"], "first": first[:80], "n": sum(m["role"] == "user" for m in a["messages"]),
                         "summary_html": md_html(a["summary"]) if a.get("summary") else "",
-                        "messages": [render(m) for m in a["messages"]]})
+                        "messages": [render(m, paper_id) for m in a["messages"]]})
         return out
 
     def error(exc: Exception) -> dict:
@@ -113,21 +119,22 @@ def mount_chat(app, config, registry, pipeline, md_html, json_body, pdf_file, ba
 
         return StreamingResponse(feed(), media_type="application/x-ndjson", headers={"Cache-Control": "no-store"})
 
-    def read_chat(store, part: ChatPart):
+    def read_chat(store, part: ChatPart, paper_id: int = 0):
         # A picker refresh never opens the transcript, and archiving never needs a provider lookup.
         if part == "models":
             return {"ok": True, "models": models()}
         data = chat.load(store)
         if part == "archive":
-            return {"ok": True, "archive": archived(data)}
-        return {"ok": True, "messages": [render(m) for m in data["messages"]],
+            return {"ok": True, "archive": archived(data, paper_id)}
+        return {"ok": True, "messages": [render(m, paper_id) for m in chat.number(data)["messages"]],
+                "group": group.state(paper_id) if paper_id else None,
                 "models": models(), "model": data.get("model") or "main",
-                "effort": data.get("effort") or "", "archive": archived(data)}
+                "effort": data.get("effort") or "", "archive": archived(data, paper_id)}
 
     @app.get("/api/paper/{paper_id}/chat")
     def chat_get(paper_id: int, part: ChatPart = "all"):
         _, card = paper(paper_id)
-        return read_chat(chat.chat_path(card), part)
+        return read_chat(chat.chat_path(card), part, paper_id)
 
     @app.post("/api/paper/{paper_id}/chat")
     async def chat_send(paper_id: int, request: Request):
@@ -169,12 +176,14 @@ def mount_chat(app, config, registry, pipeline, md_html, json_body, pdf_file, ba
         """Edit a sent question: it and what follows leave the conversation; the text goes back to the input."""
         body = await json_body(request)
         _, card = paper(paper_id)
+        group.halt(paper_id)
         return retract_turn(chat.chat_path(card), body)
 
     @app.post("/api/paper/{paper_id}/chat/summary")
     async def chat_summary(paper_id: int, request: Request):
         body = await json_body(request)
         row, card = paper(paper_id)
+        group.halt(paper_id)
         try:
             text = await run_in_threadpool(chat.summarize, config, pipeline.llm, chat.chat_path(card), row["title"] or "",
                                            str(body.get("model") or "main"), paper_id, str(body.get("effort") or ""))
@@ -201,6 +210,7 @@ def mount_chat(app, config, registry, pipeline, md_html, json_body, pdf_file, ba
     async def chat_clear(paper_id: int, request: Request):
         await json_body(request)
         _, card = paper(paper_id)
+        group.halt(paper_id)
         chat.clear(chat.chat_path(card))
         return {"ok": True}
 

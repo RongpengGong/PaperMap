@@ -500,10 +500,12 @@ def test_deep_reading_squad_from_the_paper_chat(lib, registry, config):
     use(pipe, SimpleNamespace(create=create))
     tok = _token(web)
     body = {"csrf": tok, "text": "这篇的结论站得住吗？"}
-    prev = web.post(f"/api/paper/{pid}/chat/squad", json=body).json()
-    assert prev["ok"] and prev["template"] == "deep" and "关联员" in prev["members"]
-    started = web.post(f"/api/paper/{pid}/chat/squad", json={**body, "confirm": True, "cap_usd": 0}).json()
-    rid = started["id"]
+    # the paper's chat reads with members now (test_paper_talk.py); runs started there before still report back
+    assert web.post(f"/api/paper/{pid}/chat/squad", json=body).status_code in (404, 405)
+    rid = store.create_run(registry, "deep", "深读", body["text"], {"paper_id": pid, "chat_paper": pid, "parallel": 4}, 0, 0)
+    chat.append(chat.chat_path(pipe._paper_files(pid)[1]), {"role": "user", "content": body["text"]},
+                {"role": "squad", "run_id": rid, "content": ""})
+    runtime.squad_runner(pipe).start(rid)
     for _ in range(100):
         if store.get_run(registry, rid)["status"] in ("done", "error"):
             break

@@ -336,23 +336,8 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
                          str(body.get("page_text") or ""))
         return await chat_squad(path, text, plan, {"chat_key": key}, body)
 
-    @app.post("/api/paper/{paper_id}/chat/squad")
-    async def paper_squad(paper_id: int, request: Request):
-        """Deep reading of one paper from its own AI chat; the report joins that paper's conversation."""
-        local_only(request)
-        body = await json_body(request)
-        text = str(body.get("text") or "").strip()
-        if not text or len(text) > 2000:
-            return problem("请写下要交给小队的问题（最多 2000 字）。")
-        try:
-            _, card = pipeline._paper_files(paper_id)  # noqa: SLF001
-        except ValueError:
-            return problem("这篇论文还没有卡片，暂时不能精读。")
-        plan = {"template": "deep", "goal": text, "paper_id": paper_id}
-        return await chat_squad(chat.chat_path(card), text, plan, {"chat_paper": paper_id}, body)
-
     async def chat_squad(path, text: str, plan: dict, link: dict, body: dict):
-        """Shared by the page drawer and the paper chat: follow-up to a running squad, preview, or start."""
+        """Follow-up to a running squad, preview, or start."""
         running = active_run(path)
         if running:  # while a squad works, the chat talks to its lead
             try:
@@ -414,15 +399,7 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
 
     def chat_context(plan: dict) -> dict:
         """What the lead of the researcher's own squad learns about where the question was asked."""
-        if plan.get("page_context") or plan.get("page_title"):
-            return {k: plan[k] for k in ("page_title", "page_context") if plan.get(k)}
-        row = registry.get_paper(int(plan["paper_id"])) if plan.get("paper_id") else None
-        if row is None:
-            return {}
-        return {"page_title": row["title"] or "",
-                "page_context": (f"The researcher asked this in the AI chat of the library paper [P{row['id']}] "
-                                 f"{row['title']} ({row['first_author'] or '?'} {row['year'] or ''}). "
-                                 "Unless the question says otherwise, it is about this paper.")}
+        return {k: plan[k] for k in ("page_title", "page_context") if plan.get(k)}
 
     @app.get("/api/squads/{rid}/brief")
     def squad_brief(rid: int):

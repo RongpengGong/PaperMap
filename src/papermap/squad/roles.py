@@ -193,7 +193,7 @@ DEEP = Template(
 )
 
 TEMPLATES = {t.key: t for t in (REVIEW, CHECK, TRIAGE, DEEP)}
-# started from a paper's own AI chat, not from the squads page
+# not offered on the squads page: it needs a paper. A paper's own AI chat reads it with members instead (paper_talk.py)
 PAPER_ONLY = {"deep"}
 
 

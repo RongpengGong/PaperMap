@@ -10,7 +10,7 @@
     const box = el("section", "mr-card mr-roster"), open = card.status === "pending" && room.editable;
     const act = async (op, data, node) => { if (node) node.disabled = true; box.classList.add("busy"); await room.change(id, op, data); box.classList.remove("busy"); if (node) node.disabled = false; };
     const state = { confirmed: t("已确认"), replaced: t("已更新，见下方新名单"), declined: t("没有邀请"), pending: t("等你确认") }[card.status];
-    const head = el("header"); head.append(el("b", "", card.opening ? t("参会名单") : t("想请一位新成员")), el("span", "mr-card-state", state)); box.append(head);
+    const head = el("header"); head.append(el("b", "", card.opening ? (room.title || t("参会名单")) : t("想请一位新成员")), el("span", "mr-card-state", state)); box.append(head);
     if (card.status === "replaced") { box.classList.add("old"); return box; }
     const list = el("ul"), options = room.options();
     for (const m of card.members) {
@@ -38,9 +38,11 @@
       const add = el("select", "mr-add"); add.setAttribute("aria-label", t("再请一位")); add.append(new Option("＋ " + t("再请一位"), ""));
       for (const p of room.people()) if (!card.members.some(m => m.key === p.key)) { const o = new Option(p.name, p.key); o.title = p.about; add.append(o); }
       add.onchange = () => add.value && act("add", { key: add.value }, add);
-      const go = button(t("开始会议"), () => act("start", {}, go), "mr-go"); go.type = "submit";
-      foot.append(add, el("span", "grow"), go);
-      box.append(foot, el("p", "mr-card-hint", t("也可以直接打字调整，例如「再加一位做统计的」。确认前没有人发言。")));
+      const go = button(room.goText || t("开始会议"), () => act("start", {}, go), "mr-go"); go.type = "submit";
+      foot.append(add, el("span", "grow"));
+      if (room.canDecline) { const no = button(t("不用了"), () => act("decline", {}, no)); foot.append(no); }
+      foot.append(go);
+      box.append(foot, el("p", "mr-card-hint", room.hint || t("也可以直接打字调整，例如「再加一位做统计的」。确认前没有人发言。")));
     } else {
       const yes = button(t("请他加入"), () => act("start", {}, yes), "mr-go"), no = button(t("不用了"), () => act("decline", {}, no));
       yes.type = "submit"; foot.append(el("span", "grow"), no, yes); box.append(foot);
@@ -58,9 +60,9 @@
   }
 
   // what a speech rests on: each source, how it was read, and the searches behind it
-  const READ = { pages: "看过原文", snippet: "看过原文片段", card: "只看了论文卡片", material: "会议资料", abstract: "仅依据摘要", title: "仅依据题目" };
+  const READ = { own: "正在读的这篇", pages: "看过原文", snippet: "看过原文片段", card: "只看了论文卡片", material: "会议资料", abstract: "仅依据摘要", title: "仅依据题目" };
   const WHERE = { library: "文献库", outside: "库外", paper: "论文" };
-  const label = s => [t("看过原文"), t("看过原文片段"), t("只看了论文卡片"), t("会议资料"), t("仅依据摘要"), t("仅依据题目"), t("文献库"), t("库外"), t("论文")] && t(s);
+  const label = s => [t("正在读的这篇"), t("看过原文"), t("看过原文片段"), t("只看了论文卡片"), t("会议资料"), t("仅依据摘要"), t("仅依据题目"), t("文献库"), t("库外"), t("论文")] && t(s);
   window.pmMeetingLooking = l => l.where === "paper" ? t("正在读 {q}…").replace("{q}", l.query)
     : (l.where === "outside" ? t("正在查库外文献：{q}") : t("正在查文献库：{q}")).replace("{q}", l.query || "…");
   window.pmMeetingSources = (turn, room) => {

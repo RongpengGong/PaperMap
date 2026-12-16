@@ -1,12 +1,13 @@
 {# The AI discussion box, shared by the paper panel and the page drawer. #}
-{% macro chat_inner() %}
+{% macro chat_inner(paper=False) %}
     <div class="chat-top">
       <select data-chat-model title="{{ _("用哪个模型讨论（在设置里配置过的都可以选）") }}"></select>
       <select data-chat-effort hidden title="{{ _("推理强度：越高越仔细，也越慢、越耗额度") }}"></select>
-      <button type="button" class="ghost-btn chat-squad-btn" data-chat-squad hidden aria-pressed="false" title="{{ _("把问题交给智能体小队：队长拆任务，几名成员并行查库、精读、挑错，再写成带出处的报告。比普通回答慢，调用次数也多得多。") }}">{{ _("小队") }}</button>
+      {% if not paper %}<button type="button" class="ghost-btn chat-squad-btn" data-chat-squad hidden aria-pressed="false" title="{{ _("把问题交给智能体小队：队长拆任务，几名成员并行查库、精读、挑错，再写成带出处的报告。比普通回答慢，调用次数也多得多。") }}">{{ _("小队") }}</button>{% endif %}
       <span class="grow"></span>
       <button type="button" class="ghost-btn" data-chat-history hidden title="{{ _("已经结束的讨论，原样保留") }}">{{ _("以前的讨论") }} <i data-chat-history-n></i></button>
       <button type="button" class="ghost-btn" data-chat-new title="{{ _("把这次对话收进「以前的讨论」，重新开始") }}">{{ _("新对话") }}</button>
+      {% if paper %}<div class="chat-people" data-chat-people hidden></div>{% endif %}
     </div>
     <div class="chat-archive" data-chat-archive hidden></div>
     <div class="chat-summary" data-chat-summary hidden>
@@ -21,7 +22,7 @@
     </div>
     <div class="chat-log" data-chat-log></div>
     <div class="chat-compose">
-      <div class="chat-squad-confirm" data-chat-squad-confirm hidden>
+      {% if not paper %}<div class="chat-squad-confirm" data-chat-squad-confirm hidden>
         <label class="small chat-squad-pick" data-chat-squad-pick hidden>{{ _("用哪个小队") }}
           <select data-chat-squad-team></select></label>
         <div class="small" data-chat-squad-plan></div>
@@ -31,7 +32,7 @@
           <button type="button" class="ghost" data-chat-squad-cancel>{{ _("取消") }}</button>
           <button type="button" data-chat-squad-go>{{ _("交给小队") }}</button>
         </div>
-      </div>
+      </div>{% endif %}
       <div class="chat-figure" data-chat-figure hidden></div>
       <div class="chat-quote" data-chat-quote hidden><span data-chat-quote-text></span><button type="button" class="icon-btn" data-chat-quote-x title="{{ _("去掉引用") }}">×</button></div>
       <div class="chat-saved" data-chat-saved hidden></div>

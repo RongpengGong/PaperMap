@@ -236,13 +236,5 @@ def test_ask_ai_squad_mode_can_use_my_own_squad(lib, registry, config):
     msgs = chat.load(chat.page_store(config.data_dir, "/map"))["messages"]
     assert msgs[-1]["role"] == "squad" and "方法可靠" in msgs[-1]["content"]
 
-    # the paper chat: the paper becomes the lead's context
-    prev = web.post(f"/api/paper/{pid}/chat/squad", json={"csrf": tok, "text": "这篇站得住吗？", "team_id": tid}).json()
-    assert prev["template"] == "team"
-    r = web.post(f"/api/paper/{pid}/chat/squad", json={"csrf": tok, "text": "这篇站得住吗？", "team_id": tid,
-                                                       "confirm": True, "cap_usd": 0}).json()
-    run = _wait(registry, r["id"])
-    assert run["status"] == "done" and f"[P{pid}]" in run["params"]["page_context"]
-    assert run["params"]["chat_paper"] == pid
     page = web.get("/squads").text
     assert "我的精读队" in page

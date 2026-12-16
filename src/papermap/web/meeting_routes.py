@@ -213,6 +213,9 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
             failed = {k: failed.get(k) for k in ("key", "detail", "done")}
         return {"roster": roster, "failed": failed}
 
+    # a paper's own conversation uses the same people, sources and cards (paper_talk_routes.py)
+    app.state.meeting_kit = dict(library=library, roster=roster, sources=sources, faces=faces, face_of=face_of, card=card, edit_lock=threading.RLock())
+
     def bubble(turn, look_up=None):
         """How one record looks in the chat: whose side, colour, initial, rendered text."""
         who, text = turn["speaker"], turn["text"]

@@ -90,6 +90,12 @@ def parse(raw):
 
 
 class Talk:
+    # wording and habits another kind of chat changes (paper_talk.py)
+    prompts = dict(host=HOST, asked=HOST_ASKED, itself=HOST_SELF, opening=OPENING, nudge=NUDGE, member=MEMBER, propose=meeting_roster.PROPOSE)
+    begun, joined, left_off = "会议开始，成员：{names}", "主持邀请 {name} 加入会议", "主持已暂停："
+    operates = True  # the host may hand an instruction to the operator
+    answers = False  # the host answers ordinary questions itself
+
     def __init__(self, db, chair, work, pictures, operator, roster, sources):
         self.sources = sources
         self.roster = roster
@@ -119,6 +125,10 @@ class Talk:
 
     def model(self, room):
         return room["chair_model"] or next((m["model"] for m in room["members"]), "main")
+
+    def extra(self, rid):
+        """More for each model call of this chat."""
+        return {}
 
     def status(self, rid):
         row = self.now.get(rid)
@@ -179,7 +189,7 @@ class Talk:
                 raise Stopped
             state["text"] = text
 
-        extra = {"on_text": heard} if stream else {}
+        extra = {**self.extra(rid), **({"on_text": heard} if stream else {})}
 
         def call(text, **more):
             if json.loads(room["policy"] or "{}") or room["parent_id"]:
@@ -206,15 +216,15 @@ class Talk:
 
     def decide(self, rid, token, room, history, remote, mode, asked=False):
         members = [dict(member=m["key"], name=m["name"], duty=m["duty"][:400]) for m in room["members"]]
-        prompt = HOST
+        prompt = self.prompts["host"]
         if json.loads(room["policy"] or "{}"):
             prompt += DELEGATE
-        if mode == "say":
+        if mode == "say" and self.operates:
             prompt += OPERATE
         if asked:
-            prompt += HOST_ASKED
+            prompt += self.prompts["asked"]
         if mode in ("opening", "nudge"):
-            prompt += "\n" + (OPENING if mode == "opening" else NUDGE)
+            prompt += "\n" + self.prompts[mode]
         context = (f"议题：{room['title']}\n资料（节选）：{room['source'][:6000]}\n"
                    f"成员：{json.dumps(members, ensure_ascii=False)}\n发言：{transcript(history)[-24000:]}")
         effort, images = room["chair_effort"], self.pictures.recent(rid, history)
@@ -268,14 +278,13 @@ class Talk:
                 self.append(rid, HOST_NAME, "", f"我想请 {fresh['name']} 加入讨论。", "chair", attached=dict(roster=card))
             return None
         room["members"].append(fresh)
-        self.db.execute("UPDATE meetings SET members=? WHERE id=?",
-                        (json.dumps(room["members"], ensure_ascii=False), rid))
-        self.append(rid, NOTICE, "", f"主持邀请 {fresh['name']} 加入会议", "chair")
+        self.roster.keep(rid, room["members"])
+        self.append(rid, NOTICE, "", self.joined.format(name=fresh["name"]), "chair")
         return fresh
 
     def itself(self, room):
         """The host as somebody who answers."""
-        return dict(key="", name=HOST_NAME, duty=HOST_SELF, model=self.model(room), effort=room["chair_effort"])
+        return dict(key="", name=HOST_NAME, duty=self.prompts["itself"], model=self.model(room), effort=room["chair_effort"])
 
     def speak(self, rid, token, room, member, ask, remote):
         history = self.turns(rid)
@@ -286,7 +295,7 @@ class Talk:
         papers = "；".join(f"P{r['id']} {r['title']}" for r in room["material_refs"] if r.get("kind") == "paper")
         if papers:
             context += f"\n会议论文：{papers}"
-        base = MEMBER.format(name=member["name"], duty=member["duty"][:6000], ask=ask[:1500] or "回应最新发言。")
+        base = self.prompts["member"].format(name=member["name"], duty=member["duty"][:6000], ask=ask[:1500] or "回应最新发言。")
         reading = self.sources.open(room, history, searcher)
         seat = dict(model=member["model"], effort=member.get("effort", ""))
         since = now_iso()
@@ -364,7 +373,7 @@ class Talk:
                                 continue
                             self.leave(rid, token)  # nobody speaks before the list is confirmed
                             return
-                    mode, tagged = "opening", []
+                    mode, tagged = "waiting" if self.waiting.get(rid) else "opening", []
                     room, history = self.room(rid), self.turns(rid)
                 queued = []
                 if mode in ("waiting", "again"):
@@ -378,16 +387,17 @@ class Talk:
                 plan = (dict(next=queued) if queued else dict(next=tagged) if tagged and not asked
                         else self.decide(rid, token, room, history, remote, mode, asked))
                 # only a new message of the researcher can ask for an operation
-                wish = plan.get("operate") if mode == "say" and (asked or not tagged) else None
+                wish = plan.get("operate") if mode == "say" and self.operates and (asked or not tagged) else None
+                itself, new = asked or self.answers and not (tagged or queued), mode == "say"
                 wish = wish.strip()[:2000] if isinstance(wish, str) else ""
                 mode = "again"
                 say = plan.get("say")
                 rows = plan.get("next") if isinstance(plan.get("next"), list) else []
-                if asked:
+                if itself:
                     own = plan.get("self")
                     if isinstance(own, str) and own.strip():
                         rows = [dict(member=HOST_KEY, ask=own)] + rows
-                    elif not (rows or wish or isinstance(say, str) and say.strip()):
+                    elif (asked or new) and not (rows or wish or isinstance(say, str) and say.strip()):
                         rows = [dict(member=HOST_KEY, ask="回答用户的最新发言。")]
                 before = spoken
                 if isinstance(say, str) and say.strip():
@@ -398,14 +408,14 @@ class Talk:
                         return
                     if isinstance(say, str) and say.strip():
                         self.append(rid, HOST_NAME, plan.get("model") or "", say, "chair", attached=reading.record(used))
-                for row in rows[:MAX_SPEECHES if tagged else MAX_NEXT]:
+                for at, row in enumerate(rows[:MAX_SPEECHES if tagged or queued else MAX_NEXT]):
                     if spoken >= MAX_SPEECHES or failed > 1:
                         break
                     with self.lock:
                         if not self.active(rid, token):
                             return
-                        itself = isinstance(row, dict) and row.get("member") == HOST_KEY and (asked or tagged or queued)
-                        member = self.itself(room) if itself else self.pick(rid, room, row)
+                        host = isinstance(row, dict) and row.get("member") == HOST_KEY and (itself or tagged or queued)
+                        member = self.itself(room) if host else self.pick(rid, room, row)
                     if member is None:
                         continue
                     try:
@@ -421,6 +431,9 @@ class Talk:
                         failed += 1
                     spoken += 1
                     if self.newest(rid) != latest:  # the researcher cut in: look again before anyone goes on
+                        if queued and rows[at + 1:]:
+                            with self.lock:
+                                self.waiting[rid] = rows[at + 1:] + self.waiting.get(rid, [])
                         break
                 if wish and self.newest(rid) == latest:
                     self.operate(rid, token, wish, remote)
@@ -458,7 +471,7 @@ class Talk:
                    f"当前名单：{json.dumps(listed, ensure_ascii=False) if listed else '（还没有）'}\n发言：{transcript(history)[-12000:]}")
         images = self.pictures.recent(rid, history)
         for again in (False, True):
-            result = self.ask(rid, token, room, self.model(room), meeting_roster.PROPOSE, context, HOST_NAME, remote,
+            result = self.ask(rid, token, room, self.model(room), self.prompts["propose"], context, HOST_NAME, remote,
                               effort=room["chair_effort"], images=images)
             found = parse(result.raw) or {}
             try:
@@ -474,7 +487,7 @@ class Talk:
             old = meeting_roster.attached(waiting)["members"] if waiting else []
             card = dict(status="pending", opening=True, seen=latest, members=self.roster.people(found["plan"], self.model(room), old))
             if waiting:
-                self.roster.save(waiting["id"], {**meeting_roster.attached(waiting), "status": "replaced"})
+                self.roster.save(rid, waiting["id"], {**meeting_roster.attached(waiting), "status": "replaced"})
             self.append(rid, HOST_NAME, result.model, str(found.get("reply") or "").strip()[:2000], "chair", attached=dict(roster=card))
 
     def seat(self, rid, token, history):
@@ -493,19 +506,19 @@ class Talk:
         fresh = self.roster.confirm(rid, card)
         names = "、".join(m["name"] for m in fresh)
         opening = meeting_roster.attached(card)["opening"]
-        self.append(rid, NOTICE, "", f"会议开始，成员：{names}" if opening else f"{names} 加入会议", "chair")
+        self.append(rid, NOTICE, "", self.begun.format(names=names) if opening else f"{names} 加入会议", "chair")
 
     def answer(self, rid, card, yes, remote):
         """The researcher's decision about a card."""
         with self.lock:
             found = meeting_roster.attached(card)
             if not yes:
-                self.roster.save(card["id"], {**found, "status": "declined"})
+                self.roster.save(rid, card["id"], {**found, "status": "declined"})
                 return
             self.welcome(rid, card)
             if found["opening"]:
                 self.running.pop(rid, None)  # it may still be working on another version of the list
-                self.start(rid, remote, "opening")
+                self.start(rid, remote, "waiting" if self.waiting.get(rid) else "opening")
             else:
                 self.owe(rid, dict(member=found["members"][0]["key"], ask=found.get("ask") or "请先说说你的看法。"), remote)
 
@@ -519,8 +532,7 @@ class Talk:
             found = json.loads(turn["attached"] or "{}").get("failed")
             if not found or found.get("done"):
                 return
-            self.db.execute("UPDATE meeting_turns SET attached=? WHERE id=?",
-                            (json.dumps(dict(failed={**found, "done": True}), ensure_ascii=False), turn["id"]))
+            self.roster.attach(rid, turn["id"], dict(failed={**found, "done": True}))
             if found.get("mode"):
                 self.start(rid, remote, found["mode"])
             else:
@@ -552,7 +564,7 @@ class Talk:
     def fail(self, rid, token, exc, mode):
         with self.lock:
             if self.active(rid, token):
-                self.append(rid, NOTICE, "", "主持已暂停：" + meeting_roster.plain(exc), "chair",
+                self.append(rid, NOTICE, "", self.left_off + meeting_roster.plain(exc), "chair",
                             attached=dict(failed=dict(key="", mode=mode, detail=str(exc)[:600])))
 
     def leave(self, rid, token):

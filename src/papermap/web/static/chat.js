@@ -136,6 +136,7 @@ window.pmSquadLive = (() => {
     };
     function stopPending() {
       const p = pending; if (!p) return;
+      if (p.group) { group.stop().then(refreshCount); return; }
       setPending(null);
       p.ctl.abort();
       post(`${base}/stop`, { turn: p.turn, ...keyOnly() });  // drops the answer when it arrives (or takes it out again)
@@ -185,6 +186,8 @@ window.pmSquadLive = (() => {
     function bubble(m) {
       const el = document.createElement("div");
       el.className = "chat-msg " + m.role;
+      if (m.id) el.dataset.id = m.id;
+      if (m.role === "event" && group) { log.appendChild(group.dress(el, m)); return el; }
       if (m.role === "squad") {
         el.className = "chat-msg assistant chat-squad-card";
         el.dataset.run = m.run_id;
@@ -206,6 +209,7 @@ window.pmSquadLive = (() => {
           if (m.open) meta.before(window.pmAssistant.openLink(m.open));
           if (m.sheet) meta.before(window.pmAssistant.sheet(m.sheet));
         }
+        if (group) group.dress(el, m);
       } else {
         el.innerHTML = `<div class="err-text small">${esc(m.content)}</div>`;
       }
@@ -259,7 +263,8 @@ window.pmSquadLive = (() => {
       if (!j || !j.ok) { log.textContent = t("读取对话失败"); return false; }
       fillModels(j.models, j.model, j.effort || localStorage.getItem(MODEL_PREF + "_effort") || "");
       log.innerHTML = ""; count = 0;
-      if (!j.messages.length) empty(); else j.messages.forEach(bubble);
+      if (!j.messages.length) empty(); else j.messages.filter(m => group || m.role !== "event").forEach(bubble);
+      group?.load(j);
       showArchive(j.archive || []);
       scroll();
       loaded = true;
@@ -273,12 +278,15 @@ window.pmSquadLive = (() => {
       const attachment = figure, text = input.value.trim();
       if (!text && !quote && !attachment) return;
       if (!loaded && !(await load())) return;
-      if (attachment !== figure || text !== input.value.trim() || box.classList.contains("chat-busy") || pending) return;
+      if (attachment !== figure || text !== input.value.trim() || box.classList.contains("chat-busy")) return;
+      if (group?.active() && !attachment) { if (text || quote) askGroup(text); return; }  // cut in while the members talk
+      if (pending) return;
       if (squadOn()) { squadAsk(text); return; }
       const forced = forceOperator; forceOperator = false;
-      if (!attachment && !quote && window.pmAssistant && (forced || window.pmAssistant.looksLikeCommand(text))) {
+      if (!attachment && !quote && window.pmAssistant && (forced || window.pmAssistant.looksLikeCommand(text) && !text.includes("@"))) {
         if (await operate(text, forced)) return;
       }
+      if (group?.on() && !attachment) { askGroup(text); return; }
       if (!count && log.querySelector(".chat-empty")) log.innerHTML = "";
       const question = text || (attachment ? t("请解释这张图。") : t("请解释这段。"));
       const u = bubble({ role: "user", content: question, figure: attachment, quote: quote && quote.text, page: quote && quote.page });
@@ -302,9 +310,16 @@ window.pmSquadLive = (() => {
         else if (!drafts.get(draftKey(attachment))?.text) drafts.set(draftKey(attachment), { text, quote: savedQuote });
         bubble({ role: "error", content: j.message || t("发送失败") }); follower.grew(); return;
       }
-      if (j.user) { if (j.user.at) u.dataset.at = j.user.at; if (j.user.turn) u.dataset.turn = j.user.turn; }
+      if (j.user) { if (j.user.at) u.dataset.at = j.user.at; if (j.user.turn) u.dataset.turn = j.user.turn; if (j.user.id) u.dataset.id = j.user.id; }
       const r = bubble(j.reply);
-      if (squadBtn && !squadBtn.hidden && (BIG.test(text) || (!isPage && DEEP.test(text)))) {
+      if (group && DEEP.test(text)) {
+        const tip = document.createElement("div");
+        tip.className = "chat-squad-hint small";
+        tip.innerHTML = esc(t("这个问题适合多几双眼睛：")) + ` <button type="button" class="link">${esc(t("请人一起看"))}</button>`;
+        tip.querySelector("button").addEventListener("click", () => { group.begin("invite"); tip.remove(); });
+        r.appendChild(tip);
+      }
+      if (squadBtn && !squadBtn.hidden && BIG.test(text)) {
         const tip = document.createElement("div");
         tip.className = "chat-squad-hint small";
         tip.innerHTML = esc(t("这个问题适合交给智能体小队：几名成员分头查库、精读、挑错，再写成带出处的报告。"))
@@ -314,6 +329,30 @@ window.pmSquadLive = (() => {
       }
       follower.grew();
     }
+
+    // ---- members who were invited into a paper's conversation (paper-group.js)
+    async function askGroup(text) {
+      const q = quote, turn = newTurn(), shown = text || t("请解释这段。");
+      ui_started();
+      const u = bubble({ role: "user", content: shown, quote: q && q.text, page: q && q.page, turn });
+      input.value = ""; setQuote(null); scroll();
+      const r = await group.send(shown, q, turn);
+      if (!r.ok) { u.remove(); putBack(text, q); bubble({ role: "error", content: r.message || t("发送失败") }); follower.grew(); }
+    }
+    function ui_started() { log.querySelector(".chat-empty")?.remove(); }
+    const group = isPage || !window.pmPaperGroup ? null : window.pmPaperGroup({
+      box, log, input, say, follower, bubble, putBack, url: `${base}/group`, started: ui_started,
+      post: body => post(`${base}/group`, body), choice: () => ({ model: sel.value, effort: effort() }), quote: () => quote, clearQuote: () => setQuote(null),
+      changed: on => { if (on) setPending({ group: true }); else if (pending?.group) setPending(null); sendFace(); },
+    });
+    // while members talk the button stops them, and sends as soon as something is written
+    const sendFace = () => {
+      if (!pending?.group) return;
+      const typed = !!input.value.trim();
+      sendBtn.classList.toggle("stop", !typed); sendLabel.textContent = typed ? t("发送") : t("停止");
+      sendBtn.title = typed ? t("发送") : t("停止这一轮发言");
+    };
+    input.addEventListener("input", sendFace);
 
     // ---- the AI that operates PaperMap: an instruction becomes look-ups, a navigation and/or an operation sheet
     let forceOperator = false;
@@ -334,6 +373,7 @@ window.pmSquadLive = (() => {
       if (j.ok && j.question) { u.remove(); input.value = text; return false; }  // a question: the normal chat answers it
       if (!j.ok) { u.remove(); input.value = text; bubble({ role: "error", content: j.message || t("发送失败") }); scroll(); return true; }
       if (j.user?.at) u.dataset.at = j.user.at;
+      if (j.user?.id) u.dataset.id = j.user.id;
       bubble(j.reply); follower.grew();
       if (j.navigate && j.reply.open) A.go(j.reply.open, isPage);
       return true;
@@ -352,7 +392,7 @@ window.pmSquadLive = (() => {
     loadSaved();
 
     // ---- agent squad from the page drawer: preview with cost, confirm, then a live card in the log
-    const squadUrl = isPage ? "/api/page-chat/squad" : `/api/paper/${pid}/chat/squad`;
+    const squadUrl = "/api/page-chat/squad";
     const DEEP = /精读|站得住|可信|局限|方法.*(对|靠谱)|设计.*(合理|问题)|和我.*库|robust|limitation|critique/i;
     const BIG = /比较|对比|综述|梳理|核对|汇总|系统地|所有|哪些研究|哪些论文|compare|review|systematic|which (studies|papers)|all (studies|papers)/i;
     const squadBtn = box.querySelector("[data-chat-squad]"), sqBar = box.querySelector("[data-chat-squad-confirm]");
@@ -393,7 +433,7 @@ window.pmSquadLive = (() => {
       const scope = j.questions.length ? `${esc(t("研究问题"))}：${j.questions.map(esc).join("；")}`
         : j.field ? `${esc(t("学科"))}：${esc(j.field)}` : j.scope ? `${esc(t("范围"))}：${esc(j.scope)}` : "";
       const cost = window.pmSquadCost(j);
-      const simple = text.length < 24 && !BIG.test(text) && !DEEP.test(text);
+      const simple = text.length < 24 && !BIG.test(text);
       sqPlan.innerHTML = (simple ? `<div class="chat-squad-simple">${esc(t("这个问题可能普通回答就够了，不一定需要小队。"))}</div>` : "")
         + `<b>${esc(j.label)}</b> · ${j.members.map(esc).join(" · ")}<br>${esc(j.description)}`
         + (scope ? `<br>${scope}` : "") + `<br><span class="muted">${esc(cost)}</span>`;
@@ -432,13 +472,15 @@ window.pmSquadLive = (() => {
       live.tick();
       if (active) setTimeout(() => watchSquad(el), 2500);
     }
-    sendBtn.addEventListener("click", () => (pending ? stopPending() : send()));
+    sendBtn.addEventListener("click", () => (pending && !(pending.group && input.value.trim()) ? stopPending() : send()));
     // edit a question already sent: it (and what follows) is taken back, its text returns to the input
     log.addEventListener("click", async e => {
       const b = e.target.closest("[data-chat-edit]"); if (!b) return;
       const el = b.closest(".chat-msg.user"); if (!el || box.classList.contains("chat-busy")) return;
       if (pending && pending.u === el) { stopPending(); return; }
-      if (pending) return;
+      if (pending?.group) await group.stop();
+      else if (pending) return;
+      if (!el.isConnected) return;  // it was the one being answered: its text is back in the input
       const after = []; for (let n = el.nextElementSibling; n; n = n.nextElementSibling) if (n.classList.contains("chat-msg")) after.push(n);
       if (after.length > 1) {
         const msg = t("修改这条问题？") + "\n\n" + t("它之后的 {n} 条消息也会撤回。").replace("{n}", after.length);
@@ -459,8 +501,7 @@ window.pmSquadLive = (() => {
       const cmd = enterMode() === "cmd";
       if (figure) { input.placeholder = t("想问这张图的哪个部分？"); return; }
       if (box.classList.contains("squad-mode")) {
-        input.placeholder = isPage ? t("把一个大问题交给小队，例如：比较这些研究对成纤维细胞作用的结论")
-                                   : t("让小队精读这篇，例如：这篇的结论站得住吗？和我库里的研究有什么不同？");
+        input.placeholder = t("把一个大问题交给小队，例如：比较这些研究对成纤维细胞作用的结论");
         return;
       }
       input.placeholder = isPage ? t(cmd ? "问问这个页面的内容…… ⌘↩ 发送" : "问问这个页面的内容…… ↩ 发送，⇧↩ 换行")
@@ -503,7 +544,7 @@ window.pmSquadLive = (() => {
       const cmd = e.metaKey || e.ctrlKey;
       if (enterMode() === "cmd" ? cmd : (!e.shiftKey && !e.altKey && !cmd) || cmd) {
         e.preventDefault();
-        if (pending) { say(t("上一个问题还在回答；可以先点「停止」再发，也可以接着写，等它答完再发")); return; }
+        if (pending && !pending.group) { say(t("上一个问题还在回答；可以先点「停止」再发，也可以接着写，等它答完再发")); return; }
         send();
       }
     });
@@ -518,7 +559,7 @@ window.pmSquadLive = (() => {
     box.querySelector("[data-chat-new]").addEventListener("click", async () => {
       if (!count) return;
       const j = await post(`${base}/clear`, extra());
-      if (j.ok) { log.innerHTML = ""; count = 0; empty(); sumBox.hidden = true; reloadArchive(); say(t("已开始新对话，原对话在「以前的讨论」里")); }
+      if (j.ok) { group?.reset(); log.innerHTML = ""; count = 0; empty(); sumBox.hidden = true; reloadArchive(); say(t("已开始新对话，原对话在「以前的讨论」里")); }
     });
 
     // earlier (ended) discussions, kept as they were
@@ -528,8 +569,8 @@ window.pmSquadLive = (() => {
       box.querySelector("[data-chat-history-n]").textContent = list.length || "";
       arch.innerHTML = list.map(a => `<details class="chat-old"><summary><b>${esc(a.ended_at.slice(0, 16).replace("T", " "))}</b> · ${esc(a.first)} <span class="muted">（${a.n} ${esc(t("个问题"))}）</span></summary>`
         + (a.summary_html ? `<div class="chat-old-sum md">${a.summary_html}</div>` : "")
-        + a.messages.map(m => m.role === "user" ? `<div class="chat-msg user">${figureTag(m.figure)}<div>${esc(m.content).replace(/\n/g, "<br>")}</div></div>`
-                                                : `<div class="chat-msg assistant"><div class="md">${m.html}</div></div>`).join("") + "</details>").join("");
+        + a.messages.filter(m => m.role !== "event").map(m => m.role === "user" ? `<div class="chat-msg user">${figureTag(m.figure)}<div>${esc(m.content).replace(/\n/g, "<br>")}</div></div>`
+                                                : `<div class="chat-msg assistant">${m.speaker ? `<div class="chat-who"><b>${esc(m.speaker)}</b></div>` : ""}<div class="md">${m.html}</div></div>`).join("") + "</details>").join("");
     }
     async function reloadArchive() {
       const j = await fetch(chatUrl("archive")).then(r => r.json()).catch(() => null);
@@ -544,6 +585,7 @@ window.pmSquadLive = (() => {
       btn.disabled = false; btn.textContent = t("结束讨论");
       if (!j.ok) { say(j.message || t("总结失败")); return; }
       // the discussion has ended: start empty, show the summary to confirm
+      group?.reset();
       log.innerHTML = ""; count = 0; empty(); reloadArchive();
       sumText.value = j.text; sumBox.hidden = false; sumText.focus(); sumBox.scrollIntoView({ block: "start" });
     });
@@ -736,7 +778,9 @@ window.pmSquadLive = (() => {
       legacy = localStorage.getItem("pm_side_tab") === "chat";
       if (legacy) localStorage.setItem("pm_side_tab", "card");
     } catch (_) { /* Storage can be disabled. */ }
-    showPaperChat(panel, legacy || !drawer.hidden, false);
+    const asked = new URLSearchParams(location.search).get("chat") === "1" && new URLSearchParams(location.search).get("id") === panel.dataset.paper;
+    if (asked) history.replaceState(history.state, "", location.pathname + "?id=" + panel.dataset.paper);
+    showPaperChat(panel, legacy || asked || !drawer.hidden, false);
   };
   const first = document.querySelector(".panel");
   if (first) window.pmChatInit(first);

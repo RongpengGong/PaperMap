@@ -21,6 +21,8 @@ class Unavailable(ValueError):
 
 
 class Chair:
+    purpose = "meeting"  # how its model calls are named on the costs page
+
     def __init__(
         self, config, db, pipeline, library, roster, room, turns, append, lock
     ):
@@ -38,7 +40,7 @@ class Chair:
         if not isinstance(effort, str) or (effort and effort not in option.get("efforts", [])):
             raise Unavailable("这个模型不支持所选的推理强度")
         result = self.llm.chat_text(
-            prompt + "\n" + CITATIONS, context, purpose="meeting",
+            prompt + "\n" + CITATIONS, context, purpose=self.purpose,
             eff=chat.resolve(self.config, model, effort=effort, choices=models.choices(self.config)),
             **extra,
         )

@@ -113,8 +113,15 @@ class Roster:
         """The list that still needs a yes (the latest one)."""
         return next((t for t in reversed(self.cards(rid)) if attached(t)["status"] == "pending" and attached(t)["opening"] == opening), None)
 
-    def save(self, turn_id, card):
-        self.db.execute("UPDATE meeting_turns SET attached=? WHERE id=?", (json.dumps(dict(roster=card), ensure_ascii=False), turn_id))
+    # what changes in the record of a chat (paper_talk.py keeps the same record with the paper instead)
+    def attach(self, rid, turn_id, found):
+        self.db.execute("UPDATE meeting_turns SET attached=? WHERE id=?", (json.dumps(found, ensure_ascii=False), turn_id))
+
+    def keep(self, rid, members):
+        self.db.execute("UPDATE meetings SET members=? WHERE id=?", (json.dumps(members, ensure_ascii=False), rid))
+
+    def save(self, rid, turn_id, card):
+        self.attach(rid, turn_id, dict(roster=card))
 
     def people(self, plan, fallback, old=()):
         """Checked members from the host's plan; those already listed keep their model and face."""
@@ -181,13 +188,13 @@ class Roster:
             member.update(model=option["key"], effort=effort)
         else:
             raise ValueError("未知操作。")
-        self.save(turn_id, card)
+        self.save(rid, turn_id, card)
 
     def confirm(self, rid, turn):
         """The people on the card take their seats. Returns them. The caller holds the room's lock."""
         card, room = attached(turn), self.room(rid)
         seated = room["members"]
         fresh = [m for m in card["members"] if not any(s["key"] == m["key"] for s in seated)]
-        self.db.execute("UPDATE meetings SET members=? WHERE id=?", (json.dumps(seated + fresh, ensure_ascii=False), rid))
-        self.save(turn["id"], {**card, "status": "confirmed"})
+        self.keep(rid, seated + fresh)
+        self.save(rid, turn["id"], {**card, "status": "confirmed"})
         return fresh

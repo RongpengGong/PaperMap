@@ -222,7 +222,19 @@ def load(store: Path) -> dict:
     return {"messages": [], "model": ""}
 
 
+def number(data: dict) -> dict:
+    """Give every message an id that only grows (also after messages were taken back)."""
+    last = max([data.get("last_id") or 0, *(m.get("id") or 0 for m in data["messages"])])
+    for m in data["messages"]:
+        if not m.get("id"):
+            last += 1
+            m["id"] = last
+    data["last_id"] = last
+    return data
+
+
 def save(store: Path, data: dict) -> None:
+    number(data)
     store.parent.mkdir(parents=True, exist_ok=True)
     atomic_write(store, json.dumps(data, ensure_ascii=False, indent=1))
 
@@ -240,6 +252,7 @@ def archive(store: Path, summary: str | None = None) -> bool:
         data["archive"] = ([{"ended_at": _now(), "messages": data["messages"], "summary": summary or ""}]
                            + list(data.get("archive") or []))[:MAX_ARCHIVE]
         data["messages"] = []
+        data.pop("members", None)  # whoever was invited leaves with the discussion
         save(store, data)
         return True
 
@@ -249,6 +262,32 @@ def append(store: Path, *msgs: dict) -> None:
         data = load(store)
         data["messages"] += list(msgs)
         save(store, data)
+
+
+def change(store: Path, edit):
+    """Change the stored conversation in one step; returns what ``edit`` returns."""
+    with _LOCK:
+        data = number(load(store))
+        out = edit(data)
+        save(store, data)
+        return out
+
+
+def history(messages: list[dict]) -> list[dict]:
+    """Earlier turns for a model. Members who were invited keep their names; lists to confirm and
+    notices are left out; answers in a row become one (some services want strict alternation)."""
+    out = []
+    for m in messages:
+        if m["role"] == "event" or m["role"] == "squad" and not m.get("content"):
+            continue
+        # a squad's finished report counts as an answer the reader can discuss further
+        role = "user" if m["role"] == "user" else "assistant"
+        text = _user_content(m) if role == "user" else (f"【{m['speaker']}】" if m.get("speaker") else "") + m["content"]
+        if out and out[-1]["role"] == role == "assistant":
+            out[-1]["content"] += "\n\n" + text
+        else:
+            out.append({"role": role, "content": text})
+    return out
 
 
 def set_squad_result(store: Path, run_id: int, text: str) -> None:
@@ -394,10 +433,7 @@ def converse(config: Config, llm: LLMClient, store: Path, system: str, text: str
     eff = resolve(config, key, effort)
     with _LOCK:
         data = load(store)
-    # a squad's finished report (role "squad") counts as an answer the reader can discuss further
-    history = [{"role": "user" if m["role"] == "user" else "assistant",
-                "content": _user_content(m) if m["role"] == "user" else m["content"]}
-               for m in data["messages"][-MAX_HISTORY:] if m["role"] != "squad" or m.get("content")]
+    earlier = history(data["messages"][-MAX_HISTORY:])
     msg = {"role": "user", "content": text, "at": _now()}
     turn = turn if _TURN.fullmatch(turn or "") else ""
     if turn:
@@ -420,7 +456,7 @@ def converse(config: Config, llm: LLMClient, store: Path, system: str, text: str
                        f"\n\n{user_prompt}")
     try:
         res = llm.chat_text(system, user_prompt, purpose="chat", paper_id=paper_id, max_tokens=4096,
-                            eff=eff, history=history, **options)
+                            eff=eff, history=earlier, **options)
     except Exception as exc:
         if attachment:
             status = getattr(exc, "status_code", None)
@@ -511,7 +547,8 @@ def summarize(config: Config, llm: LLMClient, store: Path, subject: str, key: st
     if not msgs:
         raise ValueError("还没有讨论内容")
     transcript = "\n\n".join(
-        ("READER: " + _user_content(m)) if m["role"] == "user" else ("ASSISTANT: " + m["content"]) for m in msgs)
+        ("READER: " + _user_content(m)) if m["role"] == "user" else ((m.get("speaker") or "ASSISTANT") + ": " + m["content"])
+        for m in msgs if m["role"] != "event")
     system = "\n".join([
         "You turn a discussion about one paper or one page of a literature library into notes for the reader's own notebook.",
         f"Write in {_language(config)}, as a Markdown bullet list without a heading.",
