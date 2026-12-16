@@ -82,16 +82,19 @@ window.pmSquadLive = (() => {
     const log = box.querySelector("[data-chat-log]"), sel = box.querySelector("[data-chat-model]");
     const effSel = box.querySelector("[data-chat-effort]");
     let models = [];
-    const EFFORT_NAMES = { minimal: t("最低"), low: t("低"), medium: t("中"), high: t("高"), xhigh: t("很高"), max: t("最高"), ultra: t("极高") };
+    const EFFORT_NAMES = { none: t("不思考"), minimal: t("最低"), low: t("低"), medium: t("中"), high: t("高"), xhigh: t("很高"), max: t("最高"), ultra: t("极高") };
     function fillEfforts(want) {
       const m = models.find(x => x.key === sel.value) || {};
       const list = m.efforts || [];
-      effSel.hidden = !list.length;
+      // a model without adjustable effort says so, instead of the control silently disappearing
+      effSel.disabled = !list.length;
+      effSel.hidden = false;
+      if (!list.length) { effSel.innerHTML = `<option value="">${esc(t("推理强度不可调"))}</option>`; return; }
       effSel.innerHTML = `<option value="">${esc(t("默认强度"))}${m.effort ? " (" + esc(EFFORT_NAMES[m.effort] || m.effort) + ")" : ""}</option>`
         + list.map(e => `<option value="${esc(e)}">${esc(EFFORT_NAMES[e] ? `${EFFORT_NAMES[e]} · ${e}` : e)}</option>`).join("");
       effSel.value = list.includes(want) ? want : "";
     }
-    const effort = () => (effSel.hidden ? "" : effSel.value);
+    const effort = () => (effSel.disabled ? "" : effSel.value);
     const input = box.querySelector("[data-chat-text]"), sendBtn = box.querySelector("[data-chat-send]");
     const quoteBox = box.querySelector("[data-chat-quote]"), quoteText = box.querySelector("[data-chat-quote-text]");
     const sumBox = box.querySelector("[data-chat-summary]"), sumText = box.querySelector("[data-chat-summary-text]");
@@ -141,6 +144,40 @@ window.pmSquadLive = (() => {
       putBack(p.text, p.quote);
     }
     const scroll = () => { box.scrollTop = box.scrollHeight; };
+    const atBottom = () => box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+
+    // The answer arrives as JSON lines: {html} = the text so far, {done} = the saved exchange.
+    async function readAnswer(res, onPart) {
+      if (!res.body || !(res.headers.get("content-type") || "").includes("ndjson")) return res.json();
+      const reader = res.body.getReader(), decoder = new TextDecoder();
+      let rest = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        rest += done ? decoder.decode() : decoder.decode(value, { stream: true });
+        const lines = rest.split("\n"); rest = done ? "" : lines.pop();
+        const parts = lines.filter(Boolean).map(l => JSON.parse(l));
+        const end = parts.find(p => p.done);
+        if (end) return end.done;
+        if (parts.length) onPart(parts[parts.length - 1]);  // only the newest text matters
+        if (done) throw new Error("incomplete answer");
+      }
+    }
+    // Before the first words: how long the model has been reading and thinking
+    function thinking(wait) {
+      const began = Date.now();
+      wait.innerHTML = `<span class="chat-dots"><i></i><i></i><i></i></span> <span class="muted small" data-chat-wait></span>`;
+      const show = () => { const el = wait.querySelector("[data-chat-wait]"); if (el) el.textContent = t("正在阅读和思考… {n} 秒").replace("{n}", Math.round((Date.now() - began) / 1000)); };
+      const timer = setInterval(() => { if (wait.isConnected && wait.querySelector("[data-chat-wait]")) show(); else clearInterval(timer); }, 1000);
+    }
+    function drawPart(wait, part) {
+      if (!part.html && !part.drawing) return;
+      const follow = atBottom();  // scrolled up to reread: stay there
+      let md = wait.querySelector(".md");
+      if (!md) { wait.innerHTML = `<div class="md"></div><div class="chat-writing muted small"><span class="chat-dots"><i></i><i></i><i></i></span> <span></span></div>`; md = wait.querySelector(".md"); }
+      md.innerHTML = part.html;
+      wait.querySelector(".chat-writing > span:last-child").textContent = part.drawing ? t("正在画图…") : "";
+      if (follow) scroll();
+    }
 
     function bubble(m) {
       const el = document.createElement("div");
@@ -242,17 +279,18 @@ window.pmSquadLive = (() => {
       if (!count && log.querySelector(".chat-empty")) log.innerHTML = "";
       const question = text || (attachment ? t("请解释这张图。") : t("请解释这段。"));
       const u = bubble({ role: "user", content: question, figure: attachment, quote: quote && quote.text, page: quote && quote.page });
-      const wait = document.createElement("div"); wait.className = "chat-msg assistant pending"; wait.innerHTML = `<span class="chat-dots"><i></i><i></i><i></i></span>`;
+      const wait = document.createElement("div"); wait.className = "chat-msg assistant pending"; thinking(wait);
       log.appendChild(wait); scroll();
       const turn = newTurn();
-      const body = { text: attachment ? question : text, model: sel.value, quote: quote ? quote.text : "", page: quote ? quote.page : null, effort: effort(), turn, ...extra() };
+      const body = { text: attachment ? question : text, model: sel.value, quote: quote ? quote.text : "", page: quote ? quote.page : null, effort: effort(), turn, stream: true, ...extra() };
       if (attachment) { body.figure_id = attachment.id; body.figure_revision = attachment.revision; }
       const me = { turn, ctl: new AbortController(), u, wait, text, quote: body.quote ? { text: body.quote, page: body.page } : null };
       input.value = ""; setQuote(null); setPending(me);
       const j = await fetch(base, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ csrf, ...body }),
                                     signal: me.ctl.signal })
-        .then(r => r.json()).catch(e => (e && e.name === "AbortError" ? { ok: false, stopped: true } : { ok: false, message: t("网络错误") }));
+        .then(r => readAnswer(r, part => { if (pending === me) drawPart(wait, part); })).catch(e => (e && e.name === "AbortError" ? { ok: false, stopped: true } : { ok: false, message: t("网络错误") }));
       if (pending !== me) return;  // stopped by the reader: the text is already back in the input
+      const follow = atBottom();
       setPending(null); wait.remove();
       if (j.stopped) return;
       if (!j.ok) {
@@ -272,7 +310,7 @@ window.pmSquadLive = (() => {
         tip.querySelector("button").addEventListener("click", () => { setSquad(true); input.value = text; squadAsk(text); tip.remove(); });
         r.appendChild(tip);
       }
-      scroll();
+      if (follow) scroll();
     }
 
     // ---- the AI that operates PaperMap: an instruction becomes look-ups, a navigation and/or an operation sheet

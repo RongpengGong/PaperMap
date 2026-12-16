@@ -158,6 +158,8 @@ def _open_mac_terminal(command: list[str]) -> None:
 class ClaudeCliClient:
     """Small OpenAI-style facade for PaperMap text and inline image tasks."""
 
+    reports_deltas = True
+
     def __init__(self, data_dir: Path | None = None, *, executable: str | None = None, timeout_s: float = 180):
         # data_dir is accepted for the settings integration; credentials always
         # remain in Claude Code's own storage, never in PaperMap's data directory.
@@ -173,6 +175,56 @@ class ClaudeCliClient:
             return subprocess.run(args, input=prompt, capture_output=True, text=True,
                                   encoding="utf-8", errors="replace", timeout=timeout,
                                   cwd=cwd, env=env, shell=False)
+
+    def _run_streaming(self, args: list[str], on_delta, *, prompt: str, timeout: float, env: dict):
+        """Like ``_run`` for stream-json output, reporting the answer's text as the CLI prints it."""
+        lines: list[str] = []
+        with (tempfile.TemporaryDirectory(prefix="papermap-claude-") as cwd,
+              tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as err):
+            proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, text=True,
+                                    encoding="utf-8", errors="replace", cwd=cwd, env=env, shell=False)
+            timed_out = threading.Event()
+
+            def expire():
+                timed_out.set()
+                proc.kill()
+
+            def feed():
+                try:
+                    proc.stdin.write(prompt)
+                    proc.stdin.close()
+                except OSError:
+                    pass  # the CLI ended early; its output says why
+
+            timer = threading.Timer(timeout, expire)
+            timer.daemon = True
+            timer.start()
+            writer = threading.Thread(target=feed, daemon=True)
+            writer.start()
+            try:
+                for line in proc.stdout:
+                    try:
+                        event = json.loads(line)
+                    except ValueError:
+                        event = None
+                    if isinstance(event, dict) and event.get("type") == "stream_event":
+                        delta = (event.get("event") or {}).get("delta") or {}
+                        if delta.get("type") == "text_delta" and delta.get("text"):
+                            on_delta(delta["text"])
+                        continue
+                    lines.append(line)
+                proc.wait()
+            finally:
+                timer.cancel()
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+                proc.stdout.close()
+                writer.join(timeout=5)
+            if timed_out.is_set():
+                raise subprocess.TimeoutExpired("claude", timeout)
+            err.seek(0)
+            return SimpleNamespace(stdout="".join(lines), stderr=err.read(), returncode=proc.returncode)
 
     def _identity(self, exe: str, *, browser: bool) -> tuple[bool, str, str, bool]:
         args = [*_cli_args(exe, browser=browser), "auth", "status"]
@@ -274,7 +326,8 @@ class ClaudeCliClient:
         return {**state, "ok": True, "message": "已退出官方 Claude Code 登录（本机 CLI 共用此登录）。"}
 
     def create(self, model: str, messages: list[dict], max_tokens: int = 4096,
-               response_format: dict | None = None, reasoning_effort: str = "", **_: Any) -> Any:
+               response_format: dict | None = None, reasoning_effort: str = "", on_delta=None,
+               **_: Any) -> Any:
         from .llm import LLMError, LLMNotConfigured
 
         # Structured image input uses the documented SDKUserMessage protocol:
@@ -329,14 +382,17 @@ class ClaudeCliClient:
             prompt = json.dumps({"type": "user", "message": {"role": "user", "content": [
                 {"type": "text", "text": prompt}, *images]}, "parent_tool_use_id": None}, ensure_ascii=False) + "\n"
         browser = state["auth_method"] == "claude.ai"
+        events = bool(images or on_delta)
         args = [*_cli_args(state["executable"], browser=browser), "-p", "--input-format", "stream-json" if images else "text",
-                "--output-format", "stream-json" if images else "json",
+                "--output-format", "stream-json" if events else "json",
                 "--tools", "", "--disallowedTools", "mcp__*", "--disable-slash-commands",
                 "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
                 "--no-session-persistence", "--max-turns", "1",
                 "--model", model]
-        if images:
+        if events:
             args.append("--verbose")
+        if on_delta:
+            args.append("--include-partial-messages")
         env = _child_env(browser=browser)
         if reasoning_effort:
             args.extend(["--effort", reasoning_effort])
@@ -345,13 +401,16 @@ class ClaudeCliClient:
             env.pop("CLAUDE_CODE_EFFORT_LEVEL", None)
         env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(max(1, int(max_tokens)))
         try:
-            proc = self._run(args, prompt=prompt, timeout=self.timeout_s, env=env)
+            if on_delta:
+                proc = self._run_streaming(args, on_delta, prompt=prompt, timeout=self.timeout_s, env=env)
+            else:
+                proc = self._run(args, prompt=prompt, timeout=self.timeout_s, env=env)
         except subprocess.TimeoutExpired:
             raise LLMError("Claude Code 请求超时；本次进程已停止，可稍后重试。") from None
         except OSError:
             raise LLMNotConfigured("无法启动 Claude Code；请检查官方 CLI 安装后重试。") from None
         try:
-            if images:
+            if events:
                 # The CLI's final result is authoritative. Do not fall back to
                 # partial assistant text when a request fails or is interrupted.
                 data = None

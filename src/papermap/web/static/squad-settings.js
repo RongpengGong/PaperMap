@@ -7,7 +7,7 @@
   const byKey = Object.fromEntries(roster.map(m => [m.key, m]));
   const $ = id => document.getElementById(id);
   const esc = s => { const d = document.createElement("div"); d.textContent = s == null ? "" : String(s); return d.innerHTML; };
-  const EFFORT = { minimal: t("最低"), low: t("低"), medium: t("中"), high: t("高"), xhigh: t("很高"), max: t("最高"), ultra: t("极高") };
+  const EFFORT = { none: t("不思考"), minimal: t("最低"), low: t("低"), medium: t("中"), high: t("高"), xhigh: t("很高"), max: t("最高"), ultra: t("极高") };
   const price = m => m.billing === "subscription" ? t("订阅额度") : `$${m.price_in.toFixed(2)}/$${m.price_out.toFixed(2)}`;
 
   function modelOptions(cur) {

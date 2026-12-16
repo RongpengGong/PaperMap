@@ -21,7 +21,7 @@ from .figspec import GUIDE as FIGURE_GUIDE
 from .config import PRESETS, PROVIDERS, SIGN_IN_PROVIDERS, Config
 from .evidence import document_revision
 from .kb_writer import atomic_write
-from .llm import LLMClient
+from .llm import LLMClient, api_efforts
 from .registry import Registry
 from .i18n import prose_language
 
@@ -91,7 +91,12 @@ def _efforts(config: Config, pid: str, model: str) -> list[str]:
         return list(model_option(model)["reasoning_efforts"])
     if pid == "chatgpt_plan":
         return next((list(r["reasoning_efforts"]) for r in _chatgpt_catalog(config) if r["id"] == model), [])
-    return []
+    if pid in SIGN_IN_PROVIDERS:
+        return []
+    eff = config.effective_llm()  # reached with an API key
+    if pid != eff.get("provider"):
+        eff = config.resolve_llm({**config.llm, "provider": pid})
+    return api_efforts({**eff, "model": model})
 
 
 def model_choices(config: Config, probe_all: bool = False, offline: bool = False) -> list[dict]:
@@ -119,7 +124,7 @@ def model_choices(config: Config, probe_all: bool = False, offline: bool = False
     for pid, pre in PROVIDERS.items():
         if config.resolve_llm({**llm, "provider": pid})["api_key"]:
             for m in pre["models"]:
-                add(pid, m, f"{pre['label']} · {m}")
+                add(pid, m, f"{pre['label']} · {m}", _efforts(config, pid, m))
     for pid, pre in PRESETS.items():
         st = states.get(pid) or {}
         if pid in SIGN_IN_PROVIDERS:
@@ -155,11 +160,11 @@ def model_choices(config: Config, probe_all: bool = False, offline: bool = False
         if not (st.get("api_key") or "").strip():
             continue
         for m in list(pre.get("models") or {}) or ([st["model"]] if st.get("model") else []):
-            add(pid, m, f"{pre['label']} · {m}")
+            add(pid, m, f"{pre['label']} · {m}", _efforts(config, pid, m))
     c = llm.get("custom") or {}
     custom = config.resolve_llm({**llm, "provider": "custom"})
     if c.get("base_url") and custom["model"] and custom["api_key"]:
-        add("custom", custom["model"], f"自定义 · {custom['model']}")
+        add("custom", custom["model"], f"自定义 · {custom['model']}", api_efforts(custom))
     return out
 
 
@@ -375,8 +380,9 @@ def _now() -> str:
 # ------------------------------------------------------------------ actions
 def converse(config: Config, llm: LLMClient, store: Path, system: str, text: str, key: str = "main",
              quote: str = "", page: int | None = None, paper_id: int | None = None, effort: str = "",
-             *, attachment: tuple[dict, bytes] | None = None, turn: str = "") -> dict:
+             *, attachment: tuple[dict, bytes] | None = None, turn: str = "", on_text=None) -> dict:
     """One turn: earlier turns from ``store`` go with the new message; both are saved after the answer.
+    ``on_text`` gets the answer so far while the model is still writing it.
 
     ``turn`` names the turn so the reader can stop it; a stopped turn's answer is not saved."""
     text = (text or "").strip()[:MAX_MESSAGE_CHARS]
@@ -400,11 +406,13 @@ def converse(config: Config, llm: LLMClient, store: Path, system: str, text: str
         msg["quote"] = quote
         if page:
             msg["page"] = int(page)
-    image_options = {}
+    options = {}
     if attachment:
         figure, png = attachment
         msg["figure"] = {k: figure[k] for k in ("id", "label", "page", "revision")}
-        image_options["images"] = [png]
+        options["images"] = [png]
+    if on_text:
+        options["on_text"] = on_text
     user_prompt = _user_content(msg)
     if attachment:
         user_prompt = (f"Figure legend:\n{figure['legend'] or '(unavailable)'}\n\n"
@@ -412,7 +420,7 @@ def converse(config: Config, llm: LLMClient, store: Path, system: str, text: str
                        f"\n\n{user_prompt}")
     try:
         res = llm.chat_text(system, user_prompt, purpose="chat", paper_id=paper_id, max_tokens=4096,
-                            eff=eff, history=history, **image_options)
+                            eff=eff, history=history, **options)
     except Exception as exc:
         if attachment:
             status = getattr(exc, "status_code", None)
@@ -438,7 +446,8 @@ def converse(config: Config, llm: LLMClient, store: Path, system: str, text: str
 
 def send(config: Config, registry: Registry, llm: LLMClient, paper_id: int, card: Path, pdf: Path | None,
          notes: str, card_text: str, text: str, key: str = "main", quote: str = "", page: int | None = None,
-         effort: str = "", *, figure_id: int | None = None, figure_revision: str | None = None, turn: str = "") -> dict:
+         effort: str = "", *, figure_id: int | None = None, figure_revision: str | None = None, turn: str = "",
+         on_text=None) -> dict:
     attachment = None
     if figure_id is not None or figure_revision is not None:
         if (type(figure_id) is not int or not 0 < figure_id < 2**63
@@ -452,7 +461,7 @@ def send(config: Config, registry: Registry, llm: LLMClient, paper_id: int, card
         raise ValueError(figures.STALE_FIGURE)
     system = _system(config, row, card_text, notes, paper, with_figure=attachment is not None)
     return converse(config, llm, chat_path(card), system, text, key, quote, page, paper_id, effort,
-                    attachment=attachment, turn=turn)
+                    attachment=attachment, turn=turn, on_text=on_text)
 
 
 def library_overview(registry: Registry, limit_chars: int = 30000) -> str:
@@ -576,6 +585,20 @@ def append_to_notes(config: Config, notes_path: Path, summary: str) -> str:
 
     notecards.append_card(notes_path, _heading(config) + "\n\n" + summary, language=config.output_language)
     return notes_path.read_text("utf-8")
+
+
+def unfinished(text: str) -> tuple[str, bool]:
+    """An answer still being written: hold back a drawing or formula until its block is complete.
+    Returns the part that can be shown and whether a drawing is on its way."""
+    fences = list(re.finditer(r"^```[ \t]*(\w*)", text, re.M))
+    if len(fences) % 2 and fences[-1].group(1).lower() in ("figure", "chart", "diagram"):
+        return text[:fences[-1].start()].rstrip(), True
+    if not len(fences) % 2:
+        for opening, closing in (("$$", "$$"), ("\\[", "\\]")):
+            at = text.rfind(opening)
+            if at >= 0 and (text.count("$$") % 2 if opening == "$$" else closing not in text[at:]):
+                return text[:at].rstrip(), False
+    return text, False
 
 
 def page_links(html: str) -> str:

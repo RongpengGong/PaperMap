@@ -91,7 +91,7 @@ def test_review_fetches_sources_asks_the_evaluator_and_adopts_per_role(config, r
                     headers={remote_web.HEADER: remote_web.SECRET}).status_code == 403
     r = web.post(f"/api/squads/review/{rid}/decide", json={"csrf": tok, "role": "critic", "action": "adopt"}).json()
     assert r["ok"] and r["decision"] == "adopted"
-    assert models.settings(config)["roles"]["critic"]["candidates"][0] == {"model": OPUS, "effort": ""}
+    assert models.settings(config)["roles"]["critic"]["candidates"][0] == {"model": OPUS, "effort": "high"}
     web.post(f"/api/squads/review/{rid}/decide", json={"csrf": tok, "role": "searcher", "action": "reject"})
     assert models.settings(config)["roles"]["searcher"]["candidates"][0]["model"] == "main"
     # saving the role settings keeps the review settings

@@ -84,6 +84,8 @@ def _raise_error(status: int, error: object) -> None:
 
 
 class ChatGPTPlanClient:
+    reports_deltas = True
+
     def __init__(self, auth, timeout_s: float = 180, transport=None):
         self.auth = auth
         self.timeout_s = timeout_s
@@ -187,7 +189,8 @@ class ChatGPTPlanClient:
             raise LLMHTTPError(400, "该 ChatGPT 模型不支持所选推理强度，请获取模型列表后重新选择。")
         return effort
 
-    def create(self, *, model: str, messages: list[dict], reasoning_effort: str | None = None, **_):
+    def create(self, *, model: str, messages: list[dict], reasoning_effort: str | None = None,
+               on_delta=None, **_):
         if not model:
             raise LLMNotConfigured("请在设置中获取并选择 ChatGPT 模型。")
         instructions = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
@@ -205,6 +208,8 @@ class ChatGPTPlanClient:
                 kind = event.get("type")
                 if kind == "response.output_text.delta":
                     parts.append(event.get("delta", ""))
+                    if on_delta:
+                        on_delta(parts[-1])
                 elif kind == "response.completed":
                     result = event.get("response") or {}
                     if result.get("status") not in (None, "completed"):

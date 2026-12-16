@@ -176,7 +176,7 @@ def forward(handler, port: int, assistant: bool = False) -> None:
         handler.send_header("Referrer-Policy", "no-referrer")
         handler.end_headers()
         while True:
-            chunk = reply.read(64 * 1024)
+            chunk = reply.read1(64 * 1024)  # pass on what has arrived: AI answers stream
             if not chunk:
                 break
             handler.wfile.write(chunk)

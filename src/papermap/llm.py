@@ -100,10 +100,13 @@ class LLMClient:
 
     def chat_text(self, system: str, user: str, purpose: str, paper_id: int | None = None,
                   max_tokens: int = 8192, eff: dict | None = None, client: Any = None,
-                  images: list[bytes] | None = None, history: list[dict] | None = None) -> LLMResult:
+                  images: list[bytes] | None = None, history: list[dict] | None = None,
+                  on_text: Callable[[str], None] | None = None) -> LLMResult:
         """Free-text answer (Markdown). ``eff``/``client`` select another endpoint (custom services);
         ``images`` (PNG bytes) are sent with the user message (vision models); ``history`` holds
-        earlier {role, content} turns of a conversation, placed before ``user``."""
+        earlier {role, content} turns of a conversation, placed before ``user``.
+        ``on_text`` gets the answer so far each time more of it arrives (clients that cannot
+        stream never call it); the returned result is the same either way."""
         eff = eff or self.config.effective_llm()
         client = client or self._get_client(eff)
         self.check_budget(eff)
@@ -122,11 +125,8 @@ class LLMClient:
                                   "max_tokens": max(max_tokens, int(eff.get("min_max_tokens") or 0))}
         if not eff.get("no_temperature"):
             kwargs["temperature"] = 0.3
-        if eff.get("extra_body"):
-            kwargs["extra_body"] = eff["extra_body"]
-        if eff.get("provider") in SIGN_IN_PROVIDERS and eff.get("reasoning_effort"):
-            kwargs["reasoning_effort"] = eff["reasoning_effort"]
-        resp = client.chat.completions.create(**kwargs)
+        apply_effort(kwargs, eff)
+        resp = _create_streaming(client, kwargs, on_text) if on_text else client.chat.completions.create(**kwargs)
         raw = strip_think((resp.choices[0].message.content or "") if resp.choices else "")
         usage = getattr(resp, "usage", None)
         pt = int(getattr(usage, "prompt_tokens", 0) or 0)
@@ -167,11 +167,7 @@ class LLMClient:
                 kwargs["response_format"] = {"type": "json_object"}
             if not eff.get("no_temperature"):
                 kwargs["temperature"] = 0.2
-            extra = eff.get("extra_body")
-            if extra:
-                kwargs["extra_body"] = extra
-            if eff.get("provider") in SIGN_IN_PROVIDERS and eff.get("reasoning_effort"):
-                kwargs["reasoning_effort"] = eff["reasoning_effort"]
+            apply_effort(kwargs, eff)
             resp = client.chat.completions.create(**kwargs)
             raw = strip_think((resp.choices[0].message.content or "") if resp.choices else "")
             pt, ct, cost = self._cost(getattr(resp, "usage", None), eff=eff)
@@ -198,6 +194,121 @@ class LLMClient:
                 },
             ]
         raise LLMError(f"LLM returned invalid JSON twice: {last_err}", raw=last_raw)
+
+
+# ------------------------------------------------------------- reasoning effort
+def api_efforts(eff: dict[str, Any]) -> list[str]:
+    """Reasoning-effort levels PaperMap can set for a model reached with an API key (sign-in
+    providers publish their own). Empty when the provider's parameter is not known.
+    Checked 2026-12 against api-docs.deepseek.com/guides/thinking_mode, platform.claude.com
+    (effort) and ai.google.dev (thinking levels). "none" turns thinking off."""
+    model, proto = (eff.get("model") or "").lower(), eff.get("protocol")
+    name = model.rsplit("/", 1)[-1]
+    if name.startswith("deepseek") and proto in ("openai", "responses", "anthropic"):
+        return ["low", "high", "max"] if proto == "anthropic" else ["none", "low", "high", "max"]
+    if name.startswith("claude") and proto == "anthropic":
+        from .claude_cli import model_option
+
+        return list(model_option(name)["reasoning_efforts"])
+    if re.match(r"(gpt-[5-9]|o\d)", name) and "chat" not in name and proto in ("openai", "responses"):
+        return ["low", "medium", "high"]
+    if proto == "gemini" and re.match(r"gemini-[3-9]", name):
+        if name.startswith("gemini-3-pro"):
+            return ["low", "high"]
+        return ["low", "medium", "high"] + (["xhigh"] if name in ("gemini-4-neon", "gemini-4-hydrogen") else [])
+    return []
+
+
+def apply_effort(kwargs: dict[str, Any], eff: dict[str, Any]) -> None:
+    """Add the endpoint's extra body and the chosen reasoning effort, in its protocol's own field."""
+    extra = dict(eff.get("extra_body") or {})
+    effort = eff.get("reasoning_effort") or ""
+    if effort and eff.get("provider") in SIGN_IN_PROVIDERS:
+        kwargs["reasoning_effort"] = effort
+    elif effort:
+        proto = eff.get("protocol")
+        if proto == "responses":
+            extra["reasoning"] = {**(extra.get("reasoning") or {}), "effort": effort}
+        elif proto == "anthropic":
+            extra["output_config"] = {**(extra.get("output_config") or {}), "effort": effort}
+        elif proto == "gemini":
+            gen = dict(extra.get("generationConfig") or {})
+            gen["thinkingConfig"] = {**(gen.get("thinkingConfig") or {}), "thinkingLevel": effort}
+            extra["generationConfig"] = gen
+        else:
+            extra.pop("thinking", None)  # DeepSeek: an explicit switch would override the effort
+            extra["reasoning_effort"] = effort
+        if effort != "none":  # thinking counts as output, and thinking models refuse or ignore sampling
+            kwargs["max_tokens"] = max(int(kwargs.get("max_tokens") or 0), 32000 if effort in ("xhigh", "max") else 16000)
+            kwargs.pop("temperature", None)
+    if extra:
+        kwargs["extra_body"] = extra
+
+
+# ------------------------------------------------------------------- streaming
+def visible_text(raw: str) -> str:
+    """The answer so far, without a chain of thought some models write into the text itself."""
+    head = raw.lstrip()
+    if "</think>" not in raw and (head.startswith("<think>") or (head and "<think>".startswith(head))):
+        return ""
+    return strip_think(raw)
+
+
+def _create_streaming(client: Any, kwargs: dict[str, Any], on_text: Callable[[str], None]) -> Any:
+    """``create`` that reports the text as it arrives and returns the usual complete response.
+    Clients without streaming (plugins) simply answer at once."""
+    parts: list[str] = []
+
+    def add(piece: str) -> None:
+        if piece:
+            parts.append(piece)
+            shown = visible_text("".join(parts))
+            if shown:
+                on_text(shown)
+
+    if getattr(client, "reports_deltas", False):
+        return client.chat.completions.create(**kwargs, on_delta=add)
+    from openai import OpenAI
+
+    if not isinstance(client, OpenAI):
+        return client.chat.completions.create(**kwargs)
+    usage, model, finished = None, "", False
+    with client.chat.completions.create(**kwargs, stream=True, stream_options={"include_usage": True}) as chunks:
+        for chunk in chunks:
+            usage = getattr(chunk, "usage", None) or usage
+            model = getattr(chunk, "model", "") or model
+            for choice in (chunk.choices or [])[:1]:
+                add(getattr(choice.delta, "content", None) or "")
+                finished = finished or bool(choice.finish_reason)
+    if not finished:
+        raise LLMHTTPError(0, CUT_OFF)
+    return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="".join(parts)))],
+                           usage=usage, model=model or kwargs["model"])
+
+
+def sse_events(lines: Any) -> Any:
+    """JSON objects of a server-sent event stream."""
+    data: list[str] = []
+    for line in lines:
+        if line.startswith("data:"):
+            data.append(line[5:].lstrip(" "))
+            continue
+        if line or not data:
+            continue
+        yield from _sse_json(data)
+        data = []
+    yield from _sse_json(data)
+
+
+def _sse_json(data: list[str]) -> list[dict]:
+    payload = "\n".join(data)
+    if not payload or payload == "[DONE]":
+        return []
+    try:
+        event = json.loads(payload)
+    except ValueError as exc:
+        raise LLMHTTPError(0, "unreadable response stream") from exc
+    return [event] if isinstance(event, dict) else []
 
 
 def compute_cost(eff: dict[str, Any], prompt_tokens: int, completion_tokens: int,
@@ -274,6 +385,8 @@ def _versioned(base: str, path: str) -> str:
 class _HTTPClient:
     """Shared retry loop; subclasses build the request and parse the reply."""
 
+    reports_deltas = True  # ``create`` takes ``on_delta`` and then streams
+
     def __init__(self, base_url: str, api_key: str, timeout_s: float,
                  transport: httpx.BaseTransport | None = None):
         self.base = base_url.rstrip("/")
@@ -290,16 +403,35 @@ class _HTTPClient:
 
     def create(self, model: str, messages: list[dict], max_tokens: int = 4096,
                temperature: float | None = None, extra_body: dict | None = None,
-               response_format: dict | None = None, **_: Any) -> Any:
+               response_format: dict | None = None, on_delta: Callable[[str], None] | None = None,
+               **_: Any) -> Any:
         system = "\n\n".join(m["content"] for m in messages if m["role"] == "system" and isinstance(m["content"], str))
         turns = [m for m in messages if m["role"] != "system"]
         json_mode = bool(response_format and response_format.get("type") == "json_object")
         url, headers, body = self.request(model, system, turns, max_tokens, temperature, json_mode, extra_body or {})
         delay = 2.0
         for attempt in range(4):
+            started = False
+
+            def deliver(piece: str) -> None:
+                nonlocal started
+                started = True
+                on_delta(piece)
+
             try:
-                resp = self.http.post(url, headers=headers, json=body)
+                if on_delta:
+                    stream_url, stream_body = self.stream_request(url, body)
+                    with self.http.stream("POST", stream_url, headers=headers, json=stream_body) as resp:
+                        if resp.status_code >= 400 or "json" in resp.headers.get("content-type", ""):
+                            resp.read()  # an error, or an endpoint that ignores streaming: handled below
+                        else:
+                            text, usage, served = self.read_stream(sse_events(resp.iter_lines()), deliver)
+                            return _response(text, *usage, served or model)
+                else:
+                    resp = self.http.post(url, headers=headers, json=body)
             except httpx.HTTPError as exc:
+                if started:  # part of the answer is already on screen: never start over silently
+                    raise LLMHTTPError(0, f"the answer was cut off: {exc}") from exc
                 if attempt == 3:
                     raise LLMHTTPError(0, str(exc)) from exc
                 time.sleep(delay)
@@ -313,12 +445,30 @@ class _HTTPClient:
                 raise LLMHTTPError(resp.status_code, _error_text(resp))
             data = resp.json()
             text, pt, ct, hit = self.parse(data)
-            return SimpleNamespace(
-                choices=[SimpleNamespace(message=SimpleNamespace(content=text))],
-                usage=SimpleNamespace(prompt_tokens=pt, completion_tokens=ct, prompt_cache_hit_tokens=hit),
-                model=data.get("model") or data.get("modelVersion") or model,
-            )
+            if on_delta:
+                on_delta(text)
+            return _response(text, pt, ct, hit, data.get("model") or data.get("modelVersion") or model)
         raise LLMHTTPError(0, "retries exhausted")
+
+    def stream_request(self, url: str, body: dict) -> tuple[str, dict]:
+        return url, {**body, "stream": True}
+
+    def read_stream(self, events: Any, deliver: Callable[[str], None]) -> tuple[str, tuple[int, int, int], str]:
+        raise NotImplementedError  # -> (text, (prompt, completion, cache-hit tokens), model)
+
+
+def _response(text: str, pt: int, ct: int, hit: int, model: str) -> Any:
+    return SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content=text))],
+        usage=SimpleNamespace(prompt_tokens=pt, completion_tokens=ct, prompt_cache_hit_tokens=hit), model=model)
+
+
+def _stream_error(event: dict) -> LLMHTTPError:
+    err = (event.get("response") or {}).get("error") or event.get("error") or event
+    return LLMHTTPError(0, str(err.get("message") or err)[:300] if isinstance(err, dict) else str(err)[:300])
+
+
+CUT_OFF = "the answer was cut off before it was complete"
 
 
 def _parts(content: Any) -> list[tuple[str, str]]:
@@ -366,6 +516,27 @@ class _AnthropicClient(_HTTPClient):
         hit = int(u.get("cache_read_input_tokens") or 0)
         return text, int(u.get("input_tokens") or 0) + hit, int(u.get("output_tokens") or 0), hit
 
+    def read_stream(self, events, deliver):
+        parts, usage, model, done = [], {}, "", False
+        for e in events:
+            kind = e.get("type")
+            if kind == "message_start":
+                msg = e.get("message") or {}
+                model, usage = msg.get("model") or "", dict(msg.get("usage") or {})
+            elif kind == "content_block_delta" and (e.get("delta") or {}).get("type") == "text_delta":
+                parts.append(e["delta"].get("text") or "")
+                deliver(parts[-1])
+            elif kind == "message_delta":
+                usage.update({k: v for k, v in (e.get("usage") or {}).items() if v is not None})
+            elif kind == "message_stop":
+                done = True
+            elif kind == "error":
+                raise _stream_error(e)
+        if not done:
+            raise LLMHTTPError(0, CUT_OFF)
+        _, *counts = self.parse({"usage": usage})
+        return "".join(parts), tuple(counts), model
+
 
 class _ResponsesClient(_HTTPClient):
     """OpenAI Responses API (POST /responses)."""
@@ -403,6 +574,21 @@ class _ResponsesClient(_HTTPClient):
         hit = int((u.get("input_tokens_details") or {}).get("cached_tokens") or 0)
         return text, int(u.get("input_tokens") or 0), int(u.get("output_tokens") or 0), hit
 
+    def read_stream(self, events, deliver):
+        parts = []
+        for e in events:
+            kind = e.get("type")
+            if kind == "response.output_text.delta":
+                parts.append(e.get("delta") or "")
+                deliver(parts[-1])
+            elif kind in ("response.completed", "response.incomplete"):  # incomplete = output limit reached
+                result = e.get("response") or {}
+                text, *counts = self.parse(result)
+                return text or "".join(parts), tuple(counts), result.get("model") or ""
+            elif kind in ("response.failed", "error"):
+                raise _stream_error(e)
+        raise LLMHTTPError(0, CUT_OFF)
+
 
 class _GeminiClient(_HTTPClient):
     """Google Gemini API (POST /models/{model}:generateContent)."""
@@ -421,7 +607,7 @@ class _GeminiClient(_HTTPClient):
         }
         if system:
             body["systemInstruction"] = {"parts": [{"text": system}]}
-        body.update(extra)
+        body.update({**extra, "generationConfig": {**gen, **(extra.get("generationConfig") or {})}})
         name = model if model.startswith("models/") else f"models/{model}"
         return f"{self.base}/{name}:generateContent", {"x-goog-api-key": self.api_key}, body
 
@@ -433,6 +619,25 @@ class _GeminiClient(_HTTPClient):
         return (text, int(u.get("promptTokenCount") or 0),
                 int(u.get("candidatesTokenCount") or 0) + int(u.get("thoughtsTokenCount") or 0),
                 int(u.get("cachedContentTokenCount") or 0))
+
+    def stream_request(self, url, body):
+        return url.replace(":generateContent", ":streamGenerateContent") + "?alt=sse", body
+
+    def read_stream(self, events, deliver):
+        parts, usage, model, done = [], {}, "", False
+        for e in events:
+            if e.get("error"):
+                raise _stream_error(e)
+            piece = self.parse(e)[0]
+            usage, model = e.get("usageMetadata") or usage, e.get("modelVersion") or model
+            done = done or any(c.get("finishReason") for c in e.get("candidates") or [])
+            if piece:
+                parts.append(piece)
+                deliver(piece)
+        if not done:
+            raise LLMHTTPError(0, CUT_OFF)
+        _, *counts = self.parse({"usageMetadata": usage})
+        return "".join(parts), tuple(counts), model
 
 
 HTTP_CLIENTS: dict[str, type[_HTTPClient]] = {
@@ -502,10 +707,7 @@ def check_connection(eff: dict[str, Any], timeout_s: float = 60) -> dict[str, An
             "model": eff["model"], "max_tokens": 16 if not eff.get("min_max_tokens") else 2048,
             "messages": [{"role": "user", "content": "Reply with the single word: OK"}],
         }
-        if eff.get("extra_body"):
-            kwargs["extra_body"] = eff["extra_body"]
-        if eff.get("provider") in SIGN_IN_PROVIDERS and eff.get("reasoning_effort"):
-            kwargs["reasoning_effort"] = eff["reasoning_effort"]
+        apply_effort(kwargs, eff)
         resp = client.chat.completions.create(**kwargs)
         text = (resp.choices[0].message.content or "").strip()
         usage = getattr(resp, "usage", None)

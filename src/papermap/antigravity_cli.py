@@ -287,6 +287,8 @@ def _prompt(messages, response_format, images_allowed):
 
 
 class AntigravityCliClient:
+    reports_deltas = True
+
     def __init__(self, data_dir: Path | None = None, *, executable=None, timeout_s=180):
         self.executable = executable
         self.timeout_s = max(0.1, float(timeout_s))
@@ -401,7 +403,8 @@ class AntigravityCliClient:
                         had_text = had_text or bool(block["text"].strip())
                         yield SimpleNamespace(model=selected, choices=[SimpleNamespace(delta=SimpleNamespace(content=block["text"]))])
 
-    def create(self, model, messages, max_tokens=4096, response_format=None, reasoning_effort="", stream=False, **_):
+    def create(self, model, messages, max_tokens=4096, response_format=None, reasoning_effort="", stream=False,
+               on_delta=None, **_):
         # ACP has no per-turn max output token setting. The CLI owns its model's limit.
         chunks = self._chunks(model, messages, reasoning_effort, response_format)
         if stream:
@@ -410,6 +413,8 @@ class AntigravityCliClient:
         for chunk in chunks:
             if chunk.choices:
                 parts.append(chunk.choices[0].delta.content)
+                if on_delta:
+                    on_delta(parts[-1])
             else:
                 return SimpleNamespace(model=chunk.model, usage=chunk.usage,
                                        choices=[SimpleNamespace(message=SimpleNamespace(content="".join(parts)))])

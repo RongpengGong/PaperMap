@@ -1,10 +1,15 @@
 """Per-paper AI discussion next to the PDF: chat, end-of-discussion summary, write to notes."""
 from __future__ import annotations
 
-from functools import partial
+import contextvars
+import json
+import logging
+import threading
+import time
 from typing import Literal
 
 from fastapi import HTTPException, Request
+from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
 from .. import chat, library, notecards, search
@@ -12,7 +17,9 @@ from ..kb_writer import editable_part
 from ..llm import BudgetExceeded, LLMNotConfigured
 
 
+log = logging.getLogger(__name__)
 MAX_SHOWN = 15
+REDRAW_S = 0.12  # an answer being written is redrawn at most this often
 ChatPart = Literal["all", "models", "archive"]
 
 
@@ -57,6 +64,55 @@ def mount_chat(app, config, registry, pipeline, md_html, json_body, pdf_file, ba
             return {"ok": False, "message": tr(str(exc))}
         return {"ok": False, "message": f"{type(exc).__name__}: {str(exc)[:300]}"}
 
+    def finished(r: dict) -> dict:
+        if r.get("stopped"):
+            return {"ok": False, "stopped": True}
+        return {"ok": True, "user": render(r["user"]), "reply": render(r["reply"])}
+
+    async def answer(run, live: bool):
+        """``run(on_text)`` is one chat turn. ``live`` sends the answer while it is written, one JSON
+        object per line: {"html", "drawing"} for the text so far, then the usual result as {"done"}.
+        The turn goes on (and is saved) even if the page is left meanwhile."""
+        if not live:
+            try:
+                return finished(await run_in_threadpool(run, None))
+            except Exception as exc:  # noqa: BLE001 - shown in the chat, never crashes the app
+                return error(exc)
+        ready = threading.Condition()
+        state = {"text": None, "done": None}
+
+        def put(name, value):
+            with ready:
+                state[name] = value
+                ready.notify()
+
+        def work():
+            try:
+                out = finished(run(lambda text: put("text", text)))
+            except Exception as exc:  # noqa: BLE001
+                out = error(exc)
+            put("done", out)
+
+        threading.Thread(target=contextvars.copy_context().run, args=(work,), name="chat-answer", daemon=True).start()
+
+        def feed():
+            line = lambda data: json.dumps(data, ensure_ascii=False) + "\n"  # noqa: E731
+            while True:
+                with ready:
+                    ready.wait_for(lambda: state["done"] is not None or state["text"] is not None)
+                    text, state["text"], done = state["text"], None, state["done"]
+                if done is not None:
+                    yield line({"done": done})
+                    return
+                try:
+                    shown, drawing = chat.unfinished(text)
+                    yield line({"html": chat.page_links(md_html(shown)), "drawing": drawing})
+                except Exception:  # noqa: BLE001 - half a Markdown table or the like: the next redraw has more
+                    log.debug("partial answer not drawn", exc_info=True)
+                time.sleep(REDRAW_S)
+
+        return StreamingResponse(feed(), media_type="application/x-ndjson", headers={"Cache-Control": "no-store"})
+
     def read_chat(store, part: ChatPart):
         # A picker refresh never opens the transcript, and archiving never needs a provider lookup.
         if part == "models":
@@ -81,18 +137,13 @@ def mount_chat(app, config, registry, pipeline, md_html, json_body, pdf_file, ba
         notes = notecards.plain(notes_p.read_text("utf-8")) if notes_p.exists() else ""
         card_text = editable_part(card.read_text("utf-8"), config.output_language) if card.exists() else ""
         page = body.get("page")
-        try:
-            r = await run_in_threadpool(
-                chat.send, config, registry, pipeline.llm, paper_id, card, pdf_file(row), notes, card_text,
-                str(body.get("text", "")), str(body.get("model") or "main"), str(body.get("quote") or ""),
-                int(page) if str(page or "").isdigit() else None, str(body.get("effort") or ""),
-                figure_id=body.get("figure_id"), figure_revision=body.get("figure_revision"),
-                turn=str(body.get("turn") or ""))
-        except Exception as exc:  # noqa: BLE001 - shown in the chat, never crashes the app
-            return error(exc)
-        if r.get("stopped"):
-            return {"ok": False, "stopped": True}
-        return {"ok": True, "user": render(r["user"]), "reply": render(r["reply"])}
+        pdf = pdf_file(row)
+        return await answer(lambda on_text: chat.send(
+            config, registry, pipeline.llm, paper_id, card, pdf, notes, card_text,
+            str(body.get("text", "")), str(body.get("model") or "main"), str(body.get("quote") or ""),
+            int(page) if str(page or "").isdigit() else None, str(body.get("effort") or ""),
+            figure_id=body.get("figure_id"), figure_revision=body.get("figure_revision"),
+            turn=str(body.get("turn") or ""), on_text=on_text), body.get("stream") is True)
 
     def stop_turn(store, body: dict) -> dict:
         try:
@@ -169,16 +220,10 @@ def mount_chat(app, config, registry, pipeline, md_html, json_body, pdf_file, ba
         body = await json_body(request)
         key = page_key(body.get("key"))
         system = chat.page_system(config, registry, str(body.get("title") or "")[:200], key, str(body.get("page_text") or ""))
-        try:
-            r = await run_in_threadpool(partial(chat.converse, turn=str(body.get("turn") or "")), config, pipeline.llm,
-                                        chat.page_store(config.data_dir, key),
-                                        system, str(body.get("text", "")), str(body.get("model") or "main"),
-                                        str(body.get("quote") or ""), None, None, str(body.get("effort") or ""))
-        except Exception as exc:  # noqa: BLE001
-            return error(exc)
-        if r.get("stopped"):
-            return {"ok": False, "stopped": True}
-        return {"ok": True, "user": render(r["user"]), "reply": render(r["reply"])}
+        return await answer(lambda on_text: chat.converse(
+            config, pipeline.llm, chat.page_store(config.data_dir, key), system, str(body.get("text", "")),
+            str(body.get("model") or "main"), str(body.get("quote") or ""), None, None, str(body.get("effort") or ""),
+            turn=str(body.get("turn") or ""), on_text=on_text), body.get("stream") is True)
 
     @app.post("/api/page-chat/stop")
     async def page_chat_stop(request: Request):

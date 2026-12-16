@@ -208,7 +208,7 @@ def test_subscription_models_offer_reasoning_effort(config, monkeypatch):
 
     with pytest.raises(ValueError):
         chat.resolve(config, "claude_cli|opus", "turbo")
-    assert not ch.get("main", {}).get("efforts")  # the default test model (DeepSeek) has none
+    assert ch["main"]["efforts"] == ["none", "low", "high", "max"]  # the default test model (DeepSeek)
 
 
 def test_model_picker_follows_interface_language(config, registry, pdfs):

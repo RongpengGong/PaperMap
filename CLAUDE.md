@@ -868,3 +868,10 @@ mobile_lan.py 负责网络身份及勾选范围，mobile_sync.py 负责将页码
 - **找一遍**：缺 PDF 论文页和论文列表「缺 PDF」筛选上方有「在下载文件夹里找一找」（`POST /api/awaiting/scan`，`GET /api/awaiting/status`），检查最近 120 天、最多 600 个 PDF。
 - **何时监听**：第一次点出版商链接或「找一找」时才开始，macOS 的「下载」文件夹权限提示因此出现在用户预期的时候；之后记下 `catch_downloads.active`，以后启动时只要还有缺 PDF 的论文就自动监听。设置 `catch_downloads: {enabled, folder}`（folder 留空 = ~/Downloads）。「下载」文件夹本身是入口文件夹时不重复监听。没有权限时页面给出系统设置里的位置。手机远程页面拒绝 `/api/awaiting`。
 - 测试：`tests/test_pdf_catcher.py`（找一遍按 DOI 补上、参考文献里的 DOI 和补充材料不算、原文件不变、正在下载的那篇按题目匹配并由真实监听接住、关闭开关、手机拒绝）。临时库在浏览器验收：点出版商链接后进入等待，模拟浏览器下载（先 `.crdownload` 再改名）几秒内补上、页面自动切换到阅读器，列表的「找一找」。
+
+## 24. 回答边写边显示与 API 模型的推理强度（2026-12-16，用户要求）
+
+- **边写边显示**：问 AI（论文对话和页面对话）请求带 `stream: true` 时，接口返回 NDJSON：`{"html","drawing"}` 是到目前为止的回答（服务端渲染，最多每 0.12 秒一次），最后一行 `{"done"}` 与原来的 JSON 结果相同；不带 `stream` 时行为不变。第一个字出来之前显示「正在阅读和思考… N 秒」。没写完的示意图和公式先不显示（`chat.unfinished`）。用户往上翻时不强制滚到底。离开页面不影响回答保存；点「停止」仍按 §15.6 丢弃。
+- **模型层**：`LLMClient.chat_text(on_text=)`；三种 HTTP 协议客户端、ChatGPT、Claude CLI（`stream-json` + `--include-partial-messages`）、Antigravity 的 `create` 都接受 `on_delta`（`reports_deltas = True`），OpenAI 兼容接口用 SDK 的 stream。插件等不支持流式的客户端照旧一次返回。已经开始输出后中断会报错，不自动重来。手机转发（`remote_web`）改用 `read1`，有多少转多少。
+- **API 模型的推理强度**：以前只有订阅模型有，选到 API 模型时下拉框会消失。`llm.api_efforts` 按模型名和协议给出档位（DeepSeek：不思考 / 低 / 高 / 最高；Claude、GPT-5 以上、Gemini 3 以上各按官方文档），`llm.apply_effort` 写进各协议自己的字段，并提高输出上限、去掉 temperature。不认识的模型显示「推理强度不可调」，不再隐藏。小队和会议的模型列表同样带这些档位；「推荐搭配」里的简单角色对 DeepSeek 保持默认，不因此开启思考。
+- 测试：`tests/test_chat_streaming.py`。

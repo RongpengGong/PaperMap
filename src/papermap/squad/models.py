@@ -278,6 +278,8 @@ def recommend(config, budget: str | None = None) -> dict[str, list[dict]]:
                   key=lambda m: m["price_in"] + m["price_out"])
 
     def eff(m, level):
+        if level == "low" and "none" in m["efforts"]:
+            return ""  # e.g. DeepSeek: naming a level would switch thinking on and cost more
         return level if level in m["efforts"] else ""
 
     def other_maker(vendor):
