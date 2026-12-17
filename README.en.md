@@ -154,7 +154,7 @@ Export writing as Word or Markdown and references as BibTeX or RIS.
 | --- | --- |
 | **A sourced deliverable → Agent squad** | Assign a topic review, evidence check, new-paper triage or close reading. A lead divides the work, members search and read, and a critic examines the conclusions. Choose models by role, set a budget, follow progress and decide which proposals to accept. |
 | **A discussion → Meeting room** | Bring papers, fields or handbooks to a journal club or research group meeting. Agree on the participants and their roles with the chair. Call on a member, delegate a question one-to-one or open a submeeting whose findings come back to the parent discussion. Resume the meeting later and revise its minutes. |
-| **Work on project files → Workbench (preview)** | Select local project folders for a separately installed AI engine to read, analyse or edit. It can query your paper library with read-only access. Each prompt starts with a snapshot so you can undo changes to one file or an entire round. |
+| **Work on project files → Workbench (preview)** | Not listed in the sidebar; tell Ask AI to "open the workbench". Select local project folders for a separately installed AI engine to read, analyse or edit. It can query your paper library with read-only access. Each prompt starts with a snapshot so you can undo changes to one file or an entire round. |
 
 ![The six meeting rooms cover weekly review, research group meetings, literature seminars, experimental design, manuscript workshops and open discussion.](docs/assets/screenshots/rooms-en.jpg)
 
