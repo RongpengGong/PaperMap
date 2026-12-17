@@ -9,6 +9,7 @@
   <form id="new-question-form" class="ev-create" hidden>
     <label for="new-question-title">{{ _("研究问题") }}</label>
     <input type="text" id="new-question-title" maxlength="300" required placeholder="{{ _("你想用这些论文回答什么问题？") }}">
+    {% if not request.state.remote %}<div class="keep-question"><button type="button" class="keep-think" id="question-think" title="{{ _("模型看你最近问过 AI 的问题和在读的论文，提议几个；你选中并保存才会建立") }}">{{ _("帮我提议几个") }}</button><div class="keep-ideas" id="question-ideas"></div></div>{% endif %}
     <div class="ev-actions"><button type="button" class="secondary" id="cancel-question">{{ _("取消") }}</button><button type="submit">{{ _("保存问题") }}</button></div>
   </form>
   {% if selected %}
@@ -91,7 +92,7 @@
   {% include "_reuse_evidence.html" %}
   <div data-soft="ev-updates">{% if update_cards %}<h2 class="ev-question-title">{{ _("新论文带来的变化") }}</h2>
   {% for u in update_cards %}{{ ucard(u, 'paper_only', update_outcomes) }}{% endfor %}{% endif %}</div>
-  {% else %}<p class="ev-empty">{{ _("新建一个研究问题，或在阅读 PDF 时选中原文，点击「摘到证据笔记」。不同论文的摘录可以放在同一问题下。") }}</p>{% endif %}
+  {% else %}<p class="ev-empty">{{ _("新建一个研究问题；也可以在 AI 的回答下面点「存为证据」，或在 PDF 里选中原文后点「摘到证据笔记」。不同论文的摘录可以放在同一问题下。") }}</p>{% endif %}
   <p class="err-text small" id="notebook-error" role="alert" hidden></p>
 </div>
 {% endblock %}

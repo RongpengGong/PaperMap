@@ -210,6 +210,7 @@ window.pmSquadLive = (() => {
           if (m.sheet) meta.before(window.pmAssistant.sheet(m.sheet));
         }
         if (group) group.dress(el, m);
+        window.pmKeep.dress(el, isPage ? 0 : pid);
       } else {
         el.innerHTML = `<div class="err-text small">${esc(m.content)}</div>`;
       }

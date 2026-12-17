@@ -902,3 +902,12 @@ mobile_lan.py 负责网络身份及勾选范围，mobile_sync.py 负责将页码
 - **导入面板**：颜色跟随主题；「－」最小化后停在侧栏「导入 PDF」下方，只显示进度（`pm_import_min`，本次窗口内记住）。
 - **自由滚动**（`motion.js` 的 `pmFollow` / `pmPatchHtml`）：问 AI、工作台、会议室共用。用户往上滚就停止跟随，「↓ 最新」回到末尾并恢复跟随；只替换变化的段落。后台刷新论文面板时保留对话的滚动位置。以后有边写边显示的地方都用它，不要自己写 `scrollTop = scrollHeight`。
 - 测试：`tests/test_meeting_talk.py`、`tests/test_meeting_sources.py`。
+
+## 26. 从对话里直接留下证据（2026-12-17，用户同意）
+
+- 依据实际使用情况：用户最常用的是对话，证据笔记一条也没有，而更新卡、缺口提醒、证据对照都依赖研究问题和摘录。
+- **入口**（`static/keep-evidence.js`，`pmKeep.dress`）：论文「问 AI」（含成员发言）、页面对话和会议室里，回答中每个带页码的库内引用后面有一个 ❝ 按钮，回答下方有「存为证据…」（处理整条回答的全部引用）。只有页码能对上库内论文的引用才有；库外文献没有。手机远程页面不显示，`api/evidence/find|keep|suggest` 一律拒绝。
+- **找原句**（`evidence_capture.find`，`POST /api/evidence/find`，每次最多 4 处引用）：回答里引号中的原文先直接定位；其余让主模型在被引用的那一页里挑 1–2 段原句（费用记为 `evidence_find`），每句都必须用 `updates.locate` 在 PDF 里逐字定位到，否则要求重抄一次，仍不行就不给。找不到时写明「这个引用可能不准」；原文和回答不一致时也标出来。没有模型或额度用完时按共同的词找，此时不默认勾选。
+- **保存**（`evidence_capture.keep`）：用户勾选原句、选研究问题和立场（默认「待核对」）后才写入，服务端重新定位，有一句定位不到就整批不存。存的是 PDF 原句，不存 AI 的转述，也不替用户写笔记。
+- **提议研究问题**（`evidence_capture.suggest`，`POST /api/evidence/suggest`）：依据用户最近问 AI 的问题、在读论文和当前这段话提议 3–4 个，只填进输入框；用户保存后才建立。证据笔记的「新建研究问题」里也有「帮我提议几个」。
+- 测试：`tests/test_evidence_capture.py`。

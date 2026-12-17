@@ -2,20 +2,24 @@
 from __future__ import annotations
 
 import json
+import logging
 import secrets
 
 import pymupdf
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
-from .. import evidence, evidence_links, i18n, notelinks, versions
+from .. import evidence, evidence_capture, evidence_links, i18n, notelinks, versions
+from ..llm import BudgetExceeded, LLMNotConfigured
 from ..registry import now_iso
 from .. import gaps as gapmod
 from .. import questions as qmod
 from .. import updates as upd
 
+log = logging.getLogger(__name__)
 
-def mount_evidence(app, config, registry, render, csrf_token, reader_pdf):
+
+def mount_evidence(app, config, registry, render, csrf_token, reader_pdf, llm):
     def check(body):
         csrf = body.get("csrf")
         if not isinstance(csrf, str) or not secrets.compare_digest(csrf.encode(), csrf_token.encode()):
@@ -89,6 +93,46 @@ def mount_evidence(app, config, registry, render, csrf_token, reader_pdf):
             return {"ok": True, "id": evidence.create_question(registry, body.get("title"))}
         except ValueError as exc:
             return problem(exc)
+
+    def pdf_of(pid):
+        try:
+            return reader_pdf(pid)
+        except HTTPException:
+            return None
+
+    @app.post("/api/evidence/find")
+    def find_passages(body: dict):
+        """The PDF's own sentences behind the pages an answer cites (evidence_capture.py)."""
+        check(body)
+        try:
+            items = evidence_capture.find(registry, llm, pdf_of, body.get("items"))
+        except ValueError as exc:
+            return problem(exc)
+        lang = i18n.config_language(config)
+        return {"ok": True, "items": [dict(it, problem=i18n.translate(lang, it["problem"])) for it in items]}
+
+    @app.post("/api/evidence/keep")
+    def keep_passages(body: dict):
+        check(body)
+        try:
+            return {"ok": True, **evidence_capture.keep(registry, pdf_of, body.get("question_id", 0), body.get("question_title"), body.get("items"))}
+        except ValueError as exc:
+            return problem(exc)
+
+    @app.post("/api/evidence/suggest")
+    def suggest_questions(body: dict):
+        check(body)
+        papers = body.get("papers")
+        try:
+            return {"ok": True, "questions": evidence_capture.suggest(config, registry, llm, str(body.get("passage") or ""),
+                                                                      papers if isinstance(papers, list) else ())}
+        except LLMNotConfigured:
+            return problem("还没有连接模型，请先在「设置 → AI 服务」里配置。")
+        except (ValueError, BudgetExceeded) as exc:
+            return problem(exc)
+        except Exception:  # noqa: BLE001 - invalid answer, or the connection dropped
+            log.exception("suggesting research questions failed")
+            return problem("模型这次没有给出问题，请再试一次。", 502)
 
     @app.post("/api/evidence/questions/{qid}/dataset-overlap")
     def save_dataset_overlap(qid: int, body: dict):

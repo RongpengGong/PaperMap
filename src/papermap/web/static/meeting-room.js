@@ -66,6 +66,7 @@
     if (turn.html) text.innerHTML = turn.html; else text.textContent = turn.text;
     body.append(text); row.append(body);
     if (turn.images?.length) { const box = el("div", "mr-pics"); box.append(...turn.images.map(window.pmMeetingFigure)); body.append(box); }
+    if (turn.id) window.pmKeep.dress(text);
     operation(body, turn);
     return row;
   }
@@ -259,6 +260,7 @@
     box.onclose = () => box.remove(); document.body.append(box); box.showModal();
   }
   if ($("#mr-duties")) $("#mr-duties").onclick = duties;
+  for (const text of log.querySelectorAll(".mr-msg .mr-text.md")) window.pmKeep.dress(text);
   for (const tag of log.querySelectorAll("script.mr-op")) operation(tag.parentElement, JSON.parse(tag.textContent));
   function setActive(on) {
     active = on;

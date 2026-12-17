@@ -3196,7 +3196,7 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
     mount_api(app, config, registry, pipeline, background)
     from .evidence_routes import mount_evidence
 
-    mount_evidence(app, config, registry, render, csrf_token, reader_pdf)
+    mount_evidence(app, config, registry, render, csrf_token, reader_pdf, pipeline.llm)
     from .tracking_routes import mount_tracking
 
     mount_tracking(app, config, registry, pipeline, render, csrf_token)

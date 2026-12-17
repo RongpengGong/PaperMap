@@ -85,6 +85,13 @@
   document.getElementById("new-question").addEventListener("click", () => {
     newForm.hidden = false; document.getElementById("new-question-title").focus();
   });
+  const think = document.getElementById("question-think");
+  think?.addEventListener("click", async () => {
+    think.disabled = true; think.textContent = t("正在想…");
+    const ok = await window.pmKeep.ideas(document.getElementById("question-ideas"), {}, title => { document.getElementById("new-question-title").value = title; },
+      message => problem(error, message));
+    think.disabled = false; think.textContent = ok ? t("换几个") : t("帮我提议几个");
+  });
   document.getElementById("cancel-question").addEventListener("click", () => { newForm.hidden = true; });
   newForm.addEventListener("submit", async e => {
     e.preventDefault(); const button = newForm.querySelector("button[type=submit]");
