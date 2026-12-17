@@ -29,7 +29,7 @@ from ..plugin_contributions import export_templates, export_text, translation_se
 from ..plugins import render_snapshot
 from ..squad import runtime as _squad_runtime, store as _squad_store
 from .. import backup as backup_mod
-from .. import kb_git, library, reading_progress, supplements
+from .. import daily_picks, kb_git, library, reading_progress, supplements
 from .. import ocr
 from .. import reader as reader_mod
 from ..llm import check_connection, list_chatgpt_model_options, list_models
@@ -460,6 +460,8 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
                                       for key, item in export_templates(config).items()],
                       purposes_menu=_purposes.all_tags(registry),
                       today=app.state.today_items() if not (q or status or c) else [],
+                      daily=daily_picks.today(config, registry) if not (q or status or c) else None,
+                      waiting_pdf=registry.one("SELECT count(*) AS n FROM papers WHERE status='awaiting_pdf'")["n"],
                       today_done=app.state.today_done() if not (q or status or c) else None,
                       trash_expiring=__import__("papermap.trash", fromlist=["expiring"]).expiring(config, registry),
                       current_collection=(registry.one("SELECT * FROM collections WHERE id=?", (int(c),))
@@ -2757,6 +2759,7 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
         tracking_translate: str = Form(""),
         tracking_take_in_to: str = Form("trial"),
         tracking_trial_all: str = Form(""),
+        tracking_daily: str = Form("3"),
         tr_default: str = Form("bilibili"),
         tr_bilibili_model: str = Form("Index-Translate-35B-A3B"),
         tr_target: str = Form("auto"),
@@ -2891,6 +2894,7 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
             tr["translate"] = bool(tracking_translate)
             tr["take_in_to"] = tracking_take_in_to if tracking_take_in_to in ("trial", "library") else "trial"
             tr["trial_all_imports"] = bool(tracking_trial_all)
+            tr["daily_picks"] = int(tracking_daily) if tracking_daily in ("0", "3", "5") else 3
         config.validate()
         path = config.save()
         try:
@@ -3197,6 +3201,9 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
     from .evidence_routes import mount_evidence
 
     mount_evidence(app, config, registry, render, csrf_token, reader_pdf, pipeline.llm)
+    from .flow_routes import mount_flow
+
+    mount_flow(app, config, registry, pipeline, render, json_body, background)
     from .tracking_routes import mount_tracking
 
     mount_tracking(app, config, registry, pipeline, render, csrf_token)

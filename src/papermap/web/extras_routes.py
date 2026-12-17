@@ -110,12 +110,6 @@ def mount_extras(app, config, registry, pipeline, render, tr, fname, check_csrf=
         for r in registry.query("SELECT id, title FROM papers WHERE status='done' AND starred=1 AND read_status='unread' "
                                 "ORDER BY id DESC LIMIT 3"):
             add(r["id"], r["title"], tr("星标了还没读"))
-        try:
-            for r in registry.query("SELECT id, title, model_reason FROM track_candidates WHERE status='new' AND score >= 7 "
-                                    "ORDER BY score DESC LIMIT 2"):
-                add(-r["id"], r["title"], (r["model_reason"] or tr("新文献里得分最高")), f"/tracking#cand-{r['id']}", "new")
-        except Exception:  # noqa: BLE001
-            pass
         return items
 
     app.state.today_items = today_items

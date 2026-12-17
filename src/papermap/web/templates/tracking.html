@@ -32,6 +32,9 @@
 
   <div class="tr-body">
   <div class="tr-list">
+  {% if status == 'new' and folded and not offset %}<p class="tr-folded small">
+    {% if show_all %}{{ _("正在显示全部候选，包括 {n} 篇放了两周以上、各项得分都低的。", n=folded) }} <a href="/tracking?status=new&amp;lens={{ lens.id if lens else 0 }}&amp;min={{ min_score }}">{{ _("收起它们") }}</a>
+    {% else %}{{ _("收起了 {n} 篇：放了两周以上、各项得分都低。只是不显示，没有替你标「不感兴趣」。", n=folded) }} <a href="/tracking?status=new&amp;lens={{ lens.id if lens else 0 }}&amp;min={{ min_score }}&amp;all=1">{{ _("也显示") }}</a>{% endif %}</p>{% endif %}
   {% for c in items %}
   <article class="tr-card" data-cand="{{ c.id }}" id="cand-{{ c.id }}">
     <div class="tr-card-head">
@@ -77,7 +80,7 @@
   <p class="ev-empty">{% if status == 'new' %}{{ _("暂时没有新的候选。点「立即检查」或等每天的自动检查。") }}{% else %}{{ _("这里还是空的。") }}{% endif %}</p>
   {% endfor %}
   {% if offset or has_next %}<nav class="tr-actions" aria-label="{{ _('新文献分页') }}">
-    {% set filters = '/tracking?status=' ~ status ~ '&lens=' ~ (lens.id if lens else 0) ~ '&min=' ~ min_score %}
+    {% set filters = '/tracking?status=' ~ status ~ '&lens=' ~ (lens.id if lens else 0) ~ '&min=' ~ min_score ~ ('&all=1' if show_all else '') %}
     {% if offset %}<a class="ghost-btn" href="{{ filters }}&amp;offset={{ [0, offset - page_size]|max }}">{{ _('上一页') }}</a>{% endif %}
     {% if has_next %}<a class="ghost-btn" data-next-candidates href="{{ filters }}&amp;offset={{ offset + page_size }}">{{ _('下一页') }}</a>{% endif %}
   </nav>{% endif %}

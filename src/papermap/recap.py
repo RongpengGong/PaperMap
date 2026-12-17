@@ -104,7 +104,7 @@ def pending(registry: Registry) -> list[dict]:
         ("versions", checks, L("{n} 篇出了新版本，有摘录要核对"), "/review"),
         ("trial", stale, L("{n} 篇试读论文放了两周以上，收录还是丢掉"), "/?c=trial"),
         ("review", rest, L("{n} 项其他待审核"), "/review"),
-        ("awaiting_pdf", awaiting, L("{n} 篇论文还缺 PDF"), "/?status=awaiting_pdf"),
+        ("awaiting_pdf", awaiting, L("{n} 篇论文还缺 PDF"), "/awaiting"),
     ]
     return [{"kind": k, "n": n, "text": t, "url": u} for k, n, t, u in items if n]
 

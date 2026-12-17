@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ _("论文 - PaperMap") }}{% endblock %}
 {% block head %}<link rel="stylesheet" href="/static/resume.css?v={{ static_v }}">{% endblock %}
-{% block scripts %}<script src="/static/resume.js?v={{ static_v }}"></script>{% endblock %}
+{% block scripts %}<script src="/static/resume.js?v={{ static_v }}"></script><script src="/static/daily-picks.js?v={{ static_v }}"></script>{% endblock %}
 {% block content_class %}split-content{% endblock %}
 {% block content %}
 <script type="application/json" id="purpose_tags">[{% for u in purposes_menu %}{{ {"tag": u.tag, "label": _(u.label|string)}|tojson }}{% if not loop.last %},{% endif %}{% endfor %}]</script>
@@ -30,12 +30,13 @@
     {% endif %}
     {% if status == 'awaiting_pdf' %}
     <p class="muted small trial-intro" data-aw-list>{{ _("这些论文还没有 PDF。在浏览器里下载后，PaperMap 会在「下载」文件夹里按 DOI 认出来并自动补上；以前下载过的，可以让它找一遍。") }}
-      <button type="button" class="aw-scan-btn" data-aw-scan>{{ _("在下载文件夹里找一找") }}</button></p>
+      <button type="button" class="aw-scan-btn" data-aw-scan>{{ _("在下载文件夹里找一找") }}</button>
+      {% if not request.state.remote %}<a class="tidy-link" href="/awaiting">{{ _("一篇接一篇地补…") }}</a>{% endif %}</p>
     {% endif %}
     {% if c == 'trial' %}
     <div class="list-title">{{ icon('trial') }}<span>{{ _("试读区") }}</span><i class="muted small"><span data-list-count>{{ list_total }}</span> {{ _("篇") }}</i></div>
     <p class="muted small trial-intro">{{ _("从「新文献」收进来的论文先放在这里：可以读全文、翻译、记笔记、问 AI。读完点「收录到文献库」或「丢掉」。试读期间不分类，也不会进学科页、知识地图和回顾。") }}
-      {% if list_total %}<a class="tidy-link" href="/trial/tidy">{{ _("批量整理…") }}</a>{% endif %}</p>
+      {% if list_total %}<a class="tidy-link" href="/trial/tidy">{{ _("批量整理…") }}</a>{% endif %}{% if waiting_pdf and not request.state.remote %} · <a class="tidy-link" href="/awaiting">{{ _("{n} 篇缺 PDF，集中补上…", n=waiting_pdf) }}</a>{% endif %}</p>
     {% endif %}
     {% if current_collection or c == 'none' %}
     <div class="list-title">{{ icon('folder') if current_collection else icon('inbox') }}<span>{{ current_collection.name if current_collection else _('未分组') }}</span><i class="muted small"><span data-list-count>{{ list_total }}</span> {{ _("篇") }}{% if current_collection %} {{ _("· 导入的 PDF 会自动放进这个分组") }}{% endif %}</i></div>

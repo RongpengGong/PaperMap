@@ -37,7 +37,7 @@ DENIED = re.compile(r"""^/(
   | api/skills/install | api/knowledge
   | workbench | api/workbench | api/tracking/lenses | api/tracking/screen
   | api/assistant/sheet/[0-9]+/(run|undo|cancel) | api/assistant/saved | api/assistant/rules
-  | api/awaiting | api/evidence/(find|keep|suggest)
+  | awaiting | api/awaiting | api/evidence/(find|keep|suggest)
 )(/|$|\?|\.)""", re.X)
 
 _HOP = {"connection", "keep-alive", "proxy-connection", "transfer-encoding", "te", "trailer", "upgrade",

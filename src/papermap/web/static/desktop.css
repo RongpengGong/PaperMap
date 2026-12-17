@@ -67,7 +67,7 @@
   html:not([data-reduce-glass]) body.app > :is(.sidebar,.content,.ai-drawer,.jot-drawer) {
     border-color:var(--desk-line);box-shadow:var(--desk-edge);
   }
-  html:not([data-reduce-glass]) :is(.card,.wb-card,.settings-group,.modal-box,.ev-dialog,.jump-box,.menu-pop,.ctx-menu,.ai-drawer-head,.chat-compose,.panel-head,.rs-tabs,.reader-tools,.seg) {
+  html:not([data-reduce-glass]) :is(.card,.wb-card,.awq-row,.settings-group,.modal-box,.ev-dialog,.jump-box,.menu-pop,.ctx-menu,.ai-drawer-head,.chat-compose,.panel-head,.rs-tabs,.reader-tools,.seg) {
     border-color:var(--desk-line);background-image:var(--desk-skin);background-color:var(--desk-pane);box-shadow:var(--desk-edge);
   }
   html:not([data-reduce-glass]) :is(.modal-box,.ev-dialog,.jump-box,.menu-pop,.ctx-menu) {
@@ -500,7 +500,7 @@ html[data-sidebar-collapsed] body.app > :is(.sidebar,[data-resize-pane="sidebar"
   html:not([data-reduce-glass]) body.app .reader-side .rs-tabs button.active {
     background:var(--sheet-glint),color-mix(in srgb,var(--accent-soft) 76%,var(--desk-control));color:var(--accent);border-color:var(--accent);
   }
-  html:not([data-reduce-glass]) #main_content:not(.split-content,.reader-content) :is(.card,.settings-group) {
+  html:not([data-reduce-glass]) #main_content:not(.split-content,.reader-content) :is(.card,.awq-row,.settings-group) {
     background:var(--page-wash),var(--page-glass);border-radius:15px;box-shadow:var(--paper-edge);
   }
   html:not([data-reduce-glass]) body.app :is(.choice,.squad-type):has(input:focus-visible) { outline:2px solid var(--accent);outline-offset:2px; }
@@ -606,7 +606,7 @@ html[data-sidebar-collapsed] body.app > :is(.sidebar,[data-resize-pane="sidebar"
     --popup-shade:color-mix(in srgb,var(--rim-solid) 13%,rgb(12 17 28 / .23));
   }
   body:is(.app,.bare) :is(dialog,.welcome-box,.jump-box,.lb-box,.sel-pop,.sel-toolbar,.tr-popup,
-    .pm-tb-pop,.link-pop,.menu-pop,.ctx-menu,#toast,#tip,.import-panel,#drop_overlay > div) {
+    .pm-tb-pop,.link-pop,.menu-pop,.ctx-menu,#toast,#tip,.import-panel,.reader-finish,#drop_overlay > div) {
     color:var(--fg);
     background:var(--popup-sheen),var(--popup-fill);
     border:1px solid var(--popup-line);

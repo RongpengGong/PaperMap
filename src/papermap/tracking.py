@@ -902,13 +902,39 @@ def sync_library(registry: Registry) -> None:
 
 
 # ------------------------------------------------------------------ reading the list
+FOLD_DAYS = 14
+FOLD_SCORE = 5.0
+FOLD_AI = 6.0
+
+
+def _folded(registry: Registry) -> tuple[str, list]:
+    """SQL for undecided candidates that have waited for two weeks with a low score everywhere. They are only
+    folded away on the page ("new" stays their status), so nothing is decided for the user."""
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=FOLD_DAYS)).isoformat(timespec="seconds")
+    sql, params = "c.status='new' AND c.created_at < ? AND c.score < ? AND coalesce(c.model_score, 0) < ?", [cutoff, FOLD_SCORE, FOLD_AI]
+    if registry.one("SELECT 1 FROM sqlite_master WHERE type='table' AND name='track_lens_scores'"):
+        sql += " AND NOT EXISTS (SELECT 1 FROM track_lens_scores f WHERE f.candidate_id=c.id AND f.score >= ?)"
+        params.append(FOLD_AI)
+    return sql, params
+
+
+def folded_count(registry: Registry) -> int:
+    ensure_schema(registry)
+    sql, params = _folded(registry)
+    return int(registry.one(f"SELECT count(*) AS n FROM track_candidates c WHERE {sql}", tuple(params))["n"])
+
+
 def candidates(registry: Registry, status: str = "new", limit: int = 200, lens: dict | None = None,
-               min_score: float | None = None, offset: int = 0) -> list[dict]:
+               min_score: float | None = None, offset: int = 0, fold: bool = False) -> list[dict]:
     """Candidates of one tab. With an AI screening ``lens``, sorted by that lens's score (unscored last);
-    ``min_score`` then keeps only candidates scored at least that high under the lens."""
+    ``min_score`` then keeps only candidates scored at least that high under the lens. ``fold`` leaves out
+    old low-scoring ones nobody looked at (see ``_folded``)."""
     ensure_schema(registry)
     sync_library(registry)
     where, params = ("", []) if status == "all" else ("WHERE c.status=?", [status])
+    if fold and status == "new":
+        sql, extra = _folded(registry)
+        where, params = f"{where} AND NOT ({sql})", [*params, *extra]
     if lens is None:
         rows = registry.query(f"SELECT c.* FROM track_candidates c {where} ORDER BY c.score DESC, c.pub_date DESC, "
                               "c.id DESC LIMIT ? OFFSET ?", (*params, limit, offset))

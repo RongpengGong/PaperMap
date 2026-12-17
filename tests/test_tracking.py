@@ -2,6 +2,7 @@
 from datetime import date, timedelta
 
 from papermap import evidence, gaps, tracking
+from papermap.registry import now_iso
 from .conftest import OWN_DOI
 from .test_reader import client
 from .test_web import _token
@@ -250,10 +251,11 @@ def test_tracking_pages_and_digest_deep_links(config, registry, pdfs):
 
     config.raw.setdefault("tracking", {})["translate"] = False  # no external service for pagination fixtures
     c, _, _ = client(config, registry, pdfs)
+    now = now_iso()  # recent: old low scores are folded away
     with registry.transaction() as conn:
         conn.executemany("INSERT INTO track_candidates(title,title_key,status,created_at,updated_at) "
-                         "VALUES (?,?,?,'2026-01-01','2026-01-01')",
-                         [(f"Candidate {i}", str(i), "new" if i <= 56 else "later") for i in range(90)])
+                         "VALUES (?,?,?,?,?)",
+                         [(f"Candidate {i}", str(i), "new" if i <= 56 else "later", now, now) for i in range(90)])
     later = registry.one("SELECT min(id) AS id FROM track_candidates WHERE status='later'")["id"]
     tracking._state(registry, "last_digest", json.dumps({"at": "2026-01-01", "ids": [later]}))
 

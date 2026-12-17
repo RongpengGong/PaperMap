@@ -1,8 +1,18 @@
+{% if daily %}
+<section class="today today-picks" id="daily_picks" aria-labelledby="daily_h">
+  <div class="today-head"><h2 id="daily_h">✦ {{ _("今天的新文献") }}</h2><span class="grow"></span><a class="small" href="/tracking">{{ _("全部候选") }} ›</a></div>
+  <ol>{% for x in daily["items"] %}<li data-pick="{{ x.id }}">
+    <a href="/tracking?candidate={{ x.id }}#cand-{{ x.id }}" title="{{ x.title }}"><span class="today-t">{{ x.title_tr or x.title }}</span>
+      <small>{% if x.score is not none %}AI {{ "%.0f"|format(x.score) }} · {% endif %}{% if x.why %}{{ x.why }}{% elif x.cites %}{{ _("引用了你库里 {n} 篇论文", n=x.cites) }}{% elif x.label %}{{ _(x.label) }}{{ _("：") }}{{ x.topic }}{% else %}{{ _("新文献里得分最高") }}{% endif %}</small></a>
+    <span class="pick-acts"><button type="button" data-pick-act="take">{{ _("收进试读区") }}</button><button type="button" data-pick-act="later">{{ _("稍后看") }}</button><button type="button" data-pick-act="dismissed">{{ _("不感兴趣") }}</button></span></li>{% endfor %}</ol>
+  <p class="pick-done small" data-pick-done {{ 'hidden' if daily["items"] }}>{{ _("今天的 {n} 篇都处理完了，明天再来。", n=daily.total) }}</p>
+</section>
+{% endif %}
 {% if today %}
 <section class="today" id="today_box" aria-labelledby="today_h">
   <div class="today-head"><h2 id="today_h">☀ {{ _("今天读什么") }}</h2><span class="grow"></span>
     <button type="button" class="icon-btn" id="today_hide" title="{{ _("今天不再显示") }}">×</button></div>
-  <ol>{% for x in today %}<li><a href="{{ x.url }}" title="{{ x.title }}"><span class="today-t">{% if x.kind == 'new' %}<i class="today-new">{{ _("新") }}</i>{% endif %}{{ x.title }}</span><small>{{ x.why }}</small></a></li>{% endfor %}</ol>
+  <ol>{% for x in today %}<li><a href="{{ x.url }}" title="{{ x.title }}"><span class="today-t">{{ x.title }}</span><small>{{ x.why }}</small></a></li>{% endfor %}</ol>
 </section>
 <script>(function(){try{var k="pm_today_hidden",d=new Date().toDateString(),b=document.getElementById("today_box");if(localStorage.getItem(k)===d)b.hidden=true;document.getElementById("today_hide").onclick=function(){localStorage.setItem(k,d);b.hidden=true;};}catch(e){}})();</script>
 {% endif %}

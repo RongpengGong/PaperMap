@@ -321,6 +321,8 @@
   <p><label class="check"><input type="checkbox" name="tracking_digest" value="1" {{ 'checked' if trk.digest is not defined or trk.digest }}> {{ _("每周发一次简报：本周最值得读的 5 篇（系统通知 + 「新文献」页顶部）") }}</label></p>
   <p><label class="check"><input type="checkbox" name="tracking_model_rank" value="1" {{ 'checked' if trk.model_rank is not defined or trk.model_rank }}> {{ _("用主模型给得分最高的 30 篇精排并写一句理由（每次检查约 1 次模型调用）") }}</label></p>
   <p><label class="check"><input type="checkbox" name="tracking_translate" value="1" {{ 'checked' if trk.translate is not defined or trk.translate }}> {{ _("自动翻译候选的题目和摘要（用「翻译服务」的默认服务；只发送公开的题目和摘要）") }}</label></p>
+  <label for="tracking_daily">{{ _("每天在论文列表顶部推荐") }}</label>
+  {% set nd = trk.daily_picks if trk.daily_picks is defined else 3 %}<select id="tracking_daily" name="tracking_daily">{% for n in (3, 5, 0) %}<option value="{{ n }}" {{ 'selected' if nd == n }}>{{ _("{n} 篇新文献", n=n) if n else _("不推荐") }}</option>{% endfor %}</select>
   <label for="tracking_take_in_to">{{ _("「收进来」的论文先放到") }}</label>
   <select id="tracking_take_in_to" name="tracking_take_in_to">
     <option value="trial" {{ 'selected' if trk.take_in_to != 'library' }}>{{ _("试读区（读完再决定收录还是丢掉）") }}</option>

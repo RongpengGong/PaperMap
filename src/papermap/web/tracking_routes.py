@@ -23,7 +23,7 @@ def mount_tracking(app, config, registry, pipeline, render, csrf_token):
 
     @app.get("/tracking", response_class=HTMLResponse)
     def tracking_page(request: Request, status: str = "new", lens: int = 0, min: float = 0,  # noqa: A002
-                      offset: int = 0, candidate: int = 0):
+                      offset: int = 0, candidate: int = 0, all: int = 0):  # noqa: A002
         if status not in tracking.STATUSES:
             status = "new"
         try:
@@ -45,18 +45,22 @@ def mount_tracking(app, config, registry, pipeline, render, csrf_token):
                 ) WHERE id=?""", (candidate, candidate))
             if target:
                 status, offset = target["status"], target["pos"] // page_size * page_size
-                lens, min = 0, 0
+                lens, min, all = 0, 0, 1  # its position counts every candidate
         all_lenses = screening.lenses(registry, config)
         cur = next((x for x in all_lenses if x["id"] == lens), None)
         min_score = float(min) if cur and min > 0 else None
         items = tracking.candidates(registry, status, limit=page_size + 1, lens=cur,
-                                    min_score=min_score, offset=offset)
+                                    min_score=min_score, offset=offset, fold=not all)
         has_next = len(items) > page_size
         items = items[:page_size]
         if cur:
             ai = screening.scores(registry, cur, [c["id"] for c in items])
             for c in items:
                 c["ai"] = ai.get(c["id"])
+        counts = tracking.counts(registry)
+        folded = tracking.folded_count(registry)
+        if not all and folded:
+            counts["new"] = counts.get("new", 0) - folded
         screen = screening.settings(config)
         tr_lang = tracking_translate.target(config) if tracking_translate.enabled(config) else None
         if tr_lang and any(c["status"] in tracking_translate.ACTIVE and not c["title_tr"] for c in items):
@@ -65,7 +69,7 @@ def mount_tracking(app, config, registry, pipeline, render, csrf_token):
                       offset=offset, page_size=page_size, has_next=has_next,
                       tr_lang=tr_lang, tr_running=tracking_translate.running(),
                       trial_settings=trial.settings(config),
-                      counts=tracking.counts(registry), statuses=tracking.STATUSES, watches=tracking.watches(registry),
+                      counts=counts, folded=folded, show_all=bool(all), statuses=tracking.STATUSES, watches=tracking.watches(registry),
                       sources=tracking.source_status(registry), kinds=tracking.KINDS,
                       running=tracking._run_lock.locked(),  # noqa: SLF001
                       settings=tracking.settings(config), last_run=tracking._state(registry, "last_run"),  # noqa: SLF001
