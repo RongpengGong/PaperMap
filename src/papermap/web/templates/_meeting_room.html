@@ -17,6 +17,7 @@
       <textarea id="manual-summary" maxlength="12000" rows="6" aria-label="{{ _("会议纪要") }}">{{ summary }}</textarea>
       <button id="save-summary" type="button">{{ _("保存总结") }}</button></details>
     {% if not room.closed and not room.owner %}<button type="button" data-talk="recap" class="secondary">{{ _("让主持整理到目前为止的纪要") }}</button>{% endif %}
+    {% if not request.state.remote and not room.owner %}<button type="button" data-talk="carry" class="secondary" title="{{ _("把纪要里的结论、证据、缺口和待办列成操作单，你核对后点执行才会写进文献库") }}"{% if not summary %} hidden{% endif %}>{{ _("把结论列成操作单") }}</button>{% endif %}
     <details id="summary-history" hidden><summary>{{ _("历史总结") }}</summary><div></div></details>
   </details>
   <div class="mr-scroll" id="mr-scroll">
@@ -30,7 +31,7 @@
   </div>
   {% if not room.closed %}
   <div class="mr-compose">
-    <div class="mr-tools" id="mr-tools"><button type="button" data-talk="nudge" class="mr-chip"{% if room.owner %} hidden{% endif %}>{{ _("请大家继续讨论") }}</button><button type="button" data-talk="pause" class="mr-chip" hidden>{{ _("先停一下") }}</button></div>
+    <div class="mr-tools" id="mr-tools"><button type="button" data-talk="nudge" class="mr-chip"{% if room.owner %} hidden{% endif %}>{{ _("请大家继续讨论") }}</button><button type="button" data-talk="apart" class="mr-chip" title="{{ _("每位成员先独立作答，互相看不到；主持再比较异同，请意见不同的人互相回应") }}"{% if room.owner %} hidden{% endif %}>{{ _("先各自作答") }}</button><button type="button" data-talk="pause" class="mr-chip" hidden>{{ _("先停一下") }}</button></div>
     <div class="mr-at menu-pop" id="mr-at" role="listbox" aria-label="{{ _("成员") }}" hidden></div>
     <div class="mr-tray" id="mr-tray" hidden></div>
     <div class="mr-quote" id="mr-quote" hidden><span></span><button type="button" class="icon-btn" aria-label="{{ _("去掉引文") }}">×</button></div>
@@ -39,7 +40,7 @@
     <p id="meeting-status" class="small" role="status"></p>
   </div>
   {% else %}
-  <div class="mr-compose mr-closed"><span class="muted">{{ _("会议已结束") }}</span>{% if not request.state.remote and not room.owner %}<button type="button" data-work="resume" class="mr-chip">{{ _("继续讨论") }}</button>{% endif %}<p id="meeting-status" class="small" role="status"></p></div>
+  <div class="mr-compose mr-closed"><span class="muted">{{ _("会议已结束") }}</span>{% if summary and not request.state.remote and not room.owner %}<button type="button" data-talk="carry" class="mr-chip" title="{{ _("把纪要里的结论、证据、缺口和待办列成操作单，你核对后点执行才会写进文献库") }}">{{ _("把结论列成操作单") }}</button>{% endif %}{% if not request.state.remote and not room.owner %}<button type="button" data-work="resume" class="mr-chip">{{ _("继续讨论") }}</button>{% endif %}<p id="meeting-status" class="small" role="status"></p></div>
   {% endif %}
 </div>
 <aside class="mr-info" id="mr-info" aria-label="{{ _("会议信息") }}" hidden>

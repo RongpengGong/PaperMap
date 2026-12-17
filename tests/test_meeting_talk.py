@@ -115,7 +115,7 @@ def test_mentions_go_straight_to_the_member(room):
     assert names(room) == ["反方评议员"] and len(room.hosted) == asked
     room.send("say", text="@所有人 各说一句")
     room.settle()
-    assert len(room.spoken) == 3 and len(room.hosted) == asked
+    assert len(room.spoken) == 3 and len(room.hosted) == asked + 1  # only to compare the answers
 
 
 def test_the_host_can_invite_somebody_new_and_limits_hold(room):
@@ -637,3 +637,63 @@ def test_a_look_up_is_answered_and_a_stopped_one_is_withdrawn(room, registry, mo
         time.sleep(.02)
     assert [r["status"] for r in rows] == ["cancelled"]
     assert not any(t["sheet"] for t in room.updates()["turns"])
+
+
+def test_members_answer_apart_before_they_discuss(room):
+    room.create()
+    both = [dict(member="figures", ask="判断"), dict(member="opposition", ask="判断")]
+    room.plans = [dict(say="", apart=True, next=both),
+                  dict(say="两位对样本量看法不同。", next=[dict(member="opposition", ask="回应图表解读员")])]
+    room.send("say", text="结论站得住吗")
+    turns = room.settle()
+    first, second, reply = room.spoken
+    assert "看法1" not in second[2] and "互相看不到" in second[1] and "互相看不到" in first[1]
+    assert "看法1" in reply[2] and "看法2" in reply[2] and "互相看不到" not in reply[1]
+    compared = room.hosted[-1]
+    assert "图表解读员、反方评议员 各自独立作答" in compared[0] and "看法2" in compared[1]
+    assert [t["look"] for t in turns][-5:] == ["me", "them", "them", "host", "them"]
+    room.plans = [dict(say="意见一致。", next=[])]  # the button: everybody, without the host choosing
+    asked = len(room.hosted)
+    room.send("apart")
+    assert room.settle()[-1]["text"] == "意见一致。" and len(room.spoken) == 5 and len(room.hosted) == asked + 1
+    assert "看法4" not in room.spoken[-1][2]
+
+
+def test_one_answer_is_not_compared(room):
+    room.create()
+    room.plans = [dict(say="", apart=True, next=[dict(member="figures", ask="判断")])]
+    asked = len(room.hosted)
+    room.send("say", text="看图")
+    room.settle()
+    assert len(room.hosted) == asked + 1 and "互相看不到" not in room.spoken[-1][1]
+
+
+def test_the_minutes_become_a_sheet(room, registry, monkeypatch):
+    room.create()
+    assert room.send("carry").status_code == 400  # nothing to carry yet
+    room.plans = [dict(say="好", next=[dict(member="figures", ask="说说")])]
+    room.send("say", text="开始吧")
+    room.settle()
+    room.send("conclude")
+    room.settle()
+    assert room.closed()
+    work = registry.execute("INSERT INTO meeting_works(room,rec,dedupe,created) VALUES(?,?,?,?)",
+                            (room.id, json.dumps(dict(doi="10.1/w", title="Outside")), "10.1/w", "")).lastrowid
+    registry.execute("UPDATE meeting_turns SET text=? WHERE room=? AND kind='summary'", (f"## 待办\n读 [W{work}]", room.id))
+    seen, checked = [], []
+
+    def answer(system, user, validate, purpose, eff=None, max_tokens=0, **_):
+        seen.append(user)
+        checked.extend(validate(dict(plan=[dict(cmd="delete_papers", args={})])))
+        good = dict(plan=[dict(cmd="add_jot", args=dict(text="会议结论：证据不足。"))], summary="存结论", reply="已列出。")
+        assert not validate(good)
+        return SimpleNamespace(data=good, cost_usd=0)
+
+    monkeypatch.setattr(room.pipe.llm, "chat_json", answer)
+    assert room.send("carry").status_code == 200
+    said = room.settle()[-1]
+    assert said["sheet"]["status"] == "pending" and not list((room.pipe.config.knowledge_dir / "notes").glob("*.md"))
+    assert f"W{work} = 10.1/w Outside" in seen[0] and f"(/meetings/{room.id})" in seen[0] and "delete_papers" in checked[0]
+    ran = room.web.post(f"/api/assistant/sheet/{said['sheet']['id']}/run", json=dict(csrf=room.csrf)).json()
+    assert ran["ok"] and list((room.pipe.config.knowledge_dir / "notes").glob("*.md"))
+    assert 'data-talk="carry"' in room.web.get(room.url).text

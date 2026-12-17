@@ -3418,5 +3418,12 @@
 "这段对话里还没有请成员。": "In diesem Gespräch ist noch niemand eingeladen.",
 "这份名单已经更新，请看最新的一份。": "Diese Liste wurde geändert; bitte die neueste ansehen.",
 "找不到这位成员。": "Dieses Mitglied wurde nicht gefunden.",
-"请谁一起看": "Wer mitliest"
+"请谁一起看": "Wer mitliest",
+"把纪要里的结论、证据、缺口和待办列成操作单，你核对后点执行才会写进文献库": "Listet Schlussfolgerungen, Belege, Lücken und Aufgaben des Protokolls als Aktionsliste auf; erst wenn Sie sie prüfen und ausführen, wird etwas in die Bibliothek geschrieben",
+"把结论列成操作单": "Ergebnis in Aktionsliste umwandeln",
+"每位成员先独立作答，互相看不到；主持再比较异同，请意见不同的人互相回应": "Jedes Mitglied antwortet zuerst allein, ohne die anderen zu sehen; dann vergleicht der Moderator und lässt die Uneinigen aufeinander antworten",
+"先各自作答": "Zuerst einzeln antworten",
+"来源：会议": "Quelle: Besprechung",
+"请在电脑上操作。": "Bitte am Computer ausführen.",
+"还没有会议纪要。": "Es gibt noch kein Protokoll."
 }

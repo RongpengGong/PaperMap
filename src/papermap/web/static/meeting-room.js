@@ -97,6 +97,7 @@
     if (!fresh) return;
     $("#summary-text").innerHTML = turn.html; linkSources($("#summary-text"));
     $("#mr-pin-state").textContent = t("已更新");
+    for (const b of root.querySelectorAll("[data-talk=carry]")) b.hidden = false;
     if (!$("#summary-editor").open) $("#manual-summary").value = turn.text;
     $("#mr-pin").open = true;
   }
@@ -263,6 +264,8 @@
     active = on;
     const go = $("[data-talk=nudge]"), stop = $("[data-talk=pause]");
     if (go) go.classList.toggle("off", on || !members.length);
+    $("[data-talk=apart]")?.classList.toggle("off", on || members.length < 2);
+    for (const b of root.querySelectorAll("[data-talk=carry]")) b.disabled = on;
     if (stop) stop.hidden = !on;
   }
   function modelButton() {
@@ -438,7 +441,7 @@
     const action = btn.dataset.talk;
     if (action === "conclude" && !await window.pmConfirm(t("让主持写好会议纪要并结束会议？全部发言会保留。"))) return;
     btn.disabled = true;
-    try { await act(action); } catch (error) { say(error.message); } finally { btn.disabled = false; }
+    try { await act(action); if (action === "carry") follow.bottom(); } catch (error) { say(error.message); } finally { btn.disabled = action === "carry" && active; }
   });
 
   /* ---------------------------------------------------------------- a meeting run by a phone */

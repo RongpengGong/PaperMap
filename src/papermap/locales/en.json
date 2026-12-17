@@ -3418,5 +3418,12 @@
 "这段对话里还没有请成员。": "Nobody has been invited to this conversation yet.",
 "这份名单已经更新，请看最新的一份。": "This list has changed; see the latest one.",
 "找不到这位成员。": "This member was not found.",
-"请谁一起看": "Who reads along"
+"请谁一起看": "Who reads along",
+"把纪要里的结论、证据、缺口和待办列成操作单，你核对后点执行才会写进文献库": "Lists the conclusions, evidence, gaps and to-dos of the minutes as an operation sheet; nothing is written to the library until you check it and press Run",
+"把结论列成操作单": "Turn the outcome into an operation sheet",
+"每位成员先独立作答，互相看不到；主持再比较异同，请意见不同的人互相回应": "Every member answers alone first, without seeing the others; then the host compares and lets those who disagree respond to each other",
+"先各自作答": "Answer separately first",
+"来源：会议": "Source: meeting",
+"请在电脑上操作。": "Please do this on the computer.",
+"还没有会议纪要。": "There are no minutes yet."
 }

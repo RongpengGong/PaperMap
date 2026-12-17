@@ -48,6 +48,15 @@ HOST_SELF = "你是会议主持，也是群里最了解全局的人。用户点�
 
 OPENING = "参会名单已由用户确认，会议刚开始。请用 say 说一句开场（议题和想先弄清的问题），再安排第一轮发言。"
 NUDGE = "用户请大家继续讨论。找出还没说清的分歧或没核对的证据，安排合适的成员；确实没有可谈的就在 say 里说明。"
+APART = """
+问题需要各人拿出自己的判断（结论站不站得住、怎么解释某个结果、选哪种方案），而你安排了 2 位以上时，增加 "apart":true：他们会先各自独立作答、互相看不到，然后你再比较异同、决定谁回应谁。任务有先后依赖（例如先检索再评价），或各人任务本来就不同时，不要用。"""
+COMPARE = """
+刚才 {names} 各自独立作答，写的时候互相看不到。请在 say 里用两三句话比较：哪些一致，哪些有分歧（点名），分歧取决于什么证据。
+- 有实质分歧时，在 next 里安排持不同意见的成员互相回应，写清要他回应谁的哪一点、去核对什么证据。
+- 没有实质分歧时 next 留空，不要为了讨论而讨论。
+- 意见一致不等于正确：如果大家依据的是同一篇论文或同一份资料，要说明。"""
+ALONE = "\n这一轮每位成员各自独立作答，写完之前互相看不到。只给出你自己的判断、依据和把握有多大；不要猜测或提到别人这一轮的看法。\n"
+APART_ASK = "针对目前讨论的核心问题，给出你自己的独立判断和依据；想法和之前的发言不同就直说。"
 DELEGATE = """
 某个问题需要几位成员单独深入核查时，才增加 "delegate":{"question":"具体问题","members":["成员编号"]} 开一场子会议，结论会自动汇报到群里。"""
 
@@ -117,7 +126,7 @@ class Talk:
             token = uuid4().hex
             self.running[rid] = token
             self.now[rid] = dict(who=HOST_NAME, key="", since=now_iso(), text="")
-        target = self.conclude if mode in ("conclude", "recap") else self.run
+        target = self.conclude if mode in ("conclude", "recap") else self.carry if mode == "carry" else self.run
         threading.Thread(target=target, args=(rid, token, remote, mode), daemon=True).start()
 
     def active(self, rid, token):
@@ -214,13 +223,17 @@ class Talk:
                 self.append(rid, NOTICE, "", hint, "chair")
         return call(context + UNSEEN.format(names=names))
 
-    def decide(self, rid, token, room, history, remote, mode, asked=False):
+    def decide(self, rid, token, room, history, remote, mode, asked=False, names=()):
         members = [dict(member=m["key"], name=m["name"], duty=m["duty"][:400]) for m in room["members"]]
         prompt = self.prompts["host"]
         if json.loads(room["policy"] or "{}"):
             prompt += DELEGATE
         if mode == "say" and self.operates:
             prompt += OPERATE
+        if mode in ("say", "opening", "nudge"):
+            prompt += APART
+        if mode == "compare":
+            prompt += COMPARE.format(names="、".join(names))
         if asked:
             prompt += self.prompts["asked"]
         if mode in ("opening", "nudge"):
@@ -239,11 +252,15 @@ class Talk:
 
     # ------------------------------------------------------------ members
     @staticmethod
-    def tagged(room, texts):
+    def everyone(text):
+        return bool(re.search(r"@(所有人|all\b|everyone\b|alle\b)", text, re.I))
+
+    @classmethod
+    def tagged(cls, room, texts):
         """Who is named with @ in the newest messages: they answer without the host choosing."""
         text = "\n".join(line for t in texts for line in t.split("\n") if not line.startswith("> "))
-        if re.search(r"@(所有人|all\b|everyone\b|alle\b)", text, re.I):
-            return [dict(member=m["key"], ask="用户请每个人都说说。") for m in room["members"]][:MAX_SPEECHES]
+        if cls.everyone(text):
+            return [dict(member=m["key"], ask="用户请每个人都说说。", apart=True) for m in room["members"]][:MAX_SPEECHES]
         hits = [(text.find("@" + m["name"]), m["key"]) for m in room["members"]]
         if host := re.search(r"@\s*(AI\s*)?(主持|host\b|moderator\b)", text, re.I):
             hits.append((host.start(), HOST_KEY))
@@ -286,8 +303,9 @@ class Talk:
         """The host as somebody who answers."""
         return dict(key="", name=HOST_NAME, duty=self.prompts["itself"], model=self.model(room), effort=room["chair_effort"])
 
-    def speak(self, rid, token, room, member, ask, remote):
-        history = self.turns(rid)
+    def speak(self, rid, token, room, member, ask, remote, alone=None):
+        """One contribution. `alone` is the last message somebody who answers independently gets to see."""
+        history = [t for t in self.turns(rid) if alone is None or t["id"] <= alone]
         context = (f"议题：{room['title']}\n资料：{room['source']}\n"
                    f"群成员：{'、'.join(m['name'] for m in room['members'])}\n发言：{transcript(history)[-48000:]}")
         offers = self.pictures.offers(room, "\n".join([ask, room["title"], *(t["text"] for t in reversed(history[-8:]))]))
@@ -296,6 +314,8 @@ class Talk:
         if papers:
             context += f"\n会议论文：{papers}"
         base = self.prompts["member"].format(name=member["name"], duty=member["duty"][:6000], ask=ask[:1500] or "回应最新发言。")
+        if alone is not None:
+            base += ALONE
         reading = self.sources.open(room, history, searcher)
         seat = dict(model=member["model"], effort=member.get("effort", ""))
         since = now_iso()
@@ -325,14 +345,14 @@ class Talk:
                 raise Stopped
             self.append(rid, member["name"], result.model, text, images=posted, attached=reading.record(used))
 
-    def operate(self, rid, token, instruction, remote):
+    def operate(self, rid, token, instruction, remote, **how):
         """Look something up or prepare an operation sheet; nothing changes before the researcher runs it."""
         room, history = self.room(rid), self.turns(rid)
         self.now[rid] = dict(who=HOST_NAME, key="", since=now_iso(), text="", operating=True)
         if json.loads(room["policy"] or "{}") or room["parent_id"]:
             self.work.reserve(rid)
         reply, extra, model = self.operator.plan(room, history, transcript, instruction, self.model(room),
-                                                 room["chair_effort"], remote)
+                                                 room["chair_effort"], remote, **how)
         with self.lock:
             if not self.active(rid, token):
                 self.operator.withdraw(extra)
@@ -344,7 +364,7 @@ class Talk:
         return next((t["id"] for t in reversed(self.turns(rid)) if is_user(t)), 0)
 
     def run(self, rid, token, remote, mode):
-        handled, spoken, failed = None, 0, 0
+        handled, spoken, failed, names = None, 0, 0, []
         begun = mode
         try:
             while self.active(rid, token):
@@ -375,6 +395,10 @@ class Talk:
                             return
                     mode, tagged = "waiting" if self.waiting.get(rid) else "opening", []
                     room, history = self.room(rid), self.turns(rid)
+                if mode == "apart":
+                    tagged = [dict(member=m["key"], ask=APART_ASK, apart=True) for m in room["members"]][:MAX_SPEECHES]
+                if mode == "compare":  # even when everybody has spoken, the disagreement can still be answered
+                    spoken = min(spoken, MAX_SPEECHES - 2)
                 queued = []
                 if mode in ("waiting", "again"):
                     with self.lock:
@@ -385,11 +409,12 @@ class Talk:
                         return
                 asked = [r["member"] for r in tagged] == [HOST_KEY]
                 plan = (dict(next=queued) if queued else dict(next=tagged) if tagged and not asked
-                        else self.decide(rid, token, room, history, remote, mode, asked))
+                        else self.decide(rid, token, room, history, remote, mode, asked, names))
                 # only a new message of the researcher can ask for an operation
                 wish = plan.get("operate") if mode == "say" and self.operates and (asked or not tagged) else None
                 itself, new = asked or self.answers and not (tagged or queued), mode == "say"
                 wish = wish.strip()[:2000] if isinstance(wish, str) else ""
+                first = mode in ("say", "opening", "nudge", "apart")
                 mode = "again"
                 say = plan.get("say")
                 rows = plan.get("next") if isinstance(plan.get("next"), list) else []
@@ -408,6 +433,12 @@ class Talk:
                         return
                     if isinstance(say, str) and say.strip():
                         self.append(rid, HOST_NAME, plan.get("model") or "", say, "chair", attached=reading.record(used))
+                alone, names = None, []
+                if first and not queued and len(rows) > 1 and (plan.get("apart") is True or all(isinstance(r, dict) and r.get("apart") for r in rows)):
+                    with self.lock:
+                        if not self.active(rid, token):
+                            return
+                        alone = self.turns(rid)[-1]["id"]
                 for at, row in enumerate(rows[:MAX_SPEECHES if tagged or queued else MAX_NEXT]):
                     if spoken >= MAX_SPEECHES or failed > 1:
                         break
@@ -419,7 +450,8 @@ class Talk:
                     if member is None:
                         continue
                     try:
-                        self.speak(rid, token, room, member, str(row.get("ask") or ""), remote)
+                        self.speak(rid, token, room, member, str(row.get("ask") or ""), remote, alone)
+                        names.append(member["name"])
                     except Stopped:
                         raise
                     except Exception as exc:
@@ -447,6 +479,9 @@ class Talk:
                     if not self.active(rid, token):
                         return
                     if self.newest(rid) != latest:
+                        continue
+                    if alone is not None and len(names) > 1:
+                        mode = "compare"
                         continue
                     if self.waiting.get(rid):
                         continue
@@ -554,6 +589,20 @@ class Talk:
                 if mode == "conclude":
                     self.db.execute("UPDATE meetings SET closed=1,ended=? WHERE id=?", (now_iso(), rid))
                 self.work.report(rid)
+        except Stopped:
+            pass
+        except Exception as exc:
+            self.fail(rid, token, exc, mode)
+        finally:
+            self.leave(rid, token)
+
+    def carry(self, rid, token, remote, mode):
+        """What the minutes agreed on, as an operation sheet the researcher checks and runs."""
+        try:
+            last = next((t for t in reversed(self.turns(rid)) if t["kind"] == "summary"), None)
+            if last is None:
+                raise ValueError("还没有会议纪要。")
+            self.operate(rid, token, self.operator.outcome(rid, last["text"], self.sources.work), remote, only=meeting_operate.OUTCOME)
         except Stopped:
             pass
         except Exception as exc:

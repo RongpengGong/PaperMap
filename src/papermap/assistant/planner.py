@@ -133,9 +133,15 @@ def _valid(data: dict) -> list[str]:
 
 
 def plan(ctx: Ctx, llm, text: str, *, eff: dict | None = None, history: list[dict] | None = None,
-         pending: dict | None = None, store: str = "", force: bool = False, background: str = "") -> dict:
+         pending: dict | None = None, store: str = "", force: bool = False, background: str = "",
+         only: set[str] | None = None) -> dict:
     """Run the read/plan loop. Returns {question} | {reply, ask?, open?, sheet?, reads, cost}."""
     sys_prompt = system(ctx)
+
+    def check(data: dict) -> list[str]:
+        outside = {st["cmd"] for st in data.get("plan") or [] if isinstance(st, dict) and isinstance(st.get("cmd"), str)} - only if only and isinstance(data.get("plan"), list) else ()
+        return _valid(data) + [f"'{c}' may not be used here; allowed in 'plan': {', '.join(sorted(only))}" for c in sorted(outside)]
+
     convo = context(ctx, history or [], pending) + (f"\n\n{background}" if background else "") + f"\n\nInstruction: {text}"
     reads: list[str] = []
     cost = 0.0
@@ -143,7 +149,7 @@ def plan(ctx: Ctx, llm, text: str, *, eff: dict | None = None, history: list[dic
     for rnd in range(MAX_ROUNDS):
         last = rnd == MAX_ROUNDS - 1
         prompt = convo + ("\n\n(Last round: answer now, no more reads.)" if last else "")
-        res = llm.chat_json(sys_prompt, prompt, _valid, "assistant", eff=eff, max_tokens=4096)
+        res = llm.chat_json(sys_prompt, prompt, check, "assistant", eff=eff, max_tokens=4096)
         cost += res.cost_usd if hasattr(res, "cost_usd") else 0
         data = res.data
         if data.get("question") and not force and not data.get("plan") and not data.get("open"):

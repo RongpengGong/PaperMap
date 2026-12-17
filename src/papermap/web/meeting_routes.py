@@ -701,7 +701,16 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
         with lock:
             room = room_data(rid)
             history = turns(rid)
-            if not room["closed"] and action in ("say", "nudge", "recap", "conclude"):
+            if action == "carry":  # the minutes as an operation sheet; also after the meeting has ended
+                if remote or room.get("owner"):
+                    raise HTTPException(403, "请在电脑上操作。")
+                if not any(t["kind"] == "summary" for t in history):
+                    raise HTTPException(400, "还没有会议纪要。")
+                if rid in chair.running:
+                    raise HTTPException(409, "请等待当前发言或暂停 AI 主持。")
+                talk.start(rid, remote, action)
+                return {"ok": True}
+            if not room["closed"] and action in ("say", "nudge", "apart", "recap", "conclude"):
                 return chat_action(rid, room, action, body, remote, images)
             if (room["closed"] and action != "summary") or (action not in ("host","pause") or rid not in chair.running) and body.get("after") != (
                 history[-1]["id"] if history else 0
