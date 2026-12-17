@@ -1,8 +1,18 @@
 {% extends "base.html" %}
-{% block title %}{{ run.title }} - {{ _("智能体小队") }}{% endblock %}
+{% block title %}{{ run.title }} - {{ _("会议室") }}{% endblock %}
+{% block content_class %}{% if chats is defined %}mr-content{% endif %}{% endblock %}
 {% block content %}
+{% include "_meeting_window.html" %}
+{% if chats is defined %}{% from "_meeting_chats.html" import chat_list, squad_links %}
+<section class="meetings mr mr-squad">
+<aside class="mr-side">
+  <div class="mr-side-head"><strong>{{ _("会议") }}</strong><a class="button" href="/meetings" title="{{ _("发起会议") }}" aria-label="{{ _("发起会议") }}">＋</a></div>
+  {{ chat_list(chats, squad=run.id) }}
+  {{ squad_links() }}
+</aside>
+<div class="mr-main">{% endif %}
 <div class="squad-run{{ ' squad-solo' if solo }}" id="squad" data-id="{{ run.id }}" data-remote="{{ 1 if request.state.remote else 0 }}" data-solo="{{ 1 if solo else 0 }}">
-  <p class="muted small"><a href="/squads">← {{ _("智能体小队") }}</a> · {% if team_id %}<a href="/squads/team/{{ team_id }}">{{ template_label }}</a>{% else %}{{ template_label }}{% endif %}{% if scope_label %} · {{ _("范围") }}：{{ scope_label }}{% endif %}</p>
+  <p class="muted small"><a href="{{ "/squads" if request.state.remote else "/meetings" }}">← {{ _("会议室") }}</a> · {% if team_id %}<a href="/squads/team/{{ team_id }}">{{ template_label }}</a>{% else %}{{ template_label }}{% endif %}{% if scope_label %} · {{ _("范围") }}：{{ scope_label }}{% endif %}</p>
   <h2>{{ run.title }}</h2>
   {% if run.goal and not solo %}<p class="squad-goal">{{ run.goal }}</p>{% endif %}
   <div class="row squad-bar">
@@ -57,6 +67,7 @@
     <ol id="sq_events" class="squad-events"></ol>
   </section>
 </div>
+{% if chats is defined %}</div></section>{% endif %}
 <script type="application/json" id="sq_labels">{{ {"members": member_labels, "status": status_labels, "kinds": proposal_kinds,
   "stances": stances, "dimensions": dimensions}|tojson }}</script>
 {% endblock %}

@@ -21,7 +21,7 @@ PAGES = {
 PAGE_LABELS = {
     "review": "待审核", "tracking": "新文献", "notes": "随笔", "evidence": "证据笔记", "map": "知识地图", "fields": "学科",
     "handbooks": "手册", "concepts": "工具", "figures": "图片库", "resources": "数据资源", "citations": "引用", "qa": "问答",
-    "clips": "收藏簿", "squads": "智能体小队", "status": "状态检查", "costs": "费用", "trial_tidy": "整理试读区",
+    "clips": "收藏簿", "squads": "成员与小队", "status": "状态检查", "costs": "费用", "trial_tidy": "整理试读区",
     "guide": "使用指南", "write": "写作", "citecheck": "引用核对", "projects": "研究项目", "digest": "回顾",
     "search": "全文搜索", "reading_marks": "阅读标记", "meetings": "会议室", "workbench": "工作台", "taxonomy": "分类表",
     "skills": "技能", "events": "活动日志", "settings": "设置", "compare": "对比表",

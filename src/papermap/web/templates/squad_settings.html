@@ -1,8 +1,9 @@
 {% extends "base.html" %}
-{% block title %}{{ _("小队设置") }} - {{ _("智能体小队") }}{% endblock %}
+{% block title %}{{ _("小队设置") }} - {{ _("会议室") }}{% endblock %}
 {% block content %}
+{% include "_meeting_window.html" %}
 <div class="squad-settings" id="sqs" data-remote="{{ 1 if request.state.remote else 0 }}">
-  <p class="muted small"><a href="/squads">← {{ _("智能体小队") }}</a></p>
+  <p class="muted small"><a href="/squads">← {{ _("成员与小队") }}</a></p>
   <h2>{{ _("小队设置") }}</h2>
   <p class="muted small">{{ _("每个角色按顺序列几个模型：前一个不可用（下架、额度用完、未登录）时自动换下一个，最后总会退回主模型。复杂角色适合评分最高的模型；简单角色能胜任就行，用便宜的按量计费模型，把订阅额度留给难的活。") }}</p>
 

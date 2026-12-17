@@ -234,8 +234,8 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
                 "sources": sources.view(turn), "searched": extra.get("searched") or [],
                 "face": (look_up or {}).get(who) or face_of(who) if look == "them" else 0}
 
-    def chats():
-        """Every top-level meeting as a conversation, the latest activity first."""
+    def chats(squads=False):
+        """Every top-level meeting (and squad run) as a conversation, the latest activity first."""
         rows = db.query("""SELECT m.id,m.title,m.space,m.closed,m.created,t.speaker,t.model,t.kind,t.text,COALESCE(t.images,'') AS images,
             COALESCE(t.created,m.created) AS at FROM meetings m LEFT JOIN meeting_turns t ON t.id=
             (SELECT max(id) FROM meeting_turns WHERE room=m.id) WHERE m.deleted='' AND m.parent_id IS NULL
@@ -248,7 +248,11 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
             mine = bool(text) and is_user(row)
             found.append({**row, "last": text if mine or not text else f"{row['speaker']}：{text}",
                           "hue": zlib.crc32(row["title"].encode()) % 360, "busy": row["id"] in chair.running})
+        if squads:
+            found = sorted(found + app.state.squad_chats(), key=lambda r: r["at"], reverse=True)[:80]
         return found
+
+    app.state.meeting_chats = lambda: chats(squads=True)
 
     @app.get("/api/meetings/{rid}/children")
     def child_count(request: Request, rid: int):
@@ -290,7 +294,7 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
 
     @app.get("/meetings")
     async def meetings_page(
-        request: Request, paper: int = 0, accounts: bool = False, space: str = ""
+        request: Request, paper: int = 0, accounts: bool = False, space: str = "", topic: str = ""
     ):
         access(request)
         if space and space not in SPACES:
@@ -303,7 +307,9 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
             home=not space and not accounts and not request.state.remote,  # the phone keeps the page with rooms
             spaces=SPACES,
             space=space,
-            chats=chats() if not space else [],
+            chats=chats(squads=not request.state.remote) if not space else [],
+            squads=app.state.squad_choices() if not request.state.remote else {},
+            topic=topic[:500],
             counts={
                 r["space"]: r["n"]
                 for r in db.query(
@@ -364,7 +370,7 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
             candidates=library() if not request.state.remote else [],
             turns=[bubble(t, looks) for t in history],
             face_count=FACES,
-            chats=chats(),
+            chats=chats(squads=not request.state.remote),
             summary=summary,
             summary_html=rendered(summary, rid),
             spaces=SPACES,

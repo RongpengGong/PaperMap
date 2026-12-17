@@ -3511,5 +3511,16 @@
 "已收进试读区，正在生成卡片": "In the trial area; writing the card",
 "已收进试读区；没有公开免费的 PDF，需要手动添加": "In the trial area; no free PDF was found, so add it by hand",
 "这篇论文已经有 PDF 了，请到论文页里处理。": "This paper has its PDF now; use its page instead.",
-"还没有 PDF 的论文：自动再找一遍免费版，或者一篇接一篇地下载": "Papers without a PDF: look for free copies again, or download them one after another"
+"还没有 PDF 的论文：自动再找一遍免费版，或者一篇接一篇地下载": "Papers without a PDF: look for free copies again, or download them one after another",
+"成员与小队": "Members and squads",
+"怎么处理": "How to handle it",
+"开会讨论": "Discuss in a meeting",
+"成员和你一起聊，你随时插话。主持会请来合适的人，并判断每次由谁回应。": "Members talk it over with you and you can step in at any time. The host invites the right people and decides who replies.",
+"交给小队写报告": "Have a squad write a report",
+"成员分头检索、精读、挑错，你等结果：一份带出处的报告，改动都等你确认。": "Members search, read and look for flaws while you wait for a sourced report. Every change waits for your approval.",
+"想改成员、精读篇数，或组一个自己的小队：": "To change members or the number of papers, or build a squad of your own:",
+"成员与设置": "Members and settings",
+"成员用什么模型": "Models per member",
+"把这个议题交给小队写报告": "Have a squad write a report on this topic",
+"正在交给小队…": "Handing it to the squad…"
 }

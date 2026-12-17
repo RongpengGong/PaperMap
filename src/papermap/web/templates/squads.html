@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ _("智能体小队 - PaperMap") }}{% endblock %}
+{% block title %}{{ _("成员与小队") }} - PaperMap{% endblock %}
 {% macro model_picker(members, group) %}
   {% if phone_can_run or not request.state.remote %}
   <fieldset class="phone-squad-models" data-model-group="{{ group }}"><legend>{{ _("本次小队的模型") }}</legend>
@@ -12,8 +12,10 @@
   {% endif %}
 {% endmacro %}
 {% block content %}
+{% include "_meeting_window.html" %}
 <div class="squads">
-  <div class="row squad-head"><h2>{{ _("智能体小队") }}</h2><span class="grow"></span>
+  {% if not request.state.remote %}<p class="muted small"><a href="/meetings">← {{ _("会议室") }}</a></p>{% endif %}
+  <div class="row squad-head"><h2>{{ _("成员与小队") }}</h2><span class="grow"></span>
     {% if not request.state.remote %}<a class="ghost-btn" href="/squads/team/new">{{ _("＋ 新建小队") }}</a>
     <a class="ghost-btn" href="/squads/member/new">{{ _("＋ 新建成员") }}</a>{% endif %}
     <a class="ghost-btn" href="/squads/settings">{{ _("小队设置") }}</a></div>

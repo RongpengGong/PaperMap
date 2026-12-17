@@ -237,7 +237,7 @@ def test_web_start_board_and_remote_refusal(lib, registry):
     script = check_script(pid, qid)
     use(pipe, script)
     tok = _token(web)
-    assert "智能体小队" in web.get("/squads").text
+    assert "成员与小队" in web.get("/squads").text
     est = web.post("/api/squads/estimate", json={"csrf": tok, "template": "check", "question_ids": [qid]}).json()
     assert est["ok"] and est["calls"] > 10
     bad = web.post("/api/squads/start", json={"csrf": tok, "template": "review", "goal": ""}).json()

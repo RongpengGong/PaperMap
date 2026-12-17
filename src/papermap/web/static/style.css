@@ -1824,6 +1824,15 @@ html[data-reduce-glass] body.app > .content { background:var(--bg); }
 /* its own window: no app sidebar, the conversation list stays */
 body.mr-standalone .sidebar, body.mr-standalone .ai-fab, body.mr-standalone .jot-fab { display:none !important; }
 .mr-none { padding:0 8px; }
+.mr-side { display:flex; flex-direction:column; } .mr-links { margin-top:auto; padding:12px 8px 2px; display:flex; flex-wrap:wrap; gap:4px 14px; } .mr-links a { color:var(--muted); } .mr-links a:hover { color:var(--accent); }
+.mr-ava.squad { color:var(--accent); background:var(--accent-soft); } .mr-ava.squad svg { width:18px; height:18px; }
+.mr-squad .mr-main { overflow-y:auto; } .mr-squad .squad-run { box-sizing:border-box; width:100%; padding:16px 22px 40px; }
+.mr-ways { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:14px; } .mr .mr-ways label { display:grid; gap:3px; margin:0; padding:11px 14px; border:1px solid var(--line); border-radius:14px; cursor:pointer; }
+.mr-ways input { position:absolute; opacity:0; pointer-events:none; } .mr-ways small { color:var(--muted); line-height:1.5; } .mr-ways label:has(:checked) { border-color:var(--accent); background:var(--accent-soft); } .mr-ways label:has(:focus-visible) { outline:2px solid var(--accent); outline-offset:2px; }
+.mr-start-row label[hidden], .mr-start [data-way][hidden], #mr-attach[hidden], .mr-questions[hidden] { display:none; } .mr-start-row input[name=cap] { width:4.6em; margin:0; }
+html body .mr .mr-questions label:not(#_) { display:flex; flex-direction:row; align-items:flex-start; gap:8px; } html body .mr .mr-questions input:not(#_) { flex:none; width:auto; margin:3px 0 0; }
+.mr-questions { margin:8px 0 0; padding:8px 12px; border:1px solid var(--line); border-radius:12px; max-height:170px; overflow-y:auto; } .mr .mr-questions label { display:flex; align-items:flex-start; gap:8px; margin:5px 0; font-size:13px; font-weight:400; } .mr .mr-questions input { flex:none; width:auto; margin:3px 0 0; }
+html:not([data-reduce-glass]) :is(.mr-start form,.mr a.mr-chip,.mr-ways label:not(:has(:checked))) { background:color-mix(in srgb,var(--card) 48%,transparent); }
 .mr-start { width:min(640px,100%); margin:auto; padding:24px; box-sizing:border-box; }
 .mr-start h2 { margin:0 0 6px; font-size:22px; }
 .mr-home .mr-main { overflow-y:auto; }
@@ -1841,7 +1850,7 @@ body.mr-standalone .sidebar, body.mr-standalone .ai-fab, body.mr-standalone .jot
 .mr a.mr-chip { text-decoration:none; padding:5px 14px; }
 @media (max-width:1080px) { body:not(.mr-standalone) .mr:not(.mr-home) .mr-side { display:none; } body:not(.mr-standalone) .mr-info { position:absolute; inset:0 0 0 auto; z-index:6; width:min(340px,92%); background:var(--card); box-shadow:var(--popover-shadow); } }
 @media (max-width:900px) { .mr-info { position:absolute; inset:0 0 0 auto; z-index:6; width:min(340px,92%); background:var(--card); box-shadow:var(--popover-shadow); } }
-@media (max-width:700px) { .meetings.mr .mr-side { flex-basis:190px; } body:not(.mr-standalone) .mr .mr-side { display:none; } }
+@media (max-width:700px) { .meetings.mr .mr-side { flex-basis:190px; } body:not(.mr-standalone) .mr .mr-side { display:none; } .mr-ways { grid-template-columns:1fr; } }
 @media (max-width:640px) { .mr-msg { max-width:94%; } .mr-head { flex-wrap:wrap; } .mr-title { flex:1 0 75%; } }
 
 /* trial area: tidy in bulk */

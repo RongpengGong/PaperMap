@@ -1,9 +1,10 @@
 {% extends "base.html" %}
-{% block title %}{{ member.name or _("新建成员") }} - {{ _("智能体小队") }}{% endblock %}
+{% block title %}{{ member.name or _("新建成员") }} - {{ _("会议室") }}{% endblock %}
 {% block content %}
+{% include "_meeting_window.html" %}
 <div class="sqt" id="sqt" data-key="{{ member.key or '' }}" data-remote="{{ 1 if request.state.remote else 0 }}" data-kind="member"
      data-builtin="{{ 1 if member.builtin else 0 }}">
-  <p class="muted small"><a href="/squads">← {{ _("智能体小队") }}</a></p>
+  <p class="muted small"><a href="/squads">← {{ _("成员与小队") }}</a></p>
   <h2>{% if member.builtin %}{{ member.name }} <span class="chip">{{ _("内置") }}</span>{% elif member.key %}{{ _("编辑成员") }}{% else %}{{ _("新建成员") }}{% endif %}</h2>
   {% if member.builtin %}
   <p class="muted small">{{ _("内置成员的指令和工具是固定的。它用哪个模型、额外要求和最多步数在「小队设置」里改；想改指令或工具，复制一份成为你自己的成员。") }}</p>

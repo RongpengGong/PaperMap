@@ -3511,5 +3511,16 @@
 "已收进试读区，正在生成卡片": "Im Probebereich; Karte wird erstellt",
 "已收进试读区；没有公开免费的 PDF，需要手动添加": "Im Probebereich; kein freies PDF gefunden, bitte selbst hinzufügen",
 "这篇论文已经有 PDF 了，请到论文页里处理。": "Diese Arbeit hat inzwischen ihr PDF; bitte auf ihrer Seite weitermachen.",
-"还没有 PDF 的论文：自动再找一遍免费版，或者一篇接一篇地下载": "Arbeiten ohne PDF: noch einmal nach freien Fassungen suchen oder nacheinander herunterladen"
+"还没有 PDF 的论文：自动再找一遍免费版，或者一篇接一篇地下载": "Arbeiten ohne PDF: noch einmal nach freien Fassungen suchen oder nacheinander herunterladen",
+"成员与小队": "Mitglieder und Teams",
+"怎么处理": "Vorgehen",
+"开会讨论": "In einer Besprechung diskutieren",
+"成员和你一起聊，你随时插话。主持会请来合适的人，并判断每次由谁回应。": "Mitglieder besprechen es mit Ihnen, Sie können jederzeit eingreifen. Die Moderation lädt passende Personen ein und entscheidet, wer antwortet.",
+"交给小队写报告": "Ein Team schreibt einen Bericht",
+"成员分头检索、精读、挑错，你等结果：一份带出处的报告，改动都等你确认。": "Mitglieder suchen, lesen und prüfen; Sie erhalten einen Bericht mit Quellen. Jede Änderung wartet auf Ihre Bestätigung.",
+"想改成员、精读篇数，或组一个自己的小队：": "Mitglieder oder Anzahl der Arbeiten ändern oder ein eigenes Team bilden:",
+"成员与设置": "Mitglieder und Einstellungen",
+"成员用什么模型": "Modelle der Mitglieder",
+"把这个议题交给小队写报告": "Ein Team einen Bericht zu diesem Thema schreiben lassen",
+"正在交给小队…": "Wird an das Team übergeben…"
 }

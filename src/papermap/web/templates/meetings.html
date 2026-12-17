@@ -2,8 +2,8 @@
 {% block title %}{{ _("会议室") }} · PaperMap{% endblock %}
 {% block content_class %}{% if room or home %}mr-content{% endif %}{% endblock %}
 {% block content %}
-{% from "_meeting_chats.html" import chat_list %}
-{% if not request.state.remote %}<script>try{if(new URLSearchParams(location.search).get("win"))sessionStorage.setItem("pm_meeting_win","1");if(sessionStorage.getItem("pm_meeting_win"))document.body.classList.add("mr-standalone","wb-standalone");}catch(e){}</script>{% endif %}
+{% from "_meeting_chats.html" import chat_list, squad_links %}
+{% include "_meeting_window.html" %}
 <section class="meetings{% if room or home %} mr{% endif %}{% if home %} mr-home{% endif %}" id="meeting" {% if room %}data-closed="{{ 1 if room.closed else 0 }}" data-id="{{ room.id }}" data-after="{{ turns[-1].id if turns else 0 }}"{% endif %}>
 {% if home %}
 {% include "_meeting_home.html" %}

@@ -138,6 +138,22 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
             t["scope_label"] = teams.scope_label(registry, t["scope"], tr) if t["scope"] else ""
         return {"builtin_members": builtins, "my_members": mine, "my_teams": team_rows}
 
+    def as_chats() -> list[dict]:
+        """Squad runs as rows of the meeting list (a chat's own runs included: the report is there too)."""
+        out = []
+        for r in store.runs(registry, 40):
+            label = r["template"] if r["template"] in roles.TEMPLATES else ""
+            params = None if label else (store.get_run(registry, r["id"]) or {}).get("params")
+            state = tr("{n} 条待确认", n=r["pending"]) if r["pending"] else tr(STATUS.get(r["status"], r["status"]))
+            out.append({"id": r["id"], "squad": True, "title": r["title"], "at": r["updated_at"] or r["created_at"], "hue": 0,
+                        "busy": r["status"] in ("queued", "running", "stopping"), "closed": "", "last": run_label(r["template"], params) + " · " + state})
+        return out
+
+    app.state.squad_chats = as_chats
+    app.state.squad_choices = lambda: {
+        "templates": templates_view(), "teams": teams.teams(registry), "candidates": available(),
+        "questions": evidence.questions(registry), "cap": models.settings(config).get("default_cap_usd", 0.5)}
+
     @app.get("/squads", response_class=HTMLResponse)
     def squads_page(request: Request):
         rows = store.runs(registry)
@@ -212,7 +228,8 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
         run = get_run(rid)
         members = member_labels_of(run)
         snap = run["params"].get("team") or {}
-        return render(request, "squad_run.html", run=run, template_label=run_label(run["template"], run["params"]),
+        beside = {} if request.state.remote else {"chats": app.state.meeting_chats()}  # the meeting list on the left
+        return render(request, "squad_run.html", **beside, run=run, template_label=run_label(run["template"], run["params"]),
                       solo=run["template"] == "solo", team_id=snap.get("team_id"),
                       phone_stop=run["params"].get("from_phone") and phone_can_start(), scope_label=snap.get("scope_label", ""),
                       member_labels=members, status_labels={k: tr(v) for k, v in STATUS.items()},

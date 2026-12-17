@@ -6,11 +6,11 @@
   ('read', _('阅读与笔记'), [('/digest', 'digest', _('回顾')), ('/notes', 'jots', _('随笔')), ('/evidence', 'evidence', _('证据笔记')), ('/qa', 'qa', _('问答')), ('/clips', 'clips', _('收藏簿'))]),
   ('know', _('知识库'), [('/map', 'map', _('知识地图')), ('/fields', 'fields', _('学科')), ('/handbooks', 'handbooks', _('手册')), ('/concepts', 'concepts', _('工具')), ('/figures', 'figures', _('图片库')), ('/reading-marks', 'notes', _('阅读标记')), ('/resources', 'resources', _('数据资源')), ('/citations', 'citations', _('引用'))]),
   ('write', _('写作'), [('/write', 'write', _('写作')), ('/citecheck', 'citecheck', _('引用核对'))]),
-  ('ai', _('AI 助手'), [('/meetings', 'squads', _('会议室')), ('/squads', 'squads', _('智能体小队'))]),
+  ('ai', _('AI 助手'), [('/meetings', 'squads', _('会议室'))]),
 ] -%}
 {#- Skills, taxonomy, activity log and status checks live under Settings; costs open from the month line below. -#}
 {%- set nav2 = [('/guide', 'guide', _('使用指南')), ('/feedback', 'feedback', _('反馈问题'))] -%}
-{%- macro is_active(href) -%}{{ 'active' if (href == '/' and path == '/') or (href != '/' and path.startswith(href)) or (href == '/fields' and path.startswith('/field/')) or (href == '/handbooks' and path.startswith('/handbook/')) or (href == '/concepts' and path.startswith('/concept/')) or (href == '/projects' and path.startswith('/project/')) }}{%- endmacro -%}
+{%- macro is_active(href) -%}{{ 'active' if (href == '/' and path == '/') or (href != '/' and path.startswith(href)) or (href == '/fields' and path.startswith('/field/')) or (href == '/handbooks' and path.startswith('/handbook/')) or (href == '/concepts' and path.startswith('/concept/')) or (href == '/projects' and path.startswith('/project/')) or (href == '/meetings' and path.startswith('/squad')) }}{%- endmacro -%}
 <!doctype html>
 <html lang="{{ html_lang() }}" data-palette="{{ theme.palette }}" data-appearance="{{ theme.mode }}" data-glass="{{ theme.glass }}" {% if theme.bg %}data-bg style="--bg-image:url('/theme/background?v={{ theme.bg_v }}');--bg-veil:{{ theme.bg_veil }}%"{% endif %} {% if request.app.state.native_glass %}data-native-glass{% if not request.state.remote and request.app.state.reduce_glass() %} data-reduce-glass{% endif %}{% endif %}><head><meta charset="utf-8"><script>window.PM_LANG="{{ ui_lang() }}";window.t=function(s){var m=window.PM_T;return (m&&s&&m[s])||s;};</script>{% if ui_lang() != 'zh-CN' %}<script src="/i18n/{{ ui_lang() }}.js?v={{ static_v }}"></script>{% endif %}<meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
@@ -227,9 +227,9 @@ try {
 <script>document.addEventListener("click",function(e){
   var a=e.target.closest&&e.target.closest("a[href^='/']"),api=window.pywebview&&window.pywebview.api;
   if(!a||!api||e.metaKey||e.defaultPrevented)return;
-  var to=a.getAttribute("href"),meet=/^\/meetings(?:[\/?#]|$)/.test(to),own=document.body.classList.contains("mr-standalone");
+  var to=a.getAttribute("href"),meet=/^\/meetings(?:[\/?#]|$)/.test(to),own=document.body.classList.contains("mr-standalone"),squad=/^\/squads?(?:[\/?#]|$)/.test(to);
   if(to==="/workbench"&&api.open_workbench){e.preventDefault();api.open_workbench("/workbench?win=1");}
-  else if(own&&!meet&&api.open_main){e.preventDefault();api.open_main(to);}  // the chat window keeps the chat
+  else if(own&&!meet&&!squad&&api.open_main){e.preventDefault();api.open_main(to);}  // the chat window keeps the chat
   else if(!own&&meet&&api.open_meetings){e.preventDefault();var p=to.split("#");api.open_meetings(p[0]+(p[0].includes("?")?"&":"?")+"win=1"+(p[1]?"#"+p[1]:""));}
 });</script>
 <script>

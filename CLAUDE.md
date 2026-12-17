@@ -923,3 +923,4 @@ mobile_lan.py 负责网络身份及勾选范围，mobile_sync.py 负责将页码
 - 测试：`tests/test_small_piles.py`。
 - **入口与首页**（0.2.48）：侧边栏「试读区」下面有「补 PDF」（没有缺 PDF 的论文时不显示）。论文列表顶部只有一块卡片（`_today.html`），三个标签：新文献 / 今天读什么（含「继续阅读」）/ 做了什么；一次显示一个，再点一次收起，选择记在本机浏览器（`pm_today_part`）。以后不要再往列表顶部加新卡片。
 - **工作台已从侧边栏隐藏**（0.2.48，用户决定，实际从未使用）：代码、数据表和 `/workbench` 页面都保留，在「问 AI」里说「打开工作台」仍可打开。没有用户要求不要继续开发。
+- **小队收进会议室**（0.2.49，用户决定）：侧边栏「AI 助手」只剩「会议室」。会议室首页写下题目后选「开会讨论」或「交给小队写报告」（`_meeting_home.html`、`meeting-home.js`，沿用 `/api/squads/*`；`/meetings?way=squad&topic=` 可预填，会议信息里有「把这个议题交给小队写报告」）。小队运行和会议在同一个左侧列表（`app.state.meeting_chats` / `squad_chats`）。`/squads` 改名「成员与小队」，管理成员库、自建小队和完整选项；`/squads`、`/squad/…` 在会议室自己的窗口里打开（`_meeting_window.html`）。手机远程页面不变。测试：`tests/test_meeting_squads.py`。

@@ -1,0 +1,2 @@
+{# The meeting room has a window of its own; squads are part of it and keep it. #}
+{% if not request.state.remote %}<script>try{if(new URLSearchParams(location.search).get("win"))sessionStorage.setItem("pm_meeting_win","1");if(sessionStorage.getItem("pm_meeting_win"))document.body.classList.add("mr-standalone","wb-standalone");}catch(e){}</script>{% endif %}

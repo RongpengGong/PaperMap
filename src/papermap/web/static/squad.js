@@ -171,6 +171,11 @@
     live.sync(s.now);
     $("sq_status").textContent = L.status[run.status] || run.status;
     $("sq_status").className = `chip sq-${run.status}`;
+    const row = document.querySelector(".mr-chat.on small");  // the same run in the list on the left
+    if (row) {
+      const waiting = (s.proposals || []).filter(x => x.status === "pending").length, text = row.textContent;
+      row.textContent = text.slice(0, text.lastIndexOf(" · ") + 3) + (waiting ? t("{n} 条待确认").replace("{n}", waiting) : $("sq_status").textContent);
+    }
     $("sq_money").textContent = `$${run.spent_usd.toFixed(3)}` + (run.cap_usd > 0 ? ` / $${run.cap_usd.toFixed(2)}` : "") + ` · ${t("{n} 次调用").replace("{n}", run.calls)}`;
     $("sq_msg").textContent = run.message || "";
     if ($("sq_stop")) $("sq_stop").hidden = !["queued", "running"].includes(run.status);

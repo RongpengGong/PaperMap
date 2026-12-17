@@ -3,6 +3,7 @@
 <aside class="mr-side">
   <div class="mr-side-head"><strong>{{ _("会议") }}</strong><a class="button" href="{% if request.state.remote %}/meetings?space={{ room.space }}#create-meeting{% else %}/meetings{% endif %}" title="{{ _("发起会议") }}" aria-label="{{ _("发起会议") }}">＋</a></div>
   {{ chat_list(chats, room.id) }}
+  {% if not request.state.remote %}{{ squad_links() }}{% endif %}
 </aside>
 <div class="mr-main">
   <header class="mr-head">
@@ -58,7 +59,7 @@
     <label>{{ _("成员") }}<select id="speaker">{% for m in room.members %}<option value="{{ m.key }}">{{ m.name }}</option>{% endfor %}</select></label>
     <div class="row"><button type="button" data-op="speak">{{ _("请这位发言") }}</button><button type="button" data-op="minutes">{{ _("生成会议总结") }}</button><button type="button" data-op="finish">{{ _("生成总结并结束") }}</button><button type="button" data-op="close">{{ _("结束会议") }}</button></div></details>
   {% endif %}
-  {% if not request.state.remote %}{% include "_meeting_work.html" %}{% endif %}
+  {% if not request.state.remote %}{% if not room.owner %}<p class="small"><a href="/meetings?way=squad&amp;topic={{ room.title|urlencode }}">{{ _("把这个议题交给小队写报告") }} ›</a></p>{% endif %}{% include "_meeting_work.html" %}{% endif %}
 </aside>
 {% if not request.state.remote %}<dialog class="modal-box mr-dialog" id="mr-dialog" data-faces="{{ face_count }}" data-edit="{% if room.owner %}face{% else %}all{% endif %}"><form method="dialog">
   <h3></h3>
