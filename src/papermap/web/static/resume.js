@@ -15,6 +15,8 @@
       return li;
     });
     list.replaceChildren(...items); showSection();
+    const tab = document.querySelector('#today_box [data-today="read"]');
+    if (tab && items.length) { tab.hidden = false; document.getElementById("today_box").hidden = false; }
   }
   window.addEventListener("message", event => {
     const frame = document.querySelector(".pdf-col iframe");

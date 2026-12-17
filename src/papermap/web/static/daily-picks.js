@@ -21,7 +21,10 @@
     buttons.forEach(x => { x.disabled = true; });
     const j = await window.pmApi(`/api/tracking/candidates/${id}`, { action, dest: action === "take" ? "trial" : "" }).catch(() => null);
     if (!j || !j.ok) { say((j && j.message) || t("操作失败")); buttons.forEach(x => { x.disabled = false; }); return; }
-    const gone = () => { li.remove(); if (!box.querySelector("[data-pick]")) box.querySelector("[data-pick-done]").hidden = false; };
+    const gone = () => {
+      li.remove();
+      const n = document.querySelector("#today_box [data-pick-n]"); if (n) n.textContent = box.querySelectorAll("[data-pick]").length || "✓";
+      if (!box.querySelector("[data-pick]")) box.querySelector("[data-pick-done]").hidden = false; };
     if (window.pmMotion && window.pmMotion.leave) { await Promise.resolve(window.pmMotion.leave(li)); }
     gone();
     if (action === "take" && !j.already) { say(t("正在找公开免费的 PDF…")); follow(id); }

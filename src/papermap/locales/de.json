@@ -3510,5 +3510,6 @@
 "正在等「下载」文件夹里出现这篇的 PDF…": "Warte auf das PDF dieser Arbeit im Ordner „Downloads“…",
 "已收进试读区，正在生成卡片": "Im Probebereich; Karte wird erstellt",
 "已收进试读区；没有公开免费的 PDF，需要手动添加": "Im Probebereich; kein freies PDF gefunden, bitte selbst hinzufügen",
-"这篇论文已经有 PDF 了，请到论文页里处理。": "Diese Arbeit hat inzwischen ihr PDF; bitte auf ihrer Seite weitermachen."
+"这篇论文已经有 PDF 了，请到论文页里处理。": "Diese Arbeit hat inzwischen ihr PDF; bitte auf ihrer Seite weitermachen.",
+"还没有 PDF 的论文：自动再找一遍免费版，或者一篇接一篇地下载": "Arbeiten ohne PDF: noch einmal nach freien Fassungen suchen oder nacheinander herunterladen"
 }

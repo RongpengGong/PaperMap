@@ -57,6 +57,7 @@ def test_old_low_scores_are_folded_not_decided(config, registry, pdfs):
     assert f'id="cand-{stale}"' in c.get(f"/tracking?candidate={stale}").text
     assert registry.one("SELECT status FROM track_candidates WHERE id=?", (stale,))["status"] == "new"
     home = c.get("/").text
+    assert home.count('class="today"') == 1 and 'data-today="new"' in home  # one card, one tab per part
     assert 'id="daily_picks"' in home and f'data-pick="{good}"' in home
 
 
@@ -73,6 +74,7 @@ def test_looking_for_free_copies_again(config, registry, pdfs, monkeypatch):
     assert [r["id"] for r in groups["free"]] == [none] and {r["id"] for r in groups["other"]} == {mine, wrong}
     html = c.get("/awaiting").text
     assert all(f'data-paper="{i}"' in html for i in (mine, wrong, none))
+    assert 'class="coll coll-awaiting active" href="/awaiting"' in html and 'href="/awaiting"' in c.get("/").text
 
     monkeypatch.setattr(missing_pdfs, "_pubmed_urls", lambda p, rows: {"11": ["pmc:PMC1"]})
     monkeypatch.setattr(missing_pdfs, "_openalex_urls",

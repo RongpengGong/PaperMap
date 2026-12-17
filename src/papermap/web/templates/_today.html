@@ -1,26 +1,38 @@
-{% if daily %}
-<section class="today today-picks" id="daily_picks" aria-labelledby="daily_h">
-  <div class="today-head"><h2 id="daily_h">✦ {{ _("今天的新文献") }}</h2><span class="grow"></span><a class="small" href="/tracking">{{ _("全部候选") }} ›</a></div>
+{# One card above the paper list: new papers, what to read, what was done today. One part shows at a time; a second click folds it. #}
+{% if q or status %}{% include "_recent_reading.html" %}{% else %}
+{% set has_read = today or recent_reading %}
+<section class="today" id="today_box" aria-label="{{ _("今天") }}" {{ 'hidden' if not (daily or has_read or today_done) }}>
+  <div class="today-tabs">
+    {% if daily %}<button type="button" data-today="new" aria-expanded="false" aria-controls="daily_picks">{{ _("新文献") }}<i data-pick-n>{{ daily["items"]|length or '✓' }}</i></button>{% endif %}
+    <button type="button" data-today="read" aria-expanded="false" aria-controls="today_read" {{ 'hidden' if not has_read }}>{{ _("今天读什么") }}</button>
+    {% if today_done %}<button type="button" data-today="done" aria-expanded="false" aria-controls="today_done">{{ _("做了什么") }}</button>{% endif %}
+  </div>
+  {% if daily %}<div class="today-part today-picks" id="daily_picks" data-today-part="new" hidden>
   <ol>{% for x in daily["items"] %}<li data-pick="{{ x.id }}">
     <a href="/tracking?candidate={{ x.id }}#cand-{{ x.id }}" title="{{ x.title }}"><span class="today-t">{{ x.title_tr or x.title }}</span>
       <small>{% if x.score is not none %}AI {{ "%.0f"|format(x.score) }} · {% endif %}{% if x.why %}{{ x.why }}{% elif x.cites %}{{ _("引用了你库里 {n} 篇论文", n=x.cites) }}{% elif x.label %}{{ _(x.label) }}{{ _("：") }}{{ x.topic }}{% else %}{{ _("新文献里得分最高") }}{% endif %}</small></a>
     <span class="pick-acts"><button type="button" data-pick-act="take">{{ _("收进试读区") }}</button><button type="button" data-pick-act="later">{{ _("稍后看") }}</button><button type="button" data-pick-act="dismissed">{{ _("不感兴趣") }}</button></span></li>{% endfor %}</ol>
   <p class="pick-done small" data-pick-done {{ 'hidden' if daily["items"] }}>{{ _("今天的 {n} 篇都处理完了，明天再来。", n=daily.total) }}</p>
-</section>
-{% endif %}
-{% if today %}
-<section class="today" id="today_box" aria-labelledby="today_h">
-  <div class="today-head"><h2 id="today_h">☀ {{ _("今天读什么") }}</h2><span class="grow"></span>
-    <button type="button" class="icon-btn" id="today_hide" title="{{ _("今天不再显示") }}">×</button></div>
-  <ol>{% for x in today %}<li><a href="{{ x.url }}" title="{{ x.title }}"><span class="today-t">{{ x.title }}</span><small>{{ x.why }}</small></a></li>{% endfor %}</ol>
-</section>
-<script>(function(){try{var k="pm_today_hidden",d=new Date().toDateString(),b=document.getElementById("today_box");if(localStorage.getItem(k)===d)b.hidden=true;document.getElementById("today_hide").onclick=function(){localStorage.setItem(k,d);b.hidden=true;};}catch(e){}})();</script>
-{% endif %}
-{% if today_done %}{% set dc = today_done.counts %}
-<section class="today today-done" id="today_done" aria-labelledby="today_done_h">
-  <div class="today-head"><h2 id="today_done_h">✓ {{ _("今天做了什么") }}</h2><span class="grow"></span><a class="small" href="/digest">{{ _("本周回顾") }} ›</a></div>
+  <p class="today-more small"><a href="/tracking">{{ _("全部候选") }} ›</a></p>
+  </div>{% endif %}
+  <div class="today-part" id="today_read" data-today-part="read" hidden>
+  {% include "_recent_reading.html" %}
+  {% if today %}<ol>{% for x in today %}<li><a href="{{ x.url }}" title="{{ x.title }}"><span class="today-t">{{ x.title }}</span><small>{{ x.why }}</small></a></li>{% endfor %}</ol>{% endif %}
+  </div>
+  {% if today_done %}{% set dc = today_done.counts %}<div class="today-part today-done" id="today_done" data-today-part="done" hidden>
   <p class="today-sum">{% if dc.read %}{{ _("读了 {n} 篇", n=dc.read) }} {% endif %}{% if dc.excerpts %}{{ _("摘录 {n} 条", n=dc.excerpts) }} {% endif %}{% if dc.notes %}{{ _("{n} 篇写了笔记", n=dc.notes) }} {% endif %}{% if dc.jots %}{{ _("随笔 {n} 条", n=dc.jots) }} {% endif %}{% if dc.clips %}{{ _("收藏 {n} 条", n=dc.clips) }} {% endif %}{% if dc.added %}{{ _("新入库 {n} 篇", n=dc.added) }}{% endif %}</p>
   <ul>{% for x in today_done["items"] %}<li><a href="{{ x.url }}" title="{{ x.text }}"><span class="today-t"><i class="today-kind">{{ {'excerpt': _('摘录'), 'read': _('阅读'), 'note': _('笔记'), 'added': _('入库'), 'clip': _('收藏')}[x.kind] }}</i>{{ x.text }}</span>{% if x.extra %}<small>{{ x.extra }}</small>{% endif %}</a></li>{% endfor %}</ul>
   {% if today_done.questions %}<p class="today-q small">{{ _("你今天在笔记里问过：") }}{% for q in today_done.questions %}<span>{{ q }}</span>{% endfor %}</p>{% endif %}
+  <p class="today-more small"><a href="/digest">{{ _("本周回顾") }} ›</a></p>
+  </div>{% endif %}
 </section>
+<script>(function(){  // before the first paint: the part open last time (or none, when it was folded)
+  var box=document.getElementById("today_box"),k="pm_today_part",v=null;try{v=localStorage.getItem(k);}catch(e){}
+  function show(p){box.querySelectorAll("[data-today]").forEach(function(b){b.setAttribute("aria-expanded",String(b.dataset.today===p));});
+    box.querySelectorAll("[data-today-part]").forEach(function(d){d.hidden=d.dataset.todayPart!==p;});}
+  var tabs=[].filter.call(box.querySelectorAll("[data-today]"),function(b){return !b.hidden;}).map(function(b){return b.dataset.today;});
+  show(v===""?"":tabs.indexOf(v)>=0?v:tabs[0]);
+  box.addEventListener("click",function(e){var b=e.target.closest("[data-today]");if(!b)return;
+    var p=b.getAttribute("aria-expanded")==="true"?"":b.dataset.today;show(p);try{localStorage.setItem(k,p);}catch(x){}});
+})();</script>
 {% endif %}

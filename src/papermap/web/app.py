@@ -255,6 +255,7 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
             all_n=registry.one("SELECT count(*) AS n FROM papers WHERE status != 'ignored' AND trial=0")["n"],
             starred_n=registry.one("SELECT count(*) AS n FROM papers WHERE status != 'ignored' AND trial=0 AND starred=1")["n"],
             trial_n=_trial.count(registry),
+            waiting_n=registry.one("SELECT count(*) AS n FROM papers WHERE status='awaiting_pdf'")["n"],
             recent_n=registry.one("SELECT count(*) AS n FROM papers WHERE status != 'ignored' AND created_at >= ?",
                                   (recent_cutoff(),))["n"],
             purpose_counts=_purposes.counts(registry),

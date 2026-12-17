@@ -61,7 +61,7 @@ def test_today_week_pushes_feedback_and_page(config, registry, pdfs):
     assert t["counts"]["excerpts"] == 2 and t["counts"]["finished"] == 1
     assert "Are the niches present before invasion?" in t["questions"]
     home = c.get("/").text
-    assert "今天做了什么" in home and "Fibroblast niches surround" in home
+    assert 'id="today_done"' in home and "Fibroblast niches surround" in home
 
     week = digest.current_period("week")
     data = digest.build(config, registry, "week", week)

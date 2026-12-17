@@ -78,6 +78,7 @@ def mount_extras(app, config, registry, pipeline, render, tr, fname, check_csrf=
         return {"ok": True, "items": out[:24]}
 
     # ------------------------------------------------------------ what to read today
+    # (papers being read are listed above these as "continue reading", see reading_progress.recent)
     def today_items(limit: int = 5) -> list[dict]:
         items: list[dict] = []
         seen: set[int] = set()
@@ -88,9 +89,6 @@ def mount_extras(app, config, registry, pipeline, render, tr, fname, check_csrf=
             seen.add(pid)
             items.append({"id": pid, "title": title, "why": why, "url": url or f"/?id={pid}", "kind": kind})
 
-        for r in registry.query("SELECT id, title FROM papers WHERE status='done' AND read_status='reading' "
-                                "ORDER BY reading_at DESC LIMIT 2"):
-            add(r["id"], r["title"], tr("读到一半，接着读"), f"/?id={r['id']}&read=1")
         try:
             for r in registry.query("SELECT DISTINCT p.id, p.title FROM version_checks c JOIN papers p ON p.id=c.paper_id "
                                     "WHERE c.decided IS NULL LIMIT 2"):
